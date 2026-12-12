@@ -1,6 +1,6 @@
 module github.com/skaphos/fathom/tools
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/elastic/crd-ref-docs
