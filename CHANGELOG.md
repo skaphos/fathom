@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/skaphos/fathom/compare/v0.6.0...v0.6.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** bump Go to 1.27.5 and update dependencies for the December 2026 security release ([#411](https://github.com/skaphos/fathom/issues/411)) ([113db57](https://github.com/skaphos/fathom/commit/113db5755ee7c6881ad506f5a1e39deff0bc8aa8))
+
 ## [0.6.0](https://github.com/skaphos/fathom/compare/v0.5.1...v0.6.0) (2026-10-12)
 
 
