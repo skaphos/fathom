@@ -207,6 +207,8 @@ kind: HealthCheck
 metadata:
   name: wrapper
   namespace: `+ns+`
+  labels:
+    e2e.fathom.skaphos.io/aggregate: apiv1-contract
 spec:
   checkRef:
     kind: AddonCheck
@@ -218,19 +220,50 @@ metadata:
   name: apiv1-contract-aggregate
 spec:
   namespaces: [`+ns+`]
+  selector:
+    matchLabels:
+      e2e.fathom.skaphos.io/aggregate: apiv1-contract
 `, "apply", "-f", "-")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() {
 			_, _ = kubectl("", "delete", "clusterhealth", "apiv1-contract-aggregate", "--ignore-not-found")
 		})
 
+		// Record the baseline only once the aggregate reflects a completed
+		// evaluation of the source. Before the source's first run the wrapper
+		// mirrors Unknown and so does the aggregate; recording that as the
+		// baseline would let the source's first normal Pass fail the
+		// Consistently below although the forged report changed nothing. The
+		// selector isolates this wrapper from the other HealthChecks this
+		// Describe leaves in the namespace (bypass targets a check that never
+		// exists), so the aggregate is a function of this wrapper alone.
 		var before string
 		Eventually(func(g Gomega) {
-			out, err := kubectl("", "get", "clusterhealth", "apiv1-contract-aggregate", "-o", "jsonpath={.status.result}")
+			out, err := kubectl("", "get", "addoncheck", "source", "-n", ns,
+				"-o", "jsonpath={.status.lastReportName}")
 			g.Expect(err).NotTo(HaveOccurred())
-			before = strings.TrimSpace(out)
-			g.Expect(before).NotTo(BeEmpty())
-			g.Expect(before).NotTo(Equal("Fail"))
+			g.Expect(strings.TrimSpace(out)).NotTo(BeEmpty(), "the source has not completed a run")
+
+			out, err = kubectl("", "get", "healthcheck", "wrapper", "-n", ns,
+				"-o", "jsonpath={.status.result}|{.status.sourceObservedAt}")
+			g.Expect(err).NotTo(HaveOccurred())
+			wrapper := strings.SplitN(strings.TrimSpace(out), "|", 2)
+			g.Expect(wrapper).To(HaveLen(2))
+			wrapperResult, wrapperObservedAt := wrapper[0], wrapper[1]
+			g.Expect(wrapperResult).NotTo(BeElementOf("", "Unknown"), "the wrapper has not mirrored a completed run")
+			g.Expect(wrapperObservedAt).NotTo(BeEmpty())
+
+			out, err = kubectl("", "get", "clusterhealth", "apiv1-contract-aggregate",
+				"-o", "jsonpath={.status.matchedCount}|{.status.result}|{.status.observedAt}")
+			g.Expect(err).NotTo(HaveOccurred())
+			aggregate := strings.SplitN(strings.TrimSpace(out), "|", 3)
+			g.Expect(aggregate).To(HaveLen(3))
+			g.Expect(aggregate[0]).To(Equal("1"), "the aggregate must select only the wrapper")
+			g.Expect(aggregate[2]).To(Equal(wrapperObservedAt),
+				"the aggregate has not yet observed the wrapper's completed run")
+			g.Expect(aggregate[1]).To(Equal(wrapperResult))
+			g.Expect(aggregate[1]).NotTo(Equal("Fail"))
+			before = aggregate[1]
 		}, 3*time.Minute, 5*time.Second).Should(Succeed())
 
 		// A report nobody's status refers to must not move the aggregate.
