@@ -183,6 +183,7 @@ func rotate(keys []string, from string) []string {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=get;list;watch;patch;delete
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
 
 func (r *HealthReportRetentionReconciler) now() time.Time {
 	if r.Clock != nil {
@@ -287,7 +288,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		// four zero-valued ones for every namespace ever swept, and forget it.
 		metrics.DeleteRetentionSeries(namespace)
 		r.saveMemory(namespace, retentionMemory{})
-		return ctrl.Result{}, nil
+		return r.retireNamespace(ctx, namespace)
 	}
 
 	p := &retentionPass{
@@ -388,6 +389,27 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 	}
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
+}
+
+// retireNamespace drops a namespace's pruned counters once the namespace is
+// gone. They stay while it exists, empty or not: a counter that vanished
+// while its namespace lives would read as a reset. The Namespace is read
+// uncached, by name, so the operator needs only get on namespaces and keeps
+// no Namespace informer. A namespace still terminating is looked at again
+// later, so its end is seen even when no further event arrives.
+func (r *HealthReportRetentionReconciler) retireNamespace(ctx context.Context, namespace string) (ctrl.Result, error) {
+	var ns corev1.Namespace
+	err := r.apiReader().Get(ctx, client.ObjectKey{Name: namespace}, &ns)
+	switch {
+	case apierrors.IsNotFound(err):
+		metrics.DeleteNamespaceRetentionSeries(namespace)
+		return ctrl.Result{}, nil
+	case err != nil:
+		return ctrl.Result{}, fmt.Errorf("read Namespace %s: %w", namespace, err)
+	case !ns.DeletionTimestamp.IsZero():
+		return ctrl.Result{RequeueAfter: retentionStalledAfter}, nil
+	}
+	return ctrl.Result{}, nil
 }
 
 // classify groups the operator's reports by check and asks the cache about

@@ -448,8 +448,17 @@ func RecordReportsPruned(namespace, kind, reason string, n int) {
 	}
 }
 
-// DeleteRetentionSeries removes a namespace's retention series, for a
-// namespace that no longer exists.
+// DeleteRetentionSeries removes a namespace's retained gauge series, for a
+// namespace that holds no reports. Its pruned counters stay: the namespace
+// still exists, and a counter that vanished would read as a reset.
 func DeleteRetentionSeries(namespace string) {
 	HealthReportsRetained.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
+}
+
+// DeleteNamespaceRetentionSeries removes every retention series of a
+// namespace that no longer exists, its pruned counters included, so a
+// cluster that churns namespaces does not accumulate series without bound.
+func DeleteNamespaceRetentionSeries(namespace string) {
+	HealthReportsRetained.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
+	HealthReportsPrunedTotal.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
 }

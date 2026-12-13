@@ -115,6 +115,38 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(recorder.Events).NotTo(Receive(), "and no second Event for the same pass")
 	})
 
+	It("keeps a namespace's pruned counters until the namespace is gone", func() {
+		r.Window = 0
+		create(newReport("orphan-1", "DNSCheck", "never-existed", "uid-x", now))
+		reconcile()
+		Expect(names()).To(BeEmpty())
+		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1))
+
+		Expect(reconcile().RequeueAfter).To(BeZero(), "an empty sweep of a live namespace waits for the next event")
+		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1), "the namespace lives: its counter stays")
+
+		// envtest runs no namespace controller, so the namespace stays terminating.
+		Expect(k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})).To(Succeed())
+		Expect(reconcile().RequeueAfter).To(Equal(retentionStalledAfter), "a terminating namespace is looked at again")
+		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1), "and keeps its counter until it is gone")
+
+		r.APIReader = goneNamespaceReader{Reader: k8sClient}
+		Expect(reconcile().RequeueAfter).To(BeZero())
+		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(BeZero(), "a gone namespace's counters are removed")
+		Expect(testutil.CollectAndCount(metrics.HealthReportsRetained)).To(BeZero())
+	})
+
+	It("reports a failed namespace read and keeps the counters", func() {
+		r.Window = 0
+		create(newReport("orphan-1", "DNSCheck", "never-existed", "uid-x", now))
+		reconcile()
+		calls := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &calls, fail: true}
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(HaveOccurred())
+		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1))
+	})
+
 	It("prunes orphans on the first pass when the window is zero", func() {
 		r.Window = 0
 		create(newReport("orphan-1", "DNSCheck", "never-existed", "uid-x", now))
@@ -1032,6 +1064,19 @@ func (c *snapshotClient) List(ctx context.Context, list client.ObjectList, opts 
 
 // countingReader counts uncached reads and, with fail set, refuses them all,
 // standing in for an API server outage.
+// goneNamespaceReader answers every Namespace read with NotFound, as the API
+// server does once a namespace's deletion finishes.
+type goneNamespaceReader struct {
+	client.Reader
+}
+
+func (g goneNamespaceReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, ok := obj.(*corev1.Namespace); ok {
+		return apierrors.NewNotFound(corev1.Resource("namespaces"), key.Name)
+	}
+	return g.Reader.Get(ctx, key, obj, opts...)
+}
+
 type countingReader struct {
 	client.Reader
 	calls      *int
