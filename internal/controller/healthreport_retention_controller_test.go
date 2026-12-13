@@ -562,6 +562,114 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("alive-1"), "the check exists, so its report is no orphan")
 	})
 
+	It("reaches a deletable report behind a budget's worth of refused deletes", func() {
+		r.Window = 0
+		r.Client = refusingClient{Client: k8sClient, prefix: "a-"}
+		var objs []client.Object
+		for i := range retentionWriteBudget {
+			objs = append(objs, newReport(fmt.Sprintf("a-%03d", i), "AddonCheck", "gone", "gone-uid", now))
+		}
+		objs = append(objs, newReport("b-ok", "AddonCheck", "gone", "gone-uid", now))
+		create(objs...)
+		for range 3 {
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		}
+		Expect(names()).NotTo(ContainElement("b-ok"), "the permitted delete was reached")
+		Expect(names()).To(HaveLen(retentionWriteBudget), "and every refused report is still there")
+	})
+
+	It("keeps reads for the cap while orphan confirmations keep failing", func() {
+		var objs []client.Object
+		for i := range retentionReadBudget + 1 {
+			// Their checks are gone from the cache and unreadable uncached.
+			objs = append(objs, newReport(fmt.Sprintf("o-%03d", i), "AddonCheck", fmt.Sprintf("fail-%03d", i), "f-uid", now.Add(-3*time.Hour)))
+		}
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "live", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		objs = append(objs,
+			newReport("live-old", "AddonCheck", "live", string(check.UID), now.Add(-2*time.Hour)),
+			newReport("live-new", "AddonCheck", "live", string(check.UID), now.Add(-time.Hour)),
+		)
+		create(objs...)
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, failPrefix: "fail-"}
+		r.CapPerKind = retentionReadBudget + 2
+		for pass := range 3 {
+			reads = 0
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+			Expect(reads).To(BeNumerically("<=", retentionReadBudget), "pass %d stays within the read budget", pass)
+		}
+		Expect(names()).NotTo(ContainElement("live-old"), "the readable live check's cap victim was confirmed and pruned")
+		Expect(names()).To(ContainElement("live-new"))
+		Expect(names()).To(HaveLen(retentionReadBudget+2), "and no unconfirmed orphan went")
+		Expect(deletedAt("o-000")).To(BeEmpty(), "or was stamped")
+	})
+
+	It("reaches every permitted action while every kind of write and read keeps failing", func() {
+		const n = 30 // per failing group: together they exceed both budgets
+		stamp := func(report *fathomv1.HealthReport, at time.Time) *fathomv1.HealthReport {
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: at.Format(time.RFC3339)}
+			return report
+		}
+		dnsCheck := func(name string) *fathomv1.DNSCheck {
+			c := &fathomv1.DNSCheck{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: fathomv1.DNSCheckSpec{Targets: []fathomv1.DNSTarget{{Name: "kubernetes.default.svc.cluster.local"}}}}
+			create(c)
+			return c
+		}
+		var objs []client.Object
+		for i := range n {
+			// Window: expired orphans whose deletes are refused.
+			objs = append(objs, stamp(newReport(fmt.Sprintf("rw-%03d", i), "NodeCertificateCheck", "wgone", "w-uid", now.Add(-5*time.Hour)), now.Add(-48*time.Hour)))
+			// Stamp: unstamped orphans whose stamps are refused.
+			objs = append(objs, newReport(fmt.Sprintf("rs-%03d", i), "NodeHealthCheck", "sgone", "s-uid", now.Add(-5*time.Hour)))
+			// Orphan reads: checks gone from the cache whose uncached reads fail.
+			objs = append(objs, newReport(fmt.Sprintf("fo-%03d", i), "AddonCheck", fmt.Sprintf("fo-%03d", i), "fo-uid", now.Add(-5*time.Hour)))
+			// Cap deletes refused: retained orphans of the capped kind, oldest.
+			objs = append(objs, stamp(newReport(fmt.Sprintf("rc-%03d", i), "DNSCheck", "cgone", "c-uid", now.Add(-6*time.Hour)), now.Add(-time.Hour)))
+			// Status reads: live checks whose re-reads fail, each with a cap victim.
+			c := dnsCheck(fmt.Sprintf("fs-%03d", i))
+			objs = append(objs,
+				newReport(fmt.Sprintf("fs-%03d-old", i), "DNSCheck", c.Name, string(c.UID), now.Add(-4*time.Hour)),
+				newReport(fmt.Sprintf("fs-%03d-new", i), "DNSCheck", c.Name, string(c.UID), now.Add(-time.Minute)),
+			)
+		}
+		// The permitted action of each kind.
+		gs := dnsCheck("gs")
+		objs = append(objs,
+			stamp(newReport("pw", "NodeCertificateCheck", "wgone", "w-uid", now.Add(-5*time.Hour)), now.Add(-48*time.Hour)), // window delete
+			newReport("ps", "NodeHealthCheck", "sgone", "s-uid", now.Add(-5*time.Hour)),                                     // stamp
+			newReport("go-1", "AddonCheck", "go", "go-uid", now.Add(-5*time.Hour)),                                          // orphan read, then stamp
+			newReport("pc-old", "DNSCheck", "gs", string(gs.UID), now.Add(-3*time.Hour)),                                    // status read, then cap delete
+			newReport("pc-new", "DNSCheck", "gs", string(gs.UID), now.Add(-time.Minute)),
+		)
+		create(objs...)
+		writes, reads := 0, 0
+		r.Client = refusingClient{Client: k8sClient, prefix: "r", calls: &writes}
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, failPrefix: "f"}
+		// Each kind but DNSCheck holds n+1 reports. DNSCheck holds 3n+2, of
+		// which 2n+1 are victims (rc, fs-*-old, pc-old).
+		r.CapPerKind = n + 1
+		for pass := range 8 {
+			writes, reads = 0, 0
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+			Expect(writes).To(BeNumerically("<=", retentionWriteBudget), "pass %d: writes within budget", pass)
+			Expect(reads).To(BeNumerically("<=", retentionReadBudget), "pass %d: reads within budget", pass)
+		}
+		got := names()
+		Expect(got).NotTo(ContainElement("pw"), "the permitted window delete happened")
+		Expect(deletedAt("ps")).NotTo(BeEmpty(), "the permitted stamp happened")
+		Expect(deletedAt("go-1")).NotTo(BeEmpty(), "the readable gone check was confirmed and its report stamped")
+		Expect(got).NotTo(ContainElement("pc-old"), "the readable live check's cap victim went")
+		Expect(got).To(ContainElement("pc-new"))
+		for i := range n {
+			Expect(got).To(ContainElement(fmt.Sprintf("rw-%03d", i)))
+			Expect(got).To(ContainElement(fmt.Sprintf("rc-%03d", i)))
+			Expect(got).To(ContainElement(fmt.Sprintf("fs-%03d-old", i)), "an unreadable live check loses nothing")
+			Expect(deletedAt(fmt.Sprintf("fo-%03d", i))).To(BeEmpty(), "an unconfirmed orphan is not stamped")
+			Expect(deletedAt(fmt.Sprintf("rs-%03d", i))).To(BeEmpty())
+		}
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}

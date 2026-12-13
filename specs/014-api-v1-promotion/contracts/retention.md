@@ -46,26 +46,66 @@ of that kind are deleted with reason `cap`. "Oldest" orders by
 
 Each pass attempts at most 50 writes (stamps and deletes, refused attempts
 included) and at most 50 uncached reads (confirming a check is gone,
-re-reading a live check's status before capping its reports, failed reads
-included), and requeues after one second if work remains and the pass made
-progress (a deletion, a stamp or a successful read), after a minute if it
-made none. A report whose check could not be confirmed gone within the read
-budget is left alone until a later pass, which starts where this one
-stopped, confirms it; a report already stamped needs no uncached
-confirmation once the operator's cache also finds its check gone. A
-live check whose status re-read fails is deferred: later passes re-read
-readable checks first and retry deferred ones with the reads left over, in
-rotation, so failing checks never starve a readable one. A report the API server refuses to write is
-reported and retried with backoff without blocking the rest of the pass. The
-cap never removes the report a live check's `status.lastReportName` names,
-nor a live check's newest report (created, its name not yet published to
-status; every report tied for newest when creation and observation times
-tie), so a namespace with more live checks of one kind than the cap
-stays above it by at most two reports per live check, more only while a
-check's newest timestamp is tied or the operator's cache still names an
-older report than the API server (before deleting any report of a live
-check, the cap re-reads that check's status uncached and spares both
-names). A pass never blocks a check's own reconcile.
+re-reading a live check's status before capping one of its reports, failed
+reads included). It requeues after one second if work remains and the pass
+made progress (a deletion, a stamp or a successful read), after a minute if
+it made none; a pass with a failed read or write returns the failures
+together once the rest of the pass has run, so it is retried with backoff.
+
+Deletes are bound to the UID and resourceVersion the pass listed: a report
+replaced under the same name since is never deleted in its predecessor's
+place, and a precondition conflict counts as "already gone".
+
+### Fairness
+
+Every read or write the API server refuses is **deferred**: the report (for
+a delete or stamp) or the check (for a read) is remembered per namespace,
+and fresh work is never queued behind it. Each pass then spends its budgets
+in this order:
+
+1. up to 10 reads retry deferred checks, in rotation from where the last
+   retry stopped;
+2. fresh orphan confirmations, in rotation from where the last pass stopped,
+   leaving 20 reads for the cap;
+3. up to 10 writes retry deferred reports, in rotation, each doing whatever
+   it is due now (window delete, cap delete or stamp);
+4. fresh window expiries, then the fresh cap, oldest first (a live check's
+   status is re-read before one of its reports goes);
+5. leftover reads finish orphan confirmations, then retry deferred checks;
+   what they settle is expired and capped as in step 4;
+6. fresh stamps;
+7. leftover writes retry deferred reports.
+
+A success clears a deferral; deferrals of reports or checks that are gone,
+or that are due nothing any more, are dropped. A refused report still counts
+towards its kind's excess, so a deletable newer report goes in its place.
+
+The guarantee: an action the API server permits is reached within
+⌈n/20⌉ passes if it has never failed, where n is the fresh work of its kind
+ahead of it, and within ⌈d/10⌉ passes once it has, where d is the work
+deferred on the same budget — however many objects keep failing, provided
+the operator's cache eventually reflects the API server. Every fresh write
+and every cap re-read leaves the fresh queue (it succeeds, finds the object
+gone, or is deferred), so that work drains at 20 or more actions per pass per
+budget; orphan confirmations rotate instead (a confirmed check whose stamps
+are refused is confirmed again next pass), so for them n is every check
+awaiting confirmation; and deferred work rotates at 10 or more per pass. A check whose state cannot be settled
+(its reads keep failing, or the cache never shows it) keeps all of its
+reports: never stamped, expired or capped on a guess. A report already
+stamped needs no uncached confirmation once the operator's cache also finds
+its check gone.
+
+### The cap's spared reports
+
+The cap never removes the report a live check's `status.lastReportName`
+names, nor a live check's newest report (created, its name not yet published
+to status; every report tied for newest when creation and observation times
+tie), so a namespace with more live checks of one kind than the cap stays
+above it by at most two reports per live check, more only while a check's
+newest timestamp is tied or the operator's cache still names an older report
+than the API server (before deleting any report of a live check, the cap
+re-reads that check's status uncached and spares both names). A pass never
+blocks a check's own reconcile.
 
 ## Observability
 

@@ -70,6 +70,15 @@ const (
 	// — every write met a report already gone or changed, say): retrying a
 	// second later would spin on the same stale view.
 	retentionStalledAfter = time.Minute
+	// retentionRetryShare is how many reads and how many writes each pass
+	// gives first to work that failed before (see retentionMemory), so
+	// failing work is retried every pass without ever queuing fresh work
+	// behind it.
+	retentionRetryShare = 10
+	// retentionCapReadShare is how many reads fresh orphan confirmations leave
+	// for the cap's status re-reads; the cap takes what it needs and any
+	// reads it leaves go back to orphan confirmation.
+	retentionCapReadShare = 20
 
 	eventReasonReportsPruned = "ReportsPruned"
 	eventActionRetain        = "Retain"
@@ -102,87 +111,75 @@ type HealthReportRetentionReconciler struct {
 	// Clock is the time source; nil means time.Now. Tests inject it.
 	Clock func() time.Time
 
-	// resume holds, per namespace, the report at which the last pass ran out
-	// of read budget while confirming checks gone; the next pass starts there.
-	// Without it every pass would spend the budget on the same leading
-	// reports, and a check gone behind more than a budget's worth of
-	// unconfirmable (or still live) ones would never be confirmed.
-	resumeMu sync.Mutex
-	resume   map[string]string
-	// deferred holds, per namespace, the live checks whose status re-read
-	// failed on an earlier pass, and deferFrom where the last pass's retries
-	// of them ran out of reads. The cap re-reads healthy checks first, oldest
-	// victim first, and gives deferred checks only the reads left over, in
-	// rotation from deferFrom, so checks that keep failing can neither starve
-	// a readable one nor each other. Both are guarded by resumeMu.
-	deferred  map[string]map[string]bool
-	deferFrom map[string]string
+	// memory carries, per namespace, what one pass leaves the next: the work
+	// that failed and where each rotation stopped (see retentionMemory).
+	memMu  sync.Mutex
+	memory map[string]retentionMemory
 }
 
-// deferredFor returns a copy of the namespace's deferred checks and the key
-// their retries start from.
-func (r *HealthReportRetentionReconciler) deferredFor(namespace string) (map[string]bool, string) {
-	r.resumeMu.Lock()
-	defer r.resumeMu.Unlock()
-	out := make(map[string]bool, len(r.deferred[namespace]))
-	for k := range r.deferred[namespace] {
-		out[k] = true
-	}
-	return out, r.deferFrom[namespace]
+// retentionMemory is the fairness state a namespace's passes share.
+//
+// Every read (an uncached check GET) and every write (a delete or a stamp)
+// that fails is deferred: fresh work is never queued behind it. Each pass
+// first gives up to retentionRetryShare reads and writes to deferred work, in
+// rotation from where the last pass's retries stopped; then fresh work gets
+// the rest, in the documented order (window expiries, the cap oldest first,
+// stamps), with orphan confirmations held to all but retentionCapReadShare
+// reads so the cap's status re-reads always have some; then whatever is left
+// goes back to the deferred rotation. A success clears a deferral; entries
+// for objects that are gone, or no longer need the work, are dropped.
+type retentionMemory struct {
+	deferredReads  map[string]bool    // source keys whose uncached read failed
+	deferredWrites map[types.UID]bool // reports whose delete or stamp was refused
+	readsFrom      string             // deferred reads resume at this source key
+	writesFrom     string             // deferred writes resume at this report name
+	orphansFrom    string             // fresh orphan confirmations resume at this source key
 }
 
-// setDeferred records the namespace's deferred checks and where their
-// retries start next pass.
-func (r *HealthReportRetentionReconciler) setDeferred(namespace string, deferred map[string]bool, from string) {
-	r.resumeMu.Lock()
-	defer r.resumeMu.Unlock()
-	if r.deferred == nil {
-		r.deferred, r.deferFrom = map[string]map[string]bool{}, map[string]string{}
-	}
-	if len(deferred) == 0 {
-		delete(r.deferred, namespace)
-	} else {
-		r.deferred[namespace] = deferred
-	}
-	if from == "" {
-		delete(r.deferFrom, namespace)
-	} else {
-		r.deferFrom[namespace] = from
-	}
+func (m retentionMemory) empty() bool {
+	return len(m.deferredReads) == 0 && len(m.deferredWrites) == 0 && m.readsFrom == "" && m.writesFrom == "" && m.orphansFrom == ""
 }
 
-// resumeFrom returns the report name the namespace's next pass starts at.
-func (r *HealthReportRetentionReconciler) resumeFrom(namespace string) string {
-	r.resumeMu.Lock()
-	defer r.resumeMu.Unlock()
-	return r.resume[namespace]
+// memoryFor returns a working copy of the namespace's memory.
+func (r *HealthReportRetentionReconciler) memoryFor(namespace string) retentionMemory {
+	r.memMu.Lock()
+	defer r.memMu.Unlock()
+	m := r.memory[namespace]
+	out := retentionMemory{
+		deferredReads:  make(map[string]bool, len(m.deferredReads)),
+		deferredWrites: make(map[types.UID]bool, len(m.deferredWrites)),
+		readsFrom:      m.readsFrom,
+		writesFrom:     m.writesFrom,
+		orphansFrom:    m.orphansFrom,
+	}
+	for k := range m.deferredReads {
+		out.deferredReads[k] = true
+	}
+	for k := range m.deferredWrites {
+		out.deferredWrites[k] = true
+	}
+	return out
 }
 
-// setResume records where the next pass starts; "" starts from the top.
-func (r *HealthReportRetentionReconciler) setResume(namespace, name string) {
-	r.resumeMu.Lock()
-	defer r.resumeMu.Unlock()
-	if name == "" {
-		delete(r.resume, namespace)
+func (r *HealthReportRetentionReconciler) saveMemory(namespace string, m retentionMemory) {
+	r.memMu.Lock()
+	defer r.memMu.Unlock()
+	if m.empty() {
+		delete(r.memory, namespace)
 		return
 	}
-	if r.resume == nil {
-		r.resume = map[string]string{}
+	if r.memory == nil {
+		r.memory = map[string]retentionMemory{}
 	}
-	r.resume[namespace] = name
+	r.memory[namespace] = m
 }
 
-// rotatedOrder lists the reports by name, starting at the first whose name is
-// not before start and wrapping around, so the read budget reaches every
-// report over successive passes, deterministically.
-func rotatedOrder(items []fathomv1.HealthReport, start string) []int {
-	order := make([]int, len(items))
-	for i := range order {
-		order[i] = i
-	}
-	sort.Slice(order, func(a, b int) bool { return items[order[a]].Name < items[order[b]].Name })
-	at := sort.Search(len(order), func(i int) bool { return items[order[i]].Name >= start })
-	return append(order[at:], order[:at]...)
+// rotate returns keys sorted, starting at the first not before from and
+// wrapping around, so successive passes reach every key deterministically.
+func rotate(keys []string, from string) []string {
+	sort.Strings(keys)
+	at := sort.SearchStrings(keys, from)
+	return append(keys[at:len(keys):len(keys)], keys[:at]...)
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=get;list;watch;patch;delete
@@ -194,16 +191,16 @@ func (r *HealthReportRetentionReconciler) now() time.Time {
 	return time.Now()
 }
 
-// readBudget counts down a pass's uncached reads; short records that some
-// work went unconfirmed because the budget ran out.
-type readBudget struct {
+// budget counts down a pass's reads or writes; short records that some work
+// was left undone because it ran out.
+type budget struct {
 	left  int
 	short bool
-	done  bool // at least one read succeeded: progress for this pass
 }
 
-func (b *readBudget) take() bool {
-	if b.left <= 0 {
+// take spends one unit unless that would leave keep or fewer.
+func (b *budget) take(keep int) bool {
+	if b.left <= keep {
 		b.short = true
 		return false
 	}
@@ -227,11 +224,58 @@ func sourceOf(report *fathomv1.HealthReport) reportSource {
 	}
 }
 
+// sourceState is what a pass knows about a report's check.
+type sourceState int
+
+const (
+	// sourcePending: the cache finds the check gone and no stamp says the
+	// operator confirmed it; an uncached read must confirm it.
+	sourcePending sourceState = iota
+	// sourceCachedLive: the cache finds the check; the cap re-reads its status
+	// uncached before taking one of its reports.
+	sourceCachedLive
+	// sourceGone: confirmed gone (uncached, or cache and stamp agree).
+	sourceGone
+	// sourceLive: confirmed alive by an uncached read this pass.
+	sourceLive
+	// sourceUnsure: a read of it failed this pass; none of its reports is touched.
+	sourceUnsure
+)
+
+type sourceInfo struct {
+	src     reportSource
+	state   sourceState
+	reports []*fathomv1.HealthReport
+	newest  map[string]bool // reports tied for newest, spared while the check lives
+}
+
+// retentionPass is one sweep of one namespace.
+type retentionPass struct {
+	r         *HealthReportRetentionReconciler
+	ctx       context.Context
+	namespace string
+	now       time.Time
+
+	sources   map[string]*sourceInfo // by source key
+	sourceFor map[types.UID]*sourceInfo
+	count     map[string]int  // standing operator reports per kind
+	protected map[string]bool // report names the cap spares
+
+	reads, writes budget
+	mem           retentionMemory
+	failures      []error
+
+	deleted map[types.UID]bool
+	pruned  map[string]map[string]int // reason -> kind -> count
+	last    *fathomv1.HealthReport
+	readOK  bool // a read succeeded: progress
+	stamped bool // a stamp was written: progress
+}
+
 // Reconcile sweeps one namespace (req.Name).
 func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	namespace := req.Name
 	log := logf.FromContext(ctx).WithValues("namespace", namespace)
-	now := r.now()
 
 	var list fathomv1.HealthReportList
 	if err := r.List(ctx, &list, client.InNamespace(namespace)); err != nil {
@@ -239,377 +283,97 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	}
 	if len(list.Items) == 0 {
 		// Nothing to retain: drop the namespace's gauge series rather than pin
-		// four zero-valued ones for every namespace ever swept.
+		// four zero-valued ones for every namespace ever swept, and forget it.
 		metrics.DeleteRetentionSeries(namespace)
+		r.saveMemory(namespace, retentionMemory{})
 		return ctrl.Result{}, nil
 	}
 
-	reads := &readBudget{left: retentionReadBudget}
-
-	// Orphans: reports whose check (same kind, name and UID) no longer exists.
-	// The operator writes a stamp only once the check was confirmed gone, and
-	// a UID never comes back, so when the cache also finds the check gone a
-	// stamped source needs no uncached confirmation: the window's expiries
-	// cost no GET, and the read budget goes to checks not yet confirmed. The
-	// cached lookup is still made: anyone who can patch a report can add the
-	// annotation, and a stamp alone must never outvote a check the cache can
-	// see. A report without a UID label follows the name alone, which a new
-	// check can take again, so it never qualifies; nor does a foreign kind.
-	alive := map[reportSource]bool{}
-	stampedGone := map[reportSource]bool{}
-	for i := range list.Items {
-		report := &list.Items[i]
-		if src := sourceOf(report); src.uid != "" && src.name != "" && reportWritingKind(src.kind) {
-			if _, stamped := orphanedAt(report); stamped {
-				stampedGone[src] = true
-			}
-		}
+	p := &retentionPass{
+		r: r, ctx: ctx, namespace: namespace, now: r.now(),
+		sources:   map[string]*sourceInfo{},
+		sourceFor: map[types.UID]*sourceInfo{},
+		count:     map[string]int{},
+		protected: map[string]bool{},
+		reads:     budget{left: retentionReadBudget},
+		writes:    budget{left: retentionWriteBudget},
+		mem:       r.memoryFor(namespace),
+		deleted:   map[types.UID]bool{},
+		pruned:    map[string]map[string]int{},
 	}
-	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
-	newest := map[reportSource][]*fathomv1.HealthReport{} // ties kept together
-	var orphans []*fathomv1.HealthReport
-	// Failed reads and writes are collected and returned together once the
-	// whole pass has run: one check the API server will not show must not
-	// hold up the rest of the namespace (already-stamped reports need no read
-	// to expire), and the returned error still backs the namespace off.
-	var failures []error
-	unconfirmed := map[reportSource]bool{} // alive by assumption: neither window nor cap
-	resumeAt := ""                         // where this pass ran out of reads, if it did
-	for _, i := range rotatedOrder(list.Items, r.resumeFrom(namespace)) {
-		report := &list.Items[i]
-		src := sourceOf(report)
-		if src.name == "" || !reportWritingKind(src.kind) {
-			// Not a report this operator wrote: never an orphan, so neither
-			// the window nor a stamp ever reaches it (and the cap skips it too).
-			continue
-		}
-		if report.DeletionTimestamp != nil {
-			// Already being deleted (a finalizer holds it): it is on its way
-			// out, so it is neither an orphan to expire again nor retained,
-			// and the cap counts it as gone. Deleting it again would succeed
-			// and count it as pruned on every pass until the finalizer goes;
-			// it was counted once, by the pass whose delete succeeded.
-			continue
-		}
-		live, known := alive[src]
-		if !known {
-			wasShort := reads.short
-			var latest string
-			var unsure bool
-			var err error
-			live, latest, unsure, err = r.checkExists(ctx, namespace, src, reads, stampedGone[src])
-			if err != nil {
-				failures = append(failures, err)
-			}
-			if unsure {
-				unconfirmed[src] = true
-			}
-			if !wasShort && reads.short {
-				resumeAt = report.Name
-			}
-			alive[src] = live
-			if live && latest != "" {
-				protected[latest] = true
-			}
-		}
-		if !live {
-			orphans = append(orphans, report)
-			continue
-		}
-		switch cur := newest[src]; {
-		case len(cur) == 0 || (!sameAge(cur[0], report) && olderHealthReport(cur[0], report, "")):
-			newest[src] = []*fathomv1.HealthReport{report}
-		case sameAge(cur[0], report):
-			newest[src] = append(cur, report)
-		}
-	}
-	r.setResume(namespace, resumeAt)
-	// A live check's newest report is spared too, not only the one its status
-	// names: a writer creates the report first and publishes
-	// status.lastReportName after, and this sweep (triggered by that very
-	// creation) can run in between. Sparing only the named, previous report
-	// would cap away the new one and leave the writer publishing a dangling
-	// name that an unchanged verdict never recreates. Timestamps are coarse
-	// (whole seconds) and report names are hashes, so when several reports
-	// share the newest creation and observation time nothing says which one
-	// is in flight: all of them are spared rather than letting the name
-	// tie-break pick one. Each live check therefore holds back two reports
-	// from the cap, more only while its newest timestamp is tied.
-	for _, reports := range newest {
-		for _, report := range reports {
-			protected[report.Name] = true
-		}
-	}
-
-	// Writes are budgeted and tolerant: one report the API server refuses (an
-	// admission policy, a missing verb) must not stop the rest of the namespace
-	// from being stamped, expired or capped, so failures are collected and the
-	// pass is returned as failed only once everything else has been tried.
-	budget := retentionWriteBudget
-	pruned := map[string]map[string]int{} // reason -> kind -> count
-	deleted := map[types.UID]bool{}
-	attempted := map[types.UID]bool{} // deletes tried this pass, refused or not
-	var last *fathomv1.HealthReport
-	// remove reports whether the report is gone: deleted now, or already gone
-	// (NotFound), which is the outcome either way. Only a deletion this pass
-	// made is counted, though: a report a stale list still shows, or that the
-	// check's own history prune removed meanwhile, is gone for the cap's
-	// arithmetic but was not pruned here, so it adds nothing to the counter or
-	// the Event. The delete is bound to the UID and resourceVersion the sweep
-	// read: a report deleted and recreated under the same name since the list
-	// (by its check, or by someone else entirely) is a different object the
-	// window or cap decision never looked at, and a precondition Conflict
-	// means the observed one is gone just as NotFound does.
-	remove := func(report *fathomv1.HealthReport, reason string) bool {
-		budget-- // an attempt the API server saw, refused or not
-		attempted[report.UID] = true
-		err := r.Delete(ctx, report, client.Preconditions{UID: &report.UID, ResourceVersion: &report.ResourceVersion})
-		switch {
-		case apierrors.IsNotFound(err), apierrors.IsConflict(err):
-			deleted[report.UID] = true
-			return true
-		case err != nil:
-			failures = append(failures, fmt.Errorf("delete HealthReport %s/%s: %w", report.Namespace, report.Name, err))
-			return false
-		}
-		deleted[report.UID] = true
-		if pruned[reason] == nil {
-			pruned[reason] = map[string]int{}
-		}
-		pruned[reason][report.Labels[fathomv1.LabelHealthReportSourceKind]]++
-		last = report
-		return true
-	}
+	p.classify(list.Items)
 
 	// Deletions come before stamps. A stamp only starts a clock, while the
-	// window's expiries and the cap are what bound the namespace; if stamps
-	// spent the budget first, a policy that refuses patches but allows deletes
-	// would exhaust every pass on the same refused stamps (50 unstamped
-	// orphans suffice) and the cap would never run. In this order a policy
-	// that refuses deletes instead starves stamps, which only postpones
-	// deletion: the safe direction.
-
-	// Window: expire the old orphans, set the unstamped aside for the stamp
-	// phase, and remember how soon the earliest survivor is due so the next
-	// pass is not left to the hourly resync or to unrelated report traffic in
-	// the namespace.
-	var nextExpiry time.Duration
-	var unstamped []*fathomv1.HealthReport
-	for _, report := range orphans {
-		if r.Window <= 0 {
-			if budget > 0 {
-				remove(report, pruneReasonWindow)
-			}
-			continue
-		}
-		deletedAt, ok := orphanedAt(report)
-		if !ok {
-			unstamped = append(unstamped, report)
-			continue
-		}
-		if remaining := r.Window - now.Sub(deletedAt); remaining > 0 {
-			nextExpiry = soonerExpiry(nextExpiry, remaining)
-			continue
-		}
-		if budget > 0 {
-			remove(report, pruneReasonWindow)
-		}
-	}
-
-	// Cap: per kind, oldest first, live and orphaned alike — except the report
-	// a live check's status.lastReportName still names, which stays referenceable,
-	// and each live check's newest report, whose name may not be published yet.
-	// Only the reports this operator writes are counted or capped: the same
-	// foreign reports orphan detection skips (no source name, or a kind
-	// checkExists treats as alive) are never this sweep's to delete.
-	byKind := map[string][]*fathomv1.HealthReport{}
-	for i := range list.Items {
-		report := &list.Items[i]
-		if deleted[report.UID] || report.DeletionTimestamp != nil {
-			continue
-		}
-		kind := report.Labels[fathomv1.LabelHealthReportSourceKind]
-		if !reportWritingKind(kind) || report.Labels[fathomv1.LabelHealthReportSourceName] == "" {
-			continue
-		}
-		byKind[kind] = append(byKind[kind], report)
-	}
-	// The cached status pointer can lag too: the API may already name a newer
-	// report than the informer has seen, and sparing only the cached name
-	// would cap away the one the check names now. Before the cap deletes any
-	// report of a live check, that check's status is re-read uncached (once
-	// per check per pass, and only for checks that actually have a victim)
-	// and the report it names is spared too; the cached name stays spared as
-	// well. A check whose status cannot be re-read loses no reports this pass.
-	//
-	// The re-reads draw on the pass's read budget, and are shared out in two
-	// tiers so that checks whose reads keep failing cannot starve the rest:
-	// first every other check, in the cap's own oldest-victim-first order;
-	// then, with the reads left over, the checks deferred by an earlier
-	// failure, in rotation from where the last pass's retries stopped. A
-	// failure defers a check, a success restores it. Deletion stays
-	// oldest-first among the checks confirmed this pass.
-	deferred, deferFrom := r.deferredFor(namespace)
-	stillDeferred := map[string]bool{}
-	for k := range deferred {
-		stillDeferred[k] = true
-	}
-	deferShort := "" // the deferred check at which this pass ran out of reads
-	confirmed := map[reportSource]bool{}
-	confirmLatest := func(src reportSource) (ok, starved bool) {
-		if ok, seen := confirmed[src]; seen {
-			return ok, false
-		}
-		if !reads.take() {
-			confirmed[src] = false // unconfirmed: its reports wait for the next pass
-			return false, true
-		}
-		_, latest, err := r.sourceMatches(ctx, r.apiReader(), namespace, src)
-		if err != nil {
-			failures = append(failures, err)
-			confirmed[src] = false
-			stillDeferred[src.key()] = true
-			return false, false
-		}
-		reads.done = true
-		delete(stillDeferred, src.key())
-		if latest != "" {
-			protected[latest] = true
-		}
-		confirmed[src] = true
-		return true, false
-	}
-	if r.CapPerKind > 0 {
-		kinds := make([]string, 0, len(byKind))
-		excess := map[string]int{}
-		for kind, reports := range byKind {
-			if excess[kind] = len(reports) - r.CapPerKind; excess[kind] > 0 {
-				kinds = append(kinds, kind)
-				sort.Slice(reports, func(i, j int) bool { return olderHealthReport(reports[i], reports[j], "") })
-			}
-		}
-		sort.Strings(kinds)
-		for _, retrying := range []bool{false, true} {
-			for _, kind := range kinds {
-				victims := byKind[kind]
-				if retrying {
-					victims = deferredVictims(victims, alive, deferred, deferFrom)
-				}
-				for _, victim := range victims {
-					if excess[kind] <= 0 || budget == 0 {
-						break
-					}
-					if protected[victim.Name] || deleted[victim.UID] {
-						continue
-					}
-					// A report the window already tried to delete this pass was
-					// refused (a success would have removed it from the list):
-					// asking again only spends budget a deletable newer victim
-					// needs, and a namespace of refused expired orphans would
-					// exhaust every pass on the same refusals.
-					if attempted[victim.UID] {
-						continue
-					}
-					src := sourceOf(victim)
-					// A check this pass could not confirm either way keeps all of
-					// its reports until a pass that can.
-					if unconfirmed[src] {
-						continue
-					}
-					if alive[src] {
-						if !retrying && deferred[src.key()] {
-							continue // its turn comes with the reads left over
-						}
-						ok, starved := confirmLatest(src)
-						if retrying && starved && deferShort == "" {
-							deferShort = src.key()
-						}
-						if !ok || protected[victim.Name] {
-							continue
-						}
-					}
-					// Only a removal shrinks the excess: a refused victim must not
-					// stand in for a deletable newer one, or every retry picks the
-					// same refusal and the kind stays over its cap. The budget
-					// still bounds how far past refusals one pass walks.
-					if remove(victim, pruneReasonCap) {
-						excess[kind]--
-					}
-				}
-			}
-		}
-	}
-	// Forget deferred checks that are gone or no longer live.
-	liveKeys := map[string]bool{}
-	for src, live := range alive {
-		if live {
-			liveKeys[src.key()] = true
-		}
-	}
-	for k := range stillDeferred {
-		if !liveKeys[k] {
-			delete(stillDeferred, k)
-		}
-	}
-	r.setDeferred(namespace, stillDeferred, deferShort)
-
-	// Stamp: record the first observation of each orphan the cap left behind,
-	// with whatever budget the deletions did not spend.
-	stamped := false
-	for _, report := range unstamped {
-		if budget == 0 {
-			break
-		}
-		if deleted[report.UID] {
-			continue // capped away this pass; nothing left to stamp
-		}
-		budget--
-		ok, err := r.stamp(ctx, report, now)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		stamped = stamped || ok
-		// Stamped now, or (on a Conflict) by someone no later than now: either
-		// way it expires no later than one window from now.
-		nextExpiry = soonerExpiry(nextExpiry, r.Window)
-	}
+	// window's expiries and the cap are what bound the namespace; in this
+	// order a policy that refuses deletes delays stamps, which only postpones
+	// deletion: the safe direction. Retries of deferred work go first, held
+	// to a share, so fresh work always has most of each budget and failing
+	// work is still retried every pass.
+	p.retryReads(retentionRetryShare)
+	p.confirmOrphans(retentionCapReadShare)
+	p.retryWrites(retentionRetryShare)
+	p.expire()
+	p.capKinds()
+	// Leftover reads: orphan confirmations past the cap's share, then
+	// deferred reads; whatever they settle is expired and capped like the
+	// rest. Then the last fresh work, the stamps, and only then do leftover
+	// writes go to deferred work.
+	p.confirmOrphans(0)
+	p.retryReads(retentionReadBudget)
+	p.expire()
+	p.capKinds()
+	p.stampOrphans()
+	p.retryWrites(retentionWriteBudget)
+	p.remember()
 
 	// Observability: what is retained now, what went, and why.
+	var nextExpiry time.Duration
 	retained := map[string]int{}
-	for _, report := range orphans {
-		if !deleted[report.UID] {
-			retained[report.Labels[fathomv1.LabelHealthReportSourceKind]]++
+	for _, s := range p.sources {
+		if s.state != sourceGone {
+			continue
+		}
+		for _, report := range s.reports {
+			if p.deleted[report.UID] {
+				continue
+			}
+			retained[s.src.kind]++
+			if at, ok := orphanedAt(report); ok && r.Window > 0 {
+				if remaining := r.Window - p.now.Sub(at); remaining > 0 {
+					nextExpiry = soonerExpiry(nextExpiry, remaining)
+				}
+			}
 		}
 	}
 	r.observeRetained(namespace, retained)
 	total := 0
-	for reason, kinds := range pruned {
+	for reason, kinds := range p.pruned {
 		for kind, n := range kinds {
 			metrics.RecordReportsPruned(namespace, kind, reason, n)
 			total += n
 		}
 	}
 	if total > 0 {
-		log.Info("pruned HealthReports", "deleted", total, "window", countOf(pruned, pruneReasonWindow), "cap", countOf(pruned, pruneReasonCap))
-		if r.Recorder != nil && last != nil {
+		log.Info("pruned HealthReports", "deleted", total, "window", countOf(p.pruned, pruneReasonWindow), "cap", countOf(p.pruned, pruneReasonCap))
+		if r.Recorder != nil && p.last != nil {
 			// An Event may reference an object that no longer exists (Pod events
 			// do); regarding the last pruned report keeps it in the namespace,
 			// which a cluster-scoped subject could not (research R11).
-			r.Recorder.Eventf(last, nil, corev1.EventTypeNormal, eventReasonReportsPruned, eventActionRetain,
-				"pruned %d HealthReports (window: %d, cap: %d)", total, countOf(pruned, pruneReasonWindow), countOf(pruned, pruneReasonCap))
+			r.Recorder.Eventf(p.last, nil, corev1.EventTypeNormal, eventReasonReportsPruned, eventActionRetain,
+				"pruned %d HealthReports (window: %d, cap: %d)", total, countOf(p.pruned, pruneReasonWindow), countOf(p.pruned, pruneReasonCap))
 		}
 	}
-	if len(failures) > 0 {
-		return ctrl.Result{}, fmt.Errorf("%d retention read(s) or write(s) in %s failed: %w", len(failures), namespace, errors.Join(failures...))
+	// Failed reads and writes are returned together once the whole pass has
+	// run, so the rate limiter backs the namespace off without one refusal
+	// holding up the rest.
+	if len(p.failures) > 0 {
+		return ctrl.Result{}, fmt.Errorf("%d retention read(s) or write(s) in %s failed: %w", len(p.failures), namespace, errors.Join(p.failures...))
 	}
-	if budget == 0 || reads.short {
+	if p.writes.short || p.reads.short {
 		// Unfinished work continues shortly, but only after a pass that moved
 		// something; one that only met reports already gone or changed waits
-		// longer rather than spin on the same stale view. Failed writes and
-		// reads never get here: they return an error, and controller-runtime's
-		// rate limiter backs off.
-		if total > 0 || stamped || reads.done {
+		// longer rather than spin on the same stale view.
+		if total > 0 || p.stamped || p.readOK {
 			return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 		}
 		return ctrl.Result{RequeueAfter: retentionStalledAfter}, nil
@@ -617,25 +381,383 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
 }
 
-// deferredVictims returns the victims of live checks deferred by an earlier
-// failed re-read, ordered by check in rotation from the key from (so the
-// leftover reads reach every deferred check over successive passes), then
-// oldest first within a check.
-func deferredVictims(victims []*fathomv1.HealthReport, alive map[reportSource]bool, deferred map[string]bool, from string) []*fathomv1.HealthReport {
-	var out []*fathomv1.HealthReport
-	for _, v := range victims {
-		if src := sourceOf(v); alive[src] && deferred[src.key()] {
-			out = append(out, v)
+// classify groups the operator's reports by check and asks the cache about
+// each check. Reports the operator did not write (an unknown kind, no source
+// name) and reports already being deleted are left out entirely: nothing in
+// the pass can reach them. A report held by a finalizer was counted once, by
+// the pass whose delete succeeded, and the cap counts it as gone.
+func (p *retentionPass) classify(items []fathomv1.HealthReport) {
+	for i := range items {
+		report := &items[i]
+		src := sourceOf(report)
+		if src.name == "" || !reportWritingKind(src.kind) || report.DeletionTimestamp != nil {
+			continue
+		}
+		s := p.sources[src.key()]
+		if s == nil {
+			s = &sourceInfo{src: src}
+			p.sources[src.key()] = s
+		}
+		s.reports = append(s.reports, report)
+		p.sourceFor[report.UID] = s
+		p.count[src.kind]++
+	}
+	for _, s := range p.sources {
+		// The cached lookup costs no read. The operator writes a stamp only
+		// once the check was confirmed gone, and a UID never comes back, so
+		// when the cache also finds the check gone a stamped source needs no
+		// uncached confirmation; a stamp alone never outvotes a check the cache
+		// can see, since anyone who can patch a report can add one. A report
+		// without a UID label follows the name alone, which a new check can
+		// take again, so it never qualifies.
+		live, latest, err := p.r.sourceMatches(p.ctx, p.r.Client, p.namespace, s.src)
+		switch {
+		case err != nil:
+			p.failures = append(p.failures, err)
+			s.state = sourceUnsure
+		case live:
+			s.state = sourceCachedLive
+			if latest != "" {
+				p.protected[latest] = true
+			}
+		case s.src.uid != "" && slices.ContainsFunc(s.reports, func(r *fathomv1.HealthReport) bool { _, ok := orphanedAt(r); return ok }):
+			s.state = sourceGone
+		default:
+			s.state = sourcePending
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := sourceOf(out[i]).key(), sourceOf(out[j]).key()
-		if aFirst, bFirst := a >= from, b >= from; aFirst != bFirst {
-			return aFirst
+	// A live check has its newest report spared, not only the one its status
+	// names: a writer creates the report first and publishes
+	// status.lastReportName after, and this sweep (triggered by that very
+	// creation) can run in between. Timestamps are coarse (whole seconds) and
+	// report names are hashes, so every report tied for newest is spared.
+	// Each live check therefore holds back two reports from the cap, more only
+	// while its newest timestamp is tied or the cache lags its status. Whether
+	// a check lives may only be settled later in the pass, so capVictim
+	// applies this once it is.
+	for _, s := range p.sources {
+		s.newest = map[string]bool{}
+		var newest []*fathomv1.HealthReport
+		for _, report := range s.reports {
+			switch {
+			case len(newest) == 0 || (!sameAge(newest[0], report) && olderHealthReport(newest[0], report, "")):
+				newest = []*fathomv1.HealthReport{report}
+			case sameAge(newest[0], report):
+				newest = append(newest, report)
+			}
 		}
-		return a < b // stable: oldest first within one check
-	})
+		for _, report := range newest {
+			s.newest[report.Name] = true
+		}
+	}
+}
+
+// resolve settles whether a check is gone with an uncached read (see
+// APIReader), within the read budget leaving keep reads over. The read also
+// refreshes a live check's status, whose named report the cap then spares as
+// well as the cached one. A deferred check is read only by a retry; a failed
+// read defers it and leaves it unsure for the rest of the pass.
+func (p *retentionPass) resolve(s *sourceInfo, retry bool, keep int) bool {
+	switch s.state {
+	case sourceGone, sourceLive:
+		return true
+	case sourceUnsure:
+		return false
+	}
+	k := s.src.key()
+	if p.mem.deferredReads[k] && !retry {
+		return false
+	}
+	if !p.reads.take(keep) {
+		return false
+	}
+	live, latest, err := p.r.sourceMatches(p.ctx, p.r.apiReader(), p.namespace, s.src)
+	if err != nil {
+		p.failures = append(p.failures, err)
+		p.mem.deferredReads[k] = true
+		s.state = sourceUnsure
+		return false
+	}
+	p.readOK = true
+	delete(p.mem.deferredReads, k)
+	if !live {
+		s.state = sourceGone
+		return true
+	}
+	s.state = sourceLive
+	if latest != "" {
+		p.protected[latest] = true
+	}
+	return true
+}
+
+// confirmOrphans spends reads on checks the cache finds gone, in rotation from
+// where the last pass stopped, leaving keep reads for the cap.
+func (p *retentionPass) confirmOrphans(keep int) {
+	var keys []string
+	for k, s := range p.sources {
+		if s.state == sourcePending && !p.mem.deferredReads[k] {
+			keys = append(keys, k)
+		}
+	}
+	from := p.mem.orphansFrom
+	p.mem.orphansFrom = ""
+	for _, k := range rotate(keys, from) {
+		if p.reads.left <= keep {
+			// Out of reads (or down to the cap's share): resume here.
+			p.reads.short = p.reads.short || keep == 0
+			p.mem.orphansFrom = k
+			return
+		}
+		p.resolve(p.sources[k], false, keep)
+	}
+}
+
+// retryReads re-reads deferred checks, at most limit of them, in rotation
+// from where the last retry stopped.
+func (p *retentionPass) retryReads(limit int) {
+	var keys []string
+	for k, s := range p.sources {
+		if p.mem.deferredReads[k] && (s.state == sourcePending || s.state == sourceCachedLive) {
+			keys = append(keys, k)
+		}
+	}
+	from := p.mem.readsFrom
+	p.mem.readsFrom = ""
+	spent := 0
+	for _, k := range rotate(keys, from) {
+		if spent == limit || p.reads.left == 0 {
+			// Out of reads (or of the retry share): resume here.
+			p.reads.short = p.reads.short || p.reads.left == 0
+			p.mem.readsFrom = k
+			return
+		}
+		spent++
+		p.resolve(p.sources[k], true, 0)
+	}
+}
+
+// remove deletes a report the pass observed. The delete is bound to the UID
+// and resourceVersion the sweep read: a report deleted and recreated under the
+// same name since the list is a different object no decision here looked at,
+// and a precondition Conflict means the observed one is gone just as NotFound
+// does. Only a deletion this pass made is counted: one already gone adds
+// nothing to the counter or the Event. A refused delete is deferred.
+func (p *retentionPass) remove(report *fathomv1.HealthReport, reason string, retry bool) bool {
+	if p.deleted[report.UID] {
+		return true
+	}
+	if p.mem.deferredWrites[report.UID] && !retry {
+		return false
+	}
+	if !p.writes.take(0) {
+		return false
+	}
+	err := p.r.Delete(p.ctx, report, client.Preconditions{UID: &report.UID, ResourceVersion: &report.ResourceVersion})
+	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		p.failures = append(p.failures, fmt.Errorf("delete HealthReport %s/%s: %w", report.Namespace, report.Name, err))
+		p.mem.deferredWrites[report.UID] = true
+		return false
+	}
+	delete(p.mem.deferredWrites, report.UID)
+	p.deleted[report.UID] = true
+	kind := report.Labels[fathomv1.LabelHealthReportSourceKind]
+	p.count[kind]--
+	if err == nil {
+		if p.pruned[reason] == nil {
+			p.pruned[reason] = map[string]int{}
+		}
+		p.pruned[reason][kind]++
+		p.last = report
+	}
+	return true
+}
+
+// stampReport records when the report's check was found gone; a refused stamp
+// is deferred.
+func (p *retentionPass) stampReport(report *fathomv1.HealthReport, retry bool) {
+	if p.mem.deferredWrites[report.UID] && !retry {
+		return
+	}
+	if !p.writes.take(0) {
+		return
+	}
+	wrote, err := p.r.stamp(p.ctx, report, p.now)
+	if err != nil {
+		p.failures = append(p.failures, err)
+		p.mem.deferredWrites[report.UID] = true
+		return
+	}
+	delete(p.mem.deferredWrites, report.UID)
+	p.stamped = p.stamped || wrote
+}
+
+// windowDue reports whether an orphan's window has run out.
+func (p *retentionPass) windowDue(report *fathomv1.HealthReport) bool {
+	if p.r.Window <= 0 {
+		return true
+	}
+	at, ok := orphanedAt(report)
+	return ok && p.r.Window-p.now.Sub(at) <= 0
+}
+
+func (p *retentionPass) needsStamp(report *fathomv1.HealthReport) bool {
+	_, ok := orphanedAt(report)
+	return p.r.Window > 0 && !ok
+}
+
+// goneSources lists the checks confirmed gone, in a fixed order.
+func (p *retentionPass) goneSources() []*sourceInfo {
+	var out []*sourceInfo
+	for _, s := range p.sources {
+		if s.state == sourceGone {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].src.key() < out[j].src.key() })
 	return out
+}
+
+// expire deletes confirmed orphans whose window has run out.
+func (p *retentionPass) expire() {
+	for _, s := range p.goneSources() {
+		for _, report := range s.reports {
+			if !p.deleted[report.UID] && p.windowDue(report) {
+				p.remove(report, pruneReasonWindow, false)
+			}
+		}
+	}
+}
+
+// stampOrphans stamps confirmed orphans not yet stamped.
+func (p *retentionPass) stampOrphans() {
+	for _, s := range p.goneSources() {
+		for _, report := range s.reports {
+			if !p.deleted[report.UID] && p.needsStamp(report) {
+				p.stampReport(report, false)
+			}
+		}
+	}
+}
+
+// capVictim reports whether the cap may take report now: its kind is over the
+// cap, the report is spared by nothing, and its check is settled (gone, or
+// alive with its status re-read uncached so the report it names now is
+// spared too). A check that cannot be settled keeps all of its reports.
+func (p *retentionPass) capVictim(report *fathomv1.HealthReport) bool {
+	if p.r.CapPerKind <= 0 || p.deleted[report.UID] || p.protected[report.Name] {
+		return false
+	}
+	if p.count[report.Labels[fathomv1.LabelHealthReportSourceKind]] <= p.r.CapPerKind {
+		return false
+	}
+	s := p.sourceFor[report.UID]
+	if !p.resolve(s, false, 0) || p.protected[report.Name] {
+		return false
+	}
+	return s.state == sourceGone || !s.newest[report.Name]
+}
+
+// capKinds keeps every kind under the cap, oldest first, live and orphaned
+// alike, skipping deferred reports: a refused report still counts towards its
+// kind's excess, so a deletable newer one goes in its place.
+func (p *retentionPass) capKinds() {
+	if p.r.CapPerKind <= 0 {
+		return
+	}
+	byKind := map[string][]*fathomv1.HealthReport{}
+	for _, s := range p.sources {
+		for _, report := range s.reports {
+			if !p.deleted[report.UID] {
+				byKind[s.src.kind] = append(byKind[s.src.kind], report)
+			}
+		}
+	}
+	kinds := make([]string, 0, len(byKind))
+	for kind := range byKind {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
+		reports := byKind[kind]
+		sort.Slice(reports, func(i, j int) bool { return olderHealthReport(reports[i], reports[j], "") })
+		for _, report := range reports {
+			if p.count[kind] <= p.r.CapPerKind {
+				break
+			}
+			if p.writes.left == 0 {
+				// No write left to act on a re-read status: spend no reads.
+				p.writes.short = true
+				return
+			}
+			if p.mem.deferredWrites[report.UID] {
+				continue
+			}
+			if p.capVictim(report) {
+				p.remove(report, pruneReasonCap, false)
+			}
+		}
+	}
+}
+
+// retryWrites retries deferred deletes and stamps, at most limit of them, in
+// rotation by report name from where the last retry stopped. Each report gets
+// whatever it is due now; one due nothing any more is forgotten, and one whose
+// check cannot be settled this pass stays deferred.
+func (p *retentionPass) retryWrites(limit int) {
+	byName := map[string]*fathomv1.HealthReport{}
+	var names []string
+	for _, s := range p.sources {
+		for _, report := range s.reports {
+			if p.mem.deferredWrites[report.UID] && !p.deleted[report.UID] {
+				byName[report.Name] = report
+				names = append(names, report.Name)
+			}
+		}
+	}
+	from := p.mem.writesFrom
+	p.mem.writesFrom = ""
+	spent := 0
+	for _, name := range rotate(names, from) {
+		if spent == limit || p.writes.left == 0 {
+			// Out of writes (or of the retry share): resume here.
+			p.writes.short = p.writes.short || p.writes.left == 0
+			p.mem.writesFrom = name
+			return
+		}
+		report := byName[name]
+		s := p.sourceFor[report.UID]
+		before := p.writes.left
+		switch {
+		case s.state == sourceGone && p.windowDue(report):
+			p.remove(report, pruneReasonWindow, true)
+		case p.capVictim(report):
+			p.remove(report, pruneReasonCap, true)
+		case s.state == sourceGone && p.needsStamp(report):
+			p.stampReport(report, true)
+		case s.state != sourcePending && s.state != sourceUnsure:
+			// Due nothing now: a live check's report is due only the cap, and
+			// a stamped orphan only its window.
+			delete(p.mem.deferredWrites, report.UID)
+		}
+		spent += before - p.writes.left
+	}
+}
+
+// remember keeps the deferrals that still mean something for the next pass:
+// reads of checks still unsettled, writes of reports still standing.
+func (p *retentionPass) remember() {
+	for k := range p.mem.deferredReads {
+		if s := p.sources[k]; s == nil || s.state == sourceGone || s.state == sourceLive {
+			delete(p.mem.deferredReads, k)
+		}
+	}
+	for uid := range p.mem.deferredWrites {
+		if p.sourceFor[uid] == nil || p.deleted[uid] {
+			delete(p.mem.deferredWrites, uid)
+		}
+	}
+	p.r.saveMemory(p.namespace, p.mem)
 }
 
 // sameAge reports whether two reports share both the creation and the
@@ -690,59 +812,26 @@ func orphanedAt(report *fathomv1.HealthReport) (time.Time, bool) {
 // one, which reads it fresh; it is not a failure.
 //
 // It reports whether this call wrote the stamp.
+//
+// The listed report is updated in memory only when the stamp stands (written
+// now, or by someone no later than now on a Conflict), so a refused stamp
+// never makes the pass treat the report as stamped.
 func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) (bool, error) {
+	patched := report.DeepCopy()
 	patch := client.MergeFromWithOptions(report.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	if report.Annotations == nil {
-		report.Annotations = map[string]string{}
+	if patched.Annotations == nil {
+		patched.Annotations = map[string]string{}
 	}
-	report.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] = now.UTC().Format(time.RFC3339)
-	err := r.Patch(ctx, report, patch)
+	patched.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] = now.UTC().Format(time.RFC3339)
+	err := r.Patch(ctx, patched, patch)
 	switch {
-	case err == nil:
-		return true, nil
-	case apierrors.IsNotFound(err), apierrors.IsConflict(err):
+	case err == nil, apierrors.IsConflict(err):
+		report.Annotations = patched.Annotations
+		return err == nil, nil
+	case apierrors.IsNotFound(err):
 		return false, nil
 	}
 	return false, fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
-}
-
-// checkExists reports whether the check a report names still exists with the
-// same UID, and the report its status currently names so the cap can spare
-// it. A kind this operator does not write reports for is treated as alive, so
-// foreign reports are never pruned. A cached "gone" is only a hint: it is
-// confirmed through APIReader before the report is called an orphan.
-// The answer is unsure when the check could not be confirmed either way (a
-// failed read, or the pass's read budget spent): the caller then counts the
-// check as alive and spares its reports from the window and the cap for this
-// pass, so nothing is stamped or deleted on a guess.
-//
-// stamped says the operator already confirmed this source gone on an earlier
-// pass; a cached "gone" then needs no uncached confirmation.
-func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget, stamped bool) (live bool, latest string, unsure bool, err error) {
-	if !reportWritingKind(src.kind) {
-		return true, "", false, nil
-	}
-	live, latest, err = r.sourceMatches(ctx, r.Client, namespace, src)
-	if err != nil {
-		return true, "", true, err
-	}
-	if live {
-		return true, latest, false, nil
-	}
-	if stamped {
-		return false, "", false, nil
-	}
-	if !reads.take() {
-		return true, "", true, nil
-	}
-	// Uncached on purpose — see APIReader. A lagging cache's "gone" is the
-	// answer that would cost history, so the API server has the last word.
-	live, latest, err = r.sourceMatches(ctx, r.apiReader(), namespace, src)
-	if err != nil {
-		return true, "", true, err
-	}
-	reads.done = true
-	return live, latest, false, nil
 }
 
 // sourceMatches reads the check a report names through reader and reports
@@ -789,7 +878,7 @@ func (r *HealthReportRetentionReconciler) apiReader() client.Reader {
 }
 
 // reportWritingKinds are the check kinds this operator writes HealthReports
-// for; checkExists resolves exactly these.
+// for; sourceMatches resolves exactly these.
 var reportWritingKinds = []string{"AddonCheck", dnsCheckKind, "NodeCertificateCheck", nodehealth.KindNodeHealthCheck}
 
 // reportWritingKind reports whether kind is one this operator writes reports for.
