@@ -134,10 +134,14 @@ type retentionMemory struct {
 	readsFrom      string             // deferred reads resume at this source key
 	writesFrom     string             // deferred writes resume at this report name
 	orphansFrom    string             // fresh orphan confirmations resume at this source key
-	// confirmedGone holds check UIDs this reconciler's own uncached read found
-	// gone. A UID never comes back, so the cache agreeing is enough for these
-	// later on; it is lost on restart, which costs one read per check.
-	confirmedGone map[types.UID]bool
+	// confirmedGone holds the source keys (kind/name/uid) this reconciler's
+	// own uncached read found gone: no such object, or one of that kind and
+	// name with another UID. A UID never comes back, so the cache agreeing is
+	// enough for these later on; it is lost on restart, which costs one read
+	// per check. The key is the whole tuple the read confirmed, never the UID
+	// label alone: a report can carry any labels, so a UID once confirmed
+	// gone must not settle a report naming another check.
+	confirmedGone map[string]bool
 }
 
 func (m retentionMemory) empty() bool {
@@ -155,7 +159,7 @@ func (r *HealthReportRetentionReconciler) memoryFor(namespace string) retentionM
 		readsFrom:      m.readsFrom,
 		writesFrom:     m.writesFrom,
 		orphansFrom:    m.orphansFrom,
-		confirmedGone:  make(map[types.UID]bool, len(m.confirmedGone)),
+		confirmedGone:  make(map[string]bool, len(m.confirmedGone)),
 	}
 	for k := range m.confirmedGone {
 		out.confirmedGone[k] = true
@@ -467,7 +471,7 @@ func (p *retentionPass) classify(items []fathomv1.HealthReport) {
 			if latest != "" {
 				p.protected[latest] = true
 			}
-		case s.src.uid != "" && p.mem.confirmedGone[types.UID(s.src.uid)]:
+		case s.src.uid != "" && p.mem.confirmedGone[s.src.key()]:
 			s.state = sourceGone
 		default:
 			s.state = sourcePending
@@ -530,7 +534,7 @@ func (p *retentionPass) resolve(s *sourceInfo, retry bool, keep int) bool {
 	if !live {
 		s.state = sourceGone
 		if s.src.uid != "" {
-			p.mem.confirmedGone[types.UID(s.src.uid)] = true
+			p.mem.confirmedGone[k] = true
 		}
 		return true
 	}
@@ -819,21 +823,10 @@ func (p *retentionPass) remember() {
 		}
 	}
 	// A confirmation is kept while some report of that check remains.
-	remaining := map[types.UID]bool{}
-	for _, s := range p.sources {
-		if s.src.uid == "" {
-			continue
-		}
-		for _, report := range s.reports {
-			if !p.deleted[report.UID] {
-				remaining[types.UID(s.src.uid)] = true
-				break
-			}
-		}
-	}
-	for uid := range p.mem.confirmedGone {
-		if !remaining[uid] {
-			delete(p.mem.confirmedGone, uid)
+	for k := range p.mem.confirmedGone {
+		s := p.sources[k]
+		if s == nil || !slices.ContainsFunc(s.reports, func(r *fathomv1.HealthReport) bool { return !p.deleted[r.UID] }) {
+			delete(p.mem.confirmedGone, k)
 		}
 	}
 	p.r.saveMemory(p.namespace, p.mem)

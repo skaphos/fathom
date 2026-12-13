@@ -474,6 +474,28 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(reads).To(BeZero(), "a check this reconciler confirmed gone is not read again")
 	})
 
+	It("never lets a UID confirmed gone settle a report naming another check", func() {
+		create(newReport("a-1", "AddonCheck", "gone-a", "uid-a", now))
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads}
+		reconcile()
+		Expect(reads).To(Equal(1), "gone-a/uid-a is confirmed gone")
+
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "alive", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		forged := newReport("alive-x", "AddonCheck", "alive", "uid-a", now.Add(-time.Hour))
+		forged.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+		create(forged, newReport("alive-1", "AddonCheck", "alive", string(check.UID), now))
+		// The check informer has not caught up with "alive".
+		r.Client = staleCheckClient{Client: k8sClient, missing: "alive"}
+
+		reads = 0
+		reconcile()
+		Expect(reads).To(Equal(2), "both sources naming alive are read uncached; the confirmed gone-a is not")
+		Expect(names()).To(ContainElement("alive-1"))
+		Expect(deletedAt("alive-1")).To(BeEmpty(), "the live check's own report is neither stamped nor deleted")
+	})
+
 	It("never lets a stamp outvote a live check the cache has not seen yet", func() {
 		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "alive", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
 		create(check)
@@ -538,7 +560,7 @@ var _ = Describe("HealthReport retention", func() {
 		}
 		r.Client = stale
 		// An earlier pass already confirmed the check gone, so this one reads nothing.
-		r.memory = map[string]retentionMemory{ns: {confirmedGone: map[types.UID]bool{"gone-uid": true}}}
+		r.memory = map[string]retentionMemory{ns: {confirmedGone: map[string]bool{"AddonCheck/gone/gone-uid": true}}}
 		res := reconcile()
 		Expect(res.RequeueAfter).To(Equal(retentionStalledAfter), "the budget went on reports already gone: no reason to retry within a second")
 		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero())
