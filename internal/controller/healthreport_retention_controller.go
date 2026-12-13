@@ -339,9 +339,12 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			}
 			retained[s.src.kind]++
 			if at, ok := orphanedAt(report); ok && r.Window > 0 {
-				if remaining := r.Window - p.now.Sub(at); remaining > 0 {
-					nextExpiry = soonerExpiry(nextExpiry, remaining)
-				}
+				// A report already due but still here (stamped this pass:
+				// stamps are whole seconds, so with a sub-second window and a
+				// fractional clock a fresh stamp can be overdue when written;
+				// or its delete ran out of budget) is swept again shortly,
+				// not at the hourly resync.
+				nextExpiry = soonerExpiry(nextExpiry, max(r.Window-p.now.Sub(at), retentionContinueAfter))
 			}
 		}
 	}

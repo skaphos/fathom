@@ -188,6 +188,19 @@ var _ = Describe("HealthReport retention", func() {
 			"neither an unknown kind nor a nameless report is pruned by the window or counted against, or removed by, the cap")
 	})
 
+	It("sweeps again shortly when a fresh stamp is already overdue", func() {
+		// A sub-second window and a clock at .900: the stamp is written in
+		// whole seconds, so it is 900ms old, past the window, as it lands.
+		r.Window = 100 * time.Millisecond
+		now = now.Add(900 * time.Millisecond)
+		create(newReport("quick", "AddonCheck", "gone", "gone-uid", now))
+		res := reconcile()
+		Expect(deletedAt("quick")).NotTo(BeEmpty())
+		Expect(res.RequeueAfter).To(Equal(retentionContinueAfter), "the overdue report is swept again shortly, not at the hourly resync")
+		reconcile()
+		Expect(names()).NotTo(ContainElement("quick"))
+	})
+
 	It("deletes at most the budget per pass and continues shortly after", func() {
 		r.Window = 0
 		var objs []client.Object
