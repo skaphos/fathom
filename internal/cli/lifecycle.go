@@ -131,6 +131,7 @@ func (i *install) pending() bool {
 // Helm release statuses the verbs care about.
 const (
 	releaseDeployed = "deployed"
+	releaseFailed   = "failed"
 )
 
 // helmRelease is a Helm release reduced to what the verbs need.
@@ -398,15 +399,24 @@ func notHelmRefusal(in *install) refusal {
 // A first install that never completed (revision 1, or pending-install) has
 // no earlier revision to roll back to, so the way out is to remove it
 // (adversarial review F6); so is a release caught mid-uninstall.
-func pendingRefusal(in *install) refusal {
+//
+// rollbackUnsafe (releaseRollbackUnsafe) means the revision `helm rollback`
+// restores may predate a served-version replacement the CRDs have already
+// been through: its operator cannot run against them, so the refusal must
+// not steer the admin there and names only the documented procedure.
+func pendingRefusal(in *install, rollbackUnsafe bool) refusal {
 	r := refusal{
 		Reason: reasonReleasePending,
 		Detail: fmt.Sprintf("release %s in %s is %s; finish or roll back that change first", in.Release, in.Namespace, in.ReleaseStatus),
 		Next:   fmt.Sprintf("helm history %s -n %s && helm rollback %s -n %s", in.Release, in.Namespace, in.Release, in.Namespace),
 	}
-	if in.Revision <= 1 || in.ReleaseStatus == "pending-install" || in.ReleaseStatus == "uninstalling" {
+	switch {
+	case in.Revision <= 1 || in.ReleaseStatus == "pending-install" || in.ReleaseStatus == "uninstalling":
 		r.Detail = fmt.Sprintf("release %s in %s is %s and has no earlier revision to roll back to", in.Release, in.Namespace, in.ReleaseStatus)
 		r.Next = fmt.Sprintf("fathomctl uninstall -n %s, then rerun fathomctl install -n %s", in.Namespace, in.Namespace)
+	case rollbackUnsafe:
+		r.Detail = fmt.Sprintf("release %s in %s is %s; finish that change first. Do not roll it back: no previous revision can run against the replaced CRDs", in.Release, in.Namespace, in.ReleaseStatus)
+		r.Next = fmt.Sprintf("helm history %s -n %s; to go back instead, follow RELEASE.md \"v1 API migration\" (Rollback)", in.Release, in.Namespace)
 	}
 	return r
 }
