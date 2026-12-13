@@ -308,6 +308,31 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("quiet-only", "busy-new"), "the oldest is the quiet check's only report, so the next oldest went instead")
 	})
 
+	It("never caps away a live check's newest report before its status names it", func() {
+		// The writer's order: create the new report, then publish
+		// status.lastReportName. The creation triggers this sweep, which runs
+		// while status still names the previous report.
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "flip", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		check.Status.LastReportName = "flip-pass"
+		Expect(k8sClient.Status().Update(ctx, check)).To(Succeed())
+		create(
+			newReport("orphan-old", "AddonCheck", "gone", "gone-uid", now.Add(-3*time.Hour)),
+			newReport("flip-pass", "AddonCheck", "flip", string(check.UID), now.Add(-2*time.Hour)),
+			newReport("flip-fail", "AddonCheck", "flip", string(check.UID), now.Add(-time.Hour)),
+		)
+		r.CapPerKind = 1
+		reconcile()
+		Expect(names()).To(ConsistOf("flip-pass", "flip-fail"), "the orphan went; the named report and the in-flight newest one stay")
+
+		// The writer now publishes the new name; the next sweep may take the old one.
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(check), check)).To(Succeed())
+		check.Status.LastReportName = "flip-fail"
+		Expect(k8sClient.Status().Update(ctx, check)).To(Succeed())
+		reconcile()
+		Expect(names()).To(ConsistOf("flip-fail"), "once published, the cap settles back to one per kind")
+	})
+
 	It("tolerates a report that vanished between the list and the delete", func() {
 		r.Window = 0
 		rep := newReport("racy", "AddonCheck", "gone", "gone-uid", now)

@@ -48,8 +48,9 @@ Each pass attempts at most 50 writes (stamps and deletes, refused attempts
 included) and requeues after one second if work remains. A report the API server refuses to write is
 reported and retried with backoff without blocking the rest of the pass. The
 cap never removes the report a live check's `status.lastReportName` names,
-so a namespace with more live checks of one kind than the cap stays above
-it by that many. A pass never blocks a check's own reconcile.
+nor a live check's newest report (created, its name not yet published to
+status), so a namespace with more live checks of one kind than the cap
+stays above it by at most two reports per live check. A pass never blocks a check's own reconcile.
 
 ## Observability
 

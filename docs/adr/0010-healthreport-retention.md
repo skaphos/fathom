@@ -48,7 +48,8 @@ Three constraints shaped the design:
    `fathom.skaphos.io/source-deleted-at` the first time (never rewriting
    it), deletes orphans whose stamp is older than the window, and then keeps
    every kind under a per-namespace cap, oldest first, live and orphaned
-   alike, sparing the report each live check's status names. Each pass
+   alike, sparing the report each live check's status names and each live
+   check's newest report (written before its name is published). Each pass
    performs at most fifty writes and continues a second later when it hits
    that budget; a write the API server refuses is reported and retried
    without blocking the rest of the pass.

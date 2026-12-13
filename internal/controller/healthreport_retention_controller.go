@@ -114,6 +114,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	// Orphans: reports whose check (same kind, name and UID) no longer exists.
 	alive := map[reportSource]bool{}
 	protected := map[string]bool{} // a live check's latest report; the cap spares it
+	newest := map[reportSource]*fathomv1.HealthReport{}
 	var orphans []*fathomv1.HealthReport
 	for i := range list.Items {
 		report := &list.Items[i]
@@ -139,7 +140,21 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		if !live {
 			orphans = append(orphans, report)
+			continue
 		}
+		if cur := newest[src]; cur == nil || olderHealthReport(cur, report, "") {
+			newest[src] = report
+		}
+	}
+	// A live check's newest report is spared too, not only the one its status
+	// names: a writer creates the report first and publishes
+	// status.lastReportName after, and this sweep (triggered by that very
+	// creation) can run in between. Sparing only the named, previous report
+	// would cap away the new one and leave the writer publishing a dangling
+	// name that an unchanged verdict never recreates. Each live check
+	// therefore holds back at most two reports from the cap.
+	for _, report := range newest {
+		protected[report.Name] = true
 	}
 
 	// Writes are budgeted and tolerant: one report the API server refuses (an
@@ -198,7 +213,8 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	}
 
 	// Cap: per kind, oldest first, live and orphaned alike — except the report
-	// a live check's status.lastReportName still names, which stays referenceable.
+	// a live check's status.lastReportName still names, which stays referenceable,
+	// and each live check's newest report, whose name may not be published yet.
 	// Only the reports this operator writes are counted or capped: the same
 	// foreign reports orphan detection skips (no source name, or a kind
 	// checkExists treats as alive) are never this sweep's to delete.
