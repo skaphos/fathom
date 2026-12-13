@@ -123,8 +123,8 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 
 	// Orphans: reports whose check (same kind, name and UID) no longer exists.
 	alive := map[reportSource]bool{}
-	protected := map[string]bool{} // a live check's latest report; the cap spares it
-	newest := map[reportSource]*fathomv1.HealthReport{}
+	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
+	newest := map[reportSource][]*fathomv1.HealthReport{} // ties kept together
 	var orphans []*fathomv1.HealthReport
 	for i := range list.Items {
 		report := &list.Items[i]
@@ -152,8 +152,11 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			orphans = append(orphans, report)
 			continue
 		}
-		if cur := newest[src]; cur == nil || olderHealthReport(cur, report, "") {
-			newest[src] = report
+		switch cur := newest[src]; {
+		case len(cur) == 0 || (!sameAge(cur[0], report) && olderHealthReport(cur[0], report, "")):
+			newest[src] = []*fathomv1.HealthReport{report}
+		case sameAge(cur[0], report):
+			newest[src] = append(cur, report)
 		}
 	}
 	// A live check's newest report is spared too, not only the one its status
@@ -161,10 +164,16 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	// status.lastReportName after, and this sweep (triggered by that very
 	// creation) can run in between. Sparing only the named, previous report
 	// would cap away the new one and leave the writer publishing a dangling
-	// name that an unchanged verdict never recreates. Each live check
-	// therefore holds back at most two reports from the cap.
-	for _, report := range newest {
-		protected[report.Name] = true
+	// name that an unchanged verdict never recreates. Timestamps are coarse
+	// (whole seconds) and report names are hashes, so when several reports
+	// share the newest creation and observation time nothing says which one
+	// is in flight: all of them are spared rather than letting the name
+	// tie-break pick one. Each live check therefore holds back two reports
+	// from the cap, more only while its newest timestamp is tied.
+	for _, reports := range newest {
+		for _, report := range reports {
+			protected[report.Name] = true
+		}
 	}
 
 	// Writes are budgeted and tolerant: one report the API server refuses (an
@@ -331,6 +340,12 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 	}
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
+}
+
+// sameAge reports whether two reports share both the creation and the
+// observation time, the two keys olderHealthReport orders by before the name.
+func sameAge(left, right *fathomv1.HealthReport) bool {
+	return left.CreationTimestamp.Equal(&right.CreationTimestamp) && left.Spec.ObservedAt.Equal(&right.Spec.ObservedAt)
 }
 
 // soonerExpiry folds a window expiry into the running minimum; zero means none yet.

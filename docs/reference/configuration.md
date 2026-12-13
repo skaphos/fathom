@@ -231,7 +231,8 @@ deleted checks together, so a pipeline that creates and deletes a check per
 run cannot grow history without bound; the oldest go first, except the
 report a live check's `status.lastReportName` names and each live check's
 newest report, so a namespace with more live checks of a kind than the cap
-holds at most two per live check. Each sweep performs at
+holds at most two per live check (more only while several of a check's
+reports tie for newest). Each sweep performs at
 most 50 writes and continues a second later if more remain; a namespace
 is swept on every check deletion, when the earliest retained report's
 window elapses, and hourly otherwise.

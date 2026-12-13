@@ -352,6 +352,29 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("flip-fail"), "once published, the cap settles back to one per kind")
 	})
 
+	It("spares every report tied for a live check's newest", func() {
+		// The in-flight report shares its predecessor's creation and observation
+		// second, and its hash name sorts first: the name tie-break would call
+		// the predecessor newest.
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "tied", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		check.Status.LastReportName = "zz-prev"
+		Expect(k8sClient.Status().Update(ctx, check)).To(Succeed())
+		create(
+			newReport("zz-prev", "AddonCheck", "tied", string(check.UID), now),
+			newReport("aa-new", "AddonCheck", "tied", string(check.UID), now),
+		)
+		created := metav1.NewTime(now.Truncate(time.Second))
+		r.Client = &snapshotClient{Client: k8sClient, edit: func(list *fathomv1.HealthReportList) {
+			for i := range list.Items {
+				list.Items[i].CreationTimestamp = created
+			}
+		}}
+		r.CapPerKind = 1
+		reconcile()
+		Expect(names()).To(ConsistOf("zz-prev", "aa-new"), "an ambiguous tie spares both")
+	})
+
 	It("confirms a check's absence uncached before orphaning its reports", func() {
 		fresh := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "fresh", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
 		recreated := &fathomv1.DNSCheck{ObjectMeta: metav1.ObjectMeta{Name: "recreated", Namespace: ns}, Spec: fathomv1.DNSCheckSpec{Targets: []fathomv1.DNSTarget{{Name: "kubernetes.default.svc.cluster.local"}}}}
