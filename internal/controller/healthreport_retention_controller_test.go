@@ -722,6 +722,28 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.ToFloat64(metrics.HealthReportsRetained.WithLabelValues(ns, "AddonCheck"))).To(BeZero(), "nor counts it as retained")
 	})
 
+	It("never deletes a same-name replacement of the report it listed", func() {
+		r.Window = 0
+		create(newReport("same", "AddonCheck", "gone", "gone-uid", now))
+		stale := &snapshotClient{Client: k8sClient}
+		Expect(stale.List(ctx, &fathomv1.HealthReportList{}, client.InNamespace(ns))).To(Succeed())
+		// Since the list: the orphan went, and a live check's report took its name.
+		Expect(k8sClient.Delete(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "same", Namespace: ns}})).To(Succeed())
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "live", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		Eventually(func() error {
+			return k8sClient.Create(ctx, newReport("same", "AddonCheck", "live", string(check.UID), now))
+		}).Should(Succeed())
+		r.Client = stale
+
+		reconcile()
+		Expect(names()).To(ConsistOf("same"), "the replacement is not the report the window judged")
+		var replacement fathomv1.HealthReport
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "same", Namespace: ns}, &replacement)).To(Succeed())
+		Expect(replacement.Labels[fathomv1.LabelHealthReportSourceName]).To(Equal("live"))
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero(), "nothing was pruned")
+	})
+
 	It("tolerates a report that vanished between the list and the delete", func() {
 		r.Window = 0
 		rep := newReport("racy", "AddonCheck", "gone", "gone-uid", now)

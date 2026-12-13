@@ -355,13 +355,17 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	// made is counted, though: a report a stale list still shows, or that the
 	// check's own history prune removed meanwhile, is gone for the cap's
 	// arithmetic but was not pruned here, so it adds nothing to the counter or
-	// the Event.
+	// the Event. The delete is bound to the UID and resourceVersion the sweep
+	// read: a report deleted and recreated under the same name since the list
+	// (by its check, or by someone else entirely) is a different object the
+	// window or cap decision never looked at, and a precondition Conflict
+	// means the observed one is gone just as NotFound does.
 	remove := func(report *fathomv1.HealthReport, reason string) bool {
 		budget-- // an attempt the API server saw, refused or not
 		attempted[report.UID] = true
-		err := r.Delete(ctx, report)
+		err := r.Delete(ctx, report, client.Preconditions{UID: &report.UID, ResourceVersion: &report.ResourceVersion})
 		switch {
-		case apierrors.IsNotFound(err):
+		case apierrors.IsNotFound(err), apierrors.IsConflict(err):
 			deleted[report.UID] = true
 			return true
 		case err != nil:
