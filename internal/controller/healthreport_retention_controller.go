@@ -187,6 +187,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	budget := retentionWriteBudget
 	pruned := map[string]map[string]int{} // reason -> kind -> count
 	deleted := map[types.UID]bool{}
+	attempted := map[types.UID]bool{} // deletes tried this pass, refused or not
 	var last *fathomv1.HealthReport
 	var failures []error
 	// remove reports whether the report is gone: deleted now, or already gone
@@ -197,6 +198,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	// the Event.
 	remove := func(report *fathomv1.HealthReport, reason string) bool {
 		budget-- // an attempt the API server saw, refused or not
+		attempted[report.UID] = true
 		err := r.Delete(ctx, report)
 		switch {
 		case apierrors.IsNotFound(err):
@@ -305,6 +307,14 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 					break
 				}
 				if protected[victim.Name] {
+					continue
+				}
+				// A report the window already tried to delete this pass was
+				// refused (a success would have removed it from the list):
+				// asking again only spends budget a deletable newer victim
+				// needs, and a namespace of refused expired orphans would
+				// exhaust every pass on the same refusals.
+				if attempted[victim.UID] {
 					continue
 				}
 				if src := sourceOf(victim); alive[src] && (!confirmLatest(src) || protected[victim.Name]) {

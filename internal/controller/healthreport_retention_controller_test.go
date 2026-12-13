@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -288,6 +289,30 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "cap"))).To(Equal(1.0))
 	})
 
+	It("does not spend the cap's budget retrying deletes the window was refused", func() {
+		half := retentionWriteBudget / 2
+		r.Client = refusingClient{Client: k8sClient, prefix: "expired-"}
+		r.CapPerKind = half
+		stamped := func(name string, observed, deleted time.Time) *fathomv1.HealthReport {
+			report := newReport(name, "AddonCheck", "gone", "gone-uid", observed)
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: deleted.Format(time.RFC3339)}
+			return report
+		}
+		// Oldest first: the refused, expired orphans are the cap's first picks.
+		var objs []client.Object
+		for i := range half {
+			objs = append(objs, stamped(fmt.Sprintf("expired-%03d", i), now.Add(-time.Duration(4*half-i)*time.Minute), now.Add(-48*time.Hour)))
+		}
+		for i := range half {
+			objs = append(objs, stamped(fmt.Sprintf("fresh-%03d", i), now.Add(-time.Duration(2*half-i)*time.Minute), now.Add(-time.Hour)))
+		}
+		create(objs...)
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(MatchError(ContainSubstring("expired-")), "the window's refusals are still reported")
+		Expect(names()).To(HaveLen(half), "the cap removed the deletable newer orphans with the budget left")
+		Expect(names()).To(HaveEach(HavePrefix("expired-")))
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -465,16 +490,17 @@ var _ = Describe("HealthReport retention", func() {
 type refusingClient struct {
 	client.Client
 	name      string
-	all       bool // refuse every report, not just name
-	patchOnly bool // refuse only patches (stamps); deletes go through
-	calls     *int // writes attempted, refused or not
+	all       bool   // refuse every report, not just name
+	prefix    string // refuse every report whose name starts with prefix
+	patchOnly bool   // refuse only patches (stamps); deletes go through
+	calls     *int   // writes attempted, refused or not
 }
 
 func (c refusingClient) refuses(obj client.Object) bool {
 	if c.calls != nil {
 		*c.calls++
 	}
-	return c.all || obj.GetName() == c.name
+	return c.all || obj.GetName() == c.name || (c.prefix != "" && strings.HasPrefix(obj.GetName(), c.prefix))
 }
 
 func (c refusingClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
