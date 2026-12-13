@@ -403,9 +403,16 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 // gone. They stay while it exists, empty or not: a counter that vanished
 // while its namespace lives would read as a reset. The Namespace is read
 // uncached, by name, so the operator needs only get on namespaces and keeps
-// no Namespace informer. A namespace still terminating is looked at again
-// later, so its end is seen even when no further event arrives.
+// no Namespace informer.
+//
+// An empty namespace leaves nothing watched that could trigger a sweep when
+// it is deleted, so while it still has counters it is looked at again: at
+// the hourly resync while it lives, sooner once it is terminating. Without
+// counters there is nothing to retire, so it costs no read and no requeue.
 func (r *HealthReportRetentionReconciler) retireNamespace(ctx context.Context, namespace string) (ctrl.Result, error) {
+	if !metrics.HasPrunedSeries(namespace) {
+		return ctrl.Result{}, nil
+	}
 	var ns corev1.Namespace
 	err := r.apiReader().Get(ctx, client.ObjectKey{Name: namespace}, &ns)
 	switch {
@@ -417,7 +424,7 @@ func (r *HealthReportRetentionReconciler) retireNamespace(ctx context.Context, n
 	case !ns.DeletionTimestamp.IsZero():
 		return ctrl.Result{RequeueAfter: retentionStalledAfter}, nil
 	}
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: retentionResync}, nil
 }
 
 // classify groups the operator's reports by check and asks the cache about

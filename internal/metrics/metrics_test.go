@@ -148,3 +148,24 @@ func TestRecordReconcileHelper(t *testing.T) {
 		t.Errorf("fathom_reconcile_total sum = %v, want 2", total)
 	}
 }
+
+func TestRetentionSeriesLifetime(t *testing.T) {
+	HealthReportsPrunedTotal.Reset()
+	HealthReportsRetained.Reset()
+	t.Cleanup(func() { HealthReportsPrunedTotal.Reset(); HealthReportsRetained.Reset() })
+
+	RecordReportsPruned("a", "AddonCheck", "cap", 2)
+	RecordReportsPruned("b", "DNSCheck", "window", 1)
+	ObserveReportsRetained("a", "AddonCheck", 1)
+	if !HasPrunedSeries("a") || HasPrunedSeries("c") {
+		t.Fatal("HasPrunedSeries must report exactly the namespaces with counters")
+	}
+	DeleteRetentionSeries("a")
+	if !HasPrunedSeries("a") {
+		t.Fatal("an empty namespace keeps its counters")
+	}
+	DeleteNamespaceRetentionSeries("a")
+	if HasPrunedSeries("a") || !HasPrunedSeries("b") {
+		t.Fatal("a gone namespace's counters go, and only its")
+	}
+}

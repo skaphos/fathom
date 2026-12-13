@@ -122,7 +122,7 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(BeEmpty())
 		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1))
 
-		Expect(reconcile().RequeueAfter).To(BeZero(), "an empty sweep of a live namespace waits for the next event")
+		Expect(reconcile().RequeueAfter).To(Equal(retentionResync), "nothing watched remains to signal its deletion, so it is swept again")
 		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1), "the namespace lives: its counter stays")
 
 		// envtest runs no namespace controller, so the namespace stays terminating.
@@ -131,9 +131,16 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(Equal(1), "and keeps its counter until it is gone")
 
 		r.APIReader = goneNamespaceReader{Reader: k8sClient}
-		Expect(reconcile().RequeueAfter).To(BeZero())
+		Expect(reconcile().RequeueAfter).To(BeZero(), "with its series gone, nothing is scheduled")
 		Expect(testutil.CollectAndCount(metrics.HealthReportsPrunedTotal)).To(BeZero(), "a gone namespace's counters are removed")
 		Expect(testutil.CollectAndCount(metrics.HealthReportsRetained)).To(BeZero())
+	})
+
+	It("spends no read and schedules nothing for an empty namespace without counters", func() {
+		calls := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &calls}
+		Expect(reconcile().RequeueAfter).To(BeZero())
+		Expect(calls).To(BeZero())
 	})
 
 	It("reports a failed namespace read and keeps the counters", func() {

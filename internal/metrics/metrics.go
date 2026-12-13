@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/skaphos/fathom/internal/nodecert"
@@ -453,6 +454,32 @@ func RecordReportsPruned(namespace, kind, reason string, n int) {
 // still exists, and a counter that vanished would read as a reset.
 func DeleteRetentionSeries(namespace string) {
 	HealthReportsRetained.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
+}
+
+// HasPrunedSeries reports whether a namespace still has a pruned counter
+// series.
+func HasPrunedSeries(namespace string) bool {
+	ch := make(chan prometheus.Metric)
+	go func() {
+		HealthReportsPrunedTotal.Collect(ch)
+		close(ch)
+	}()
+	found := false
+	for m := range ch {
+		if found {
+			continue // drain
+		}
+		var out dto.Metric
+		if m.Write(&out) != nil {
+			continue
+		}
+		for _, l := range out.GetLabel() {
+			if l.GetName() == "namespace" && l.GetValue() == namespace {
+				found = true
+			}
+		}
+	}
+	return found
 }
 
 // DeleteNamespaceRetentionSeries removes every retention series of a
