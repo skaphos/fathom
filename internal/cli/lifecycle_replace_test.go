@@ -580,3 +580,59 @@ func TestUpgradeReplaceWithTheFlagIgnoresALateObject(t *testing.T) {
 		})
 	}
 }
+
+// If creating the v1 CRD fails after the delete went through, the CRD and its
+// objects are already gone: the error and every summary must say so (with
+// the count), in table and structured output, and a rerun of the upgrade
+// creates the missing CRD fresh.
+func TestUpgradeReplaceReportsADeletedCRDThatWasNotRecreated(t *testing.T) {
+	for _, format := range []string{"table", "json"} {
+		t.Run(format, func(t *testing.T) {
+			env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+			failed := false
+			env.beforeCreate = func(obj client.Object) error {
+				if crd, ok := obj.(*apiextensionsv1.CustomResourceDefinition); ok && crd.Name == addonCheckCRD && !failed {
+					failed = true
+					return errors.New("injected create failure")
+				}
+				return nil
+			}
+			args := []string{"--accept-incompatible-crds"}
+			if format == "json" {
+				args = append(args, "-o", "json")
+			}
+			out, errOut, err := execVerb(env.f, "upgrade", args...)
+			if err == nil {
+				t.Fatal("upgrade succeeded despite the injected create failure")
+			}
+			for _, want := range []string{
+				"CRD " + addonCheckCRD + " was deleted (removed 1 objects",
+				"rerun fathomctl upgrade to create it",
+				"deleted crd/" + addonCheckCRD + ", not recreated: removed 1 objects",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q:\n%v", want, err)
+				}
+			}
+			if format == "json" && strings.TrimSpace(out) != "" {
+				t.Errorf("stdout must stay free of partial structured output:\n%s\nstderr: %s", out, errOut)
+			}
+			if strings.Contains(err.Error(), "replaced crd/"+addonCheckCRD) {
+				t.Errorf("a CRD that was not recreated is reported as replaced:\n%v", err)
+			}
+
+			// The rerun the error recommends plans the missing CRD as an add.
+			env.alpha["AddonCheckList"] = nil
+			if out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds"); err != nil {
+				t.Fatalf("rerun: %v\n%s", err, out)
+			}
+			got := &apiextensionsv1.CustomResourceDefinition{}
+			if err := env.c.Get(context.Background(), client.ObjectKey{Name: addonCheckCRD}, got); err != nil {
+				t.Fatalf("the rerun did not create the CRD: %v", err)
+			}
+			if got.Spec.Versions[0].Name != "v1" {
+				t.Errorf("recreated CRD serves %v, want v1", got.Spec.Versions)
+			}
+		})
+	}
+}

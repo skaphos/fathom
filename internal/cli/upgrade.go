@@ -446,7 +446,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		var done strings.Builder
 		renderReplaced(&done, plan.CRDs)
 		if done.Len() > 0 {
-			return fmt.Errorf("%w\nCRD replacements completed before the failure (their objects are gone):\n  %s",
+			return fmt.Errorf("%w\nCRD deletions completed before the failure (their objects are gone):\n  %s",
 				err, strings.ReplaceAll(strings.TrimSuffix(done.String(), "\n"), "\n", "\n  "))
 		}
 		return err

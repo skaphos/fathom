@@ -75,8 +75,11 @@ type crdPlan struct {
 	InventoryErr   string      `json:"inventoryError,omitempty"`
 	RemovedObjects int         `json:"removedObjects,omitempty"`
 	RemovedUnknown bool        `json:"removedObjectsUnknown,omitempty"`
-	// Replaced is set once the replace completed (deleted and recreated),
-	// so a later failure can still report the deletions that happened.
+	// Deleted is set once the live CRD (and with it every object of the
+	// kind) is gone; Replaced once the target was created in its place. A
+	// failure in between leaves Deleted without Replaced, and every summary
+	// still reports the deletion.
+	Deleted  bool `json:"deleted,omitempty"`
 	Replaced bool `json:"replaced,omitempty"`
 
 	live   *apiextensionsv1.CustomResourceDefinition
