@@ -142,19 +142,22 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 		return fmt.Errorf("CRD %s has no recorded identity from the plan; refusing to delete it", p.Name)
 	}
 	uid := p.live.UID
+	// List the kind again right before the delete: the plan's inventory is a
+	// snapshot, and objects written since are deleted too. The count this
+	// list gives is what the result reports as removed. A window of
+	// milliseconds between this list and the delete remains: Kubernetes has
+	// no delete conditional on a kind's contents, and blocking writes would
+	// need an admission policy this CLI does not install. Objects created in
+	// that window go uncounted; the wording says when the count was taken.
+	now, listErr := inventoryOf(ctx, c, p.live)
 	if p.requireEmpty {
 		// The replace was allowed without --accept-incompatible-crds because
 		// the plan found no objects; consent never covered any. A writer may
 		// have created one since, and the UID precondition only binds the
-		// CRD, not its contents, so list the kind again right before the
-		// delete and abort if it is no longer empty. A window of
-		// milliseconds between this list and the delete remains: Kubernetes
-		// has no delete conditional on a kind being empty, and blocking
-		// writes would need an admission policy this CLI does not install.
-		// Narrowing the window to that is the fail-safe trade-off.
-		now, err := inventoryOf(ctx, c, p.live)
-		if err != nil {
-			return fmt.Errorf("CRD %s: could not confirm it is still empty before replacing it, so it was not deleted: %w; rerun fathomctl upgrade", p.Name, err)
+		// CRD, not its contents, so abort if the kind is no longer empty.
+		// Narrowing the window to the one above is the fail-safe trade-off.
+		if listErr != nil {
+			return fmt.Errorf("CRD %s: could not confirm it is still empty before replacing it, so it was not deleted: %w; rerun fathomctl upgrade", p.Name, listErr)
 		}
 		if len(now) > 0 {
 			return fmt.Errorf("CRD %s gained %d object(s) since the plan found none, so it was not deleted; rerun fathomctl upgrade to see them (removing them needs --accept-incompatible-crds)", p.Name, len(now))
@@ -188,14 +191,14 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 	if err := c.Create(ctx, desired, client.FieldOwner(fieldManager)); err != nil {
 		return fmt.Errorf("create CRD %s after removing its %s version: %w", p.Name, strings.Join(storedVersionsDropped(p.live, p.target), ","), err)
 	}
-	// An inventory that could not be listed is empty, not a count of zero:
-	// the replace removed every object of the kind, however many there were.
+	// A kind that could not be listed is not a count of zero: the replace
+	// removed every object of it, however many there were.
 	p.Replaced = true
-	if p.InventoryErr != "" {
-		p.RemovedUnknown = true
+	if listErr != nil {
+		p.RemovedUnknown, p.removedListErr = true, listErr.Error()
 		return nil
 	}
-	p.RemovedObjects = len(p.Inventory)
+	p.RemovedObjects = len(now)
 	return nil
 }
 
@@ -207,9 +210,9 @@ func renderReplaced(w io.Writer, plans []crdPlan) {
 		switch {
 		case p.Action != crdReplace || !p.Replaced:
 		case p.RemovedUnknown:
-			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed an unknown number of objects (they could not be listed: %s)\n", p.Name, p.InventoryErr)
+			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed an unknown number of objects (they could not be listed: %s)\n", p.Name, p.removedListErr)
 		default:
-			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed %d objects\n", p.Name, p.RemovedObjects)
+			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed %d objects (listed just before the delete)\n", p.Name, p.RemovedObjects)
 		}
 	}
 }

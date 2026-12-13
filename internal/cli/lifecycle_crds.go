@@ -65,8 +65,9 @@ type crdPlan struct {
 	Findings        []crdFinding `json:"findings,omitempty"`
 	// Replace only: the served versions before and after, the objects the
 	// replace removes (or why they could not be listed), and how many it did.
-	// RemovedUnknown is set when the replace ran over an inventory that could
-	// not be listed: RemovedObjects is then not a count, and nothing may
+	// RemovedObjects is counted by listing the kind just before the delete,
+	// not taken from the plan's inventory. RemovedUnknown is set when that
+	// list failed: RemovedObjects is then not a count, and nothing may
 	// report it as one.
 	FromVersion    string      `json:"fromVersion,omitempty"`
 	ToVersion      string      `json:"toVersion,omitempty"`
@@ -84,6 +85,8 @@ type crdPlan struct {
 	// only because its inventory was empty, so it must still be empty when
 	// the CRD is deleted (replaceCRD re-lists it).
 	requireEmpty bool
+	// removedListErr is why the pre-delete list failed (RemovedUnknown).
+	removedListErr string
 }
 
 // normalizeChartVersion turns the CLI version into a chart version.

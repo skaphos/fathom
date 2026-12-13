@@ -533,15 +533,50 @@ func TestUpgradeReplaceAbortsWhenAnEmptyKindGainsAnObject(t *testing.T) {
 }
 
 // With --accept-incompatible-crds, consent covers whatever is there, so a
-// late object does not stop the replace.
+// late object does not stop the replace; the result must count it among the
+// removed objects rather than repeat the plan's empty snapshot.
 func TestUpgradeReplaceWithTheFlagIgnoresALateObject(t *testing.T) {
-	env := replaceEnv(t)
-	env.afterAlphaList = func(kind string) {
-		if kind == "AddonCheckList" {
-			env.alpha["AddonCheckList"] = []unstructured.Unstructured{alphaAddonCheck("team-a", "late")}
-		}
-	}
-	if out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds"); err != nil {
-		t.Fatalf("upgrade --accept-incompatible-crds: %v\n%s", err, out)
+	for _, format := range []string{"table", "json"} {
+		t.Run(format, func(t *testing.T) {
+			env := replaceEnv(t)
+			env.afterAlphaList = func(kind string) {
+				if kind == "AddonCheckList" {
+					env.alpha["AddonCheckList"] = []unstructured.Unstructured{alphaAddonCheck("team-a", "late")}
+				}
+			}
+			args := []string{"--accept-incompatible-crds"}
+			if format == "json" {
+				args = append(args, "-o", "json")
+			}
+			out, _, err := execVerb(env.f, "upgrade", args...)
+			if err != nil {
+				t.Fatalf("upgrade --accept-incompatible-crds: %v\n%s", err, out)
+			}
+			if format == "table" {
+				if !strings.Contains(out, "replaced crd/"+addonCheckCRD+": removed 1 objects (listed just before the delete)") {
+					t.Errorf("output does not count the late object:\n%s", out)
+				}
+				return
+			}
+			var plan struct {
+				CRDs []struct {
+					Name                  string
+					RemovedObjects        int
+					RemovedObjectsUnknown bool
+				}
+			}
+			if err := json.Unmarshal([]byte(out), &plan); err != nil {
+				t.Fatalf("decode: %v\n%s", err, out)
+			}
+			for _, c := range plan.CRDs {
+				if c.Name == addonCheckCRD {
+					if c.RemovedObjects != 1 || c.RemovedObjectsUnknown {
+						t.Errorf("removedObjects=%d unknown=%v, want 1 counted just before the delete", c.RemovedObjects, c.RemovedObjectsUnknown)
+					}
+					return
+				}
+			}
+			t.Fatalf("no %s in the result:\n%s", addonCheckCRD, out)
+		})
 	}
 }
