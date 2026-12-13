@@ -326,6 +326,9 @@ type lifecycleEnv struct {
 	// kind, the way a 0.6.x cluster answers a v1 CLI's inventory (the fake
 	// client's scheme no longer knows those kinds).
 	alpha map[string][]unstructured.Unstructured
+	// fathomLists records every List of a fathom.skaphos.io kind, as
+	// "<version>/<ListKind>", so a test can assert what was enumerated.
+	fathomLists []string
 	// afterAlphaList runs after each alpha list is served; a test can add
 	// objects once the plan has taken its inventory.
 	afterAlphaList func(kind string)
@@ -356,6 +359,9 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 		WithStatusSubresource(&fathomv1.HealthCheck{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if gvk, err := apiutil.GVKForObject(list, c.Scheme()); err == nil && gvk.Group == "fathom.skaphos.io" {
+					env.fathomLists = append(env.fathomLists, gvk.Version+"/"+gvk.Kind)
+				}
 				if gvk := list.GetObjectKind().GroupVersionKind(); env.listForbidden[gvk.Kind] {
 					return apierrors.NewForbidden(gvk.GroupVersion().WithResource(strings.ToLower(strings.TrimSuffix(gvk.Kind, "List"))+"s").GroupResource(), "", errors.New("denied by test"))
 				}

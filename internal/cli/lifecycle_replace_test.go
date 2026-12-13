@@ -55,7 +55,7 @@ func TestPlanDetectsAStoredVersionReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plans, err := planCRDs(context.Background(), env.c, targets)
+	plans, err := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,5 +634,24 @@ func TestUpgradeReplaceReportsADeletedCRDThatWasNotRecreated(t *testing.T) {
 				t.Errorf("recreated CRD serves %v, want v1", got.Spec.Versions)
 			}
 		})
+	}
+}
+
+// status only judges CRD versions: on an alpha install it must not list the
+// checks and HealthReports a replace would remove (a large report history
+// would make it slow and memory-hungry), while upgrade still takes the
+// inventory it needs for consent.
+func TestStatusDoesNotListTheReplaceInventory(t *testing.T) {
+	env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+	if _, _, err := execVerb(env.f, "status"); err == nil {
+		t.Fatal("status must exit 1 while a CRD is outdated")
+	}
+	if len(env.fathomLists) != 0 {
+		t.Errorf("status listed Fathom objects: %v", env.fathomLists)
+	}
+	env.fathomLists = nil
+	_, _, _ = execVerb(env.f, "upgrade", "--dry-run")
+	if len(env.fathomLists) == 0 {
+		t.Error("the upgrade plan took no inventory; the status assertion above proves nothing")
 	}
 }

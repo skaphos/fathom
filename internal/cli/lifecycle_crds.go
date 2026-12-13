@@ -126,10 +126,24 @@ func targetCRDs() ([]*apiextensionsv1.CustomResourceDefinition, error) {
 	return crds, nil
 }
 
+// inventoryMode says whether planCRDs lists the objects a replace removes.
+type inventoryMode bool
+
+const (
+	// withInventory: an upgrade or install plan, which must show (and get
+	// consent for) every object a replace deletes.
+	withInventory inventoryMode = true
+	// withoutInventory: a read-only caller (status, version detection) that
+	// only judges the CRDs. Listing every check and HealthReport across all
+	// namespaces would make it slow and memory-hungry for nothing.
+	withoutInventory inventoryMode = false
+)
+
 // planCRDs compares every target CRD with its live counterpart. Findings are
 // raw here; matching them against the upgrade-path declaration is the
-// caller's job, because only it knows the installed version.
-func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.CustomResourceDefinition) ([]crdPlan, error) {
+// caller's job, because only it knows the installed version. Replace
+// inventories are taken only in withInventory mode.
+func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.CustomResourceDefinition, mode inventoryMode) ([]crdPlan, error) {
 	plans := make([]crdPlan, 0, len(targets))
 	for _, target := range targets {
 		p := crdPlan{Name: target.Name, Scope: string(target.Spec.Scope), target: target}
@@ -155,8 +169,10 @@ func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.C
 			p.Action = crdReplace
 			p.FromVersion, _ = servedVersion(live)
 			p.ToVersion, _ = servedVersion(target)
-			if p.Inventory, err = inventoryOf(ctx, c, live); err != nil {
-				p.InventoryErr = err.Error()
+			if mode == withInventory {
+				if p.Inventory, err = inventoryOf(ctx, c, live); err != nil {
+					p.InventoryErr = err.Error()
+				}
 			}
 		case crdSpecEqual(live, target):
 			p.Action = crdUnchanged

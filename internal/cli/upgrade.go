@@ -110,7 +110,7 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 	if err != nil {
 		return nil, err
 	}
-	crds, err := planCRDs(ctx, c, targets)
+	crds, err := planCRDs(ctx, c, targets, withInventory)
 	if err != nil {
 		return nil, err
 	}
