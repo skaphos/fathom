@@ -223,7 +223,13 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
 	newest := map[reportSource][]*fathomv1.HealthReport{} // ties kept together
 	var orphans []*fathomv1.HealthReport
-	resumeAt := "" // where this pass ran out of reads, if it did
+	// Failed reads and writes are collected and returned together once the
+	// whole pass has run: one check the API server will not show must not
+	// hold up the rest of the namespace (already-stamped reports need no read
+	// to expire), and the returned error still backs the namespace off.
+	var failures []error
+	unconfirmed := map[reportSource]bool{} // alive by assumption: neither window nor cap
+	resumeAt := ""                         // where this pass ran out of reads, if it did
 	for _, i := range rotatedOrder(list.Items, r.resumeFrom(namespace)) {
 		report := &list.Items[i]
 		src := sourceOf(report)
@@ -242,11 +248,16 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		live, known := alive[src]
 		if !known {
-			var latest string
-			var err error
 			wasShort := reads.short
-			if live, latest, err = r.checkExists(ctx, namespace, src, reads); err != nil {
-				return ctrl.Result{}, err
+			var latest string
+			var unsure bool
+			var err error
+			live, latest, unsure, err = r.checkExists(ctx, namespace, src, reads)
+			if err != nil {
+				failures = append(failures, err)
+			}
+			if unsure {
+				unconfirmed[src] = true
 			}
 			if !wasShort && reads.short {
 				resumeAt = report.Name
@@ -294,7 +305,6 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	deleted := map[types.UID]bool{}
 	attempted := map[types.UID]bool{} // deletes tried this pass, refused or not
 	var last *fathomv1.HealthReport
-	var failures []error
 	// remove reports whether the report is gone: deleted now, or already gone
 	// (NotFound), which is the outcome either way. Only a deletion this pass
 	// made is counted, though: a report a stale list still shows, or that the
@@ -427,6 +437,11 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 				if attempted[victim.UID] {
 					continue
 				}
+				// A check this pass could not confirm either way keeps all of
+				// its reports until a pass that can.
+				if unconfirmed[sourceOf(victim)] {
+					continue
+				}
 				if src := sourceOf(victim); alive[src] && (!confirmLatest(src) || protected[victim.Name]) {
 					continue
 				}
@@ -489,7 +504,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 	if len(failures) > 0 {
-		return ctrl.Result{}, fmt.Errorf("%d retention write(s) in %s failed: %w", len(failures), namespace, errors.Join(failures...))
+		return ctrl.Result{}, fmt.Errorf("%d retention read(s) or write(s) in %s failed: %w", len(failures), namespace, errors.Join(failures...))
 	}
 	if budget == 0 || reads.short {
 		// Unfinished work continues shortly, but only after a pass that moved
@@ -578,26 +593,32 @@ func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fat
 // it. A kind this operator does not write reports for is treated as alive, so
 // foreign reports are never pruned. A cached "gone" is only a hint: it is
 // confirmed through APIReader before the report is called an orphan.
-// With the pass's read budget spent, an unconfirmed "gone" counts as alive
-// for this pass: the report is neither stamped nor deleted on a guess.
-func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget) (bool, string, error) {
+// The answer is unsure when the check could not be confirmed either way (a
+// failed read, or the pass's read budget spent): the caller then counts the
+// check as alive and spares its reports from the window and the cap for this
+// pass, so nothing is stamped or deleted on a guess.
+func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget) (live bool, latest string, unsure bool, err error) {
 	if !reportWritingKind(src.kind) {
-		return true, "", nil
+		return true, "", false, nil
 	}
-	live, latest, err := r.sourceMatches(ctx, r.Client, namespace, src)
-	if err != nil || live {
-		return live, latest, err
+	live, latest, err = r.sourceMatches(ctx, r.Client, namespace, src)
+	if err != nil {
+		return true, "", true, err
+	}
+	if live {
+		return true, latest, false, nil
 	}
 	if !reads.take() {
-		return true, "", nil
+		return true, "", true, nil
 	}
 	// Uncached on purpose — see APIReader. A lagging cache's "gone" is the
 	// answer that would cost history, so the API server has the last word.
 	live, latest, err = r.sourceMatches(ctx, r.apiReader(), namespace, src)
-	if err == nil {
-		reads.done = true
+	if err != nil {
+		return true, "", true, err
 	}
-	return live, latest, err
+	reads.done = true
+	return live, latest, false, nil
 }
 
 // sourceMatches reads the check a report names through reader and reports

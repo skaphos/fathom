@@ -465,6 +465,31 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero())
 	})
 
+	It("finishes the pass past a check it cannot read, sparing that check's reports", func() {
+		r.CapPerKind = 1
+		create(
+			newReport("flaky-old", "AddonCheck", "flaky", "flaky-uid", now.Add(-3*time.Hour)),
+			newReport("flaky-new", "AddonCheck", "flaky", "flaky-uid", now.Add(-2*time.Hour)),
+			newReport("expired", "DNSCheck", "gone", "gone-uid", now.Add(-time.Hour)),
+		)
+		Expect(k8sClient.Patch(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "expired", Namespace: ns}},
+			client.RawPatch(types.MergePatchType, []byte(fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`,
+				fathomv1.AnnotationHealthReportSourceDeletedAt, now.Add(-48*time.Hour).Format(time.RFC3339)))))).To(Succeed())
+		// Every read of "flaky" fails; the API server would otherwise say it is gone.
+		r.Client = staleCheckClient{Client: k8sClient, failing: "flaky"}
+		r.APIReader = k8sClient
+
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(MatchError(ContainSubstring("flaky")), "the failed read is still reported")
+		Expect(names()).To(ConsistOf("flaky-old", "flaky-new"), "the unrelated expired report went; the unreadable check's reports, over the cap, stayed")
+		Expect(deletedAt("flaky-old")).To(BeEmpty(), "and were not stamped on a guess")
+
+		r.Window = 0
+		_, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(HaveOccurred())
+		Expect(names()).To(ConsistOf("flaky-old", "flaky-new"), "nor does a zero window take them")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -677,10 +702,14 @@ type staleCheckClient struct {
 	client.Client
 	missing, staleUID        string
 	missingPrefix            string
+	failing                  string // every Get of this check fails
 	staleStatus, staleLatest string
 }
 
 func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, report := obj.(*fathomv1.HealthReport); !report && c.failing != "" && key.Name == c.failing {
+		return apierrors.NewServiceUnavailable("check " + key.Name + " unreadable")
+	}
 	if _, report := obj.(*fathomv1.HealthReport); !report && (key.Name == c.missing || (c.missingPrefix != "" && strings.HasPrefix(key.Name, c.missingPrefix))) {
 		return apierrors.NewNotFound(schema.GroupResource{Group: "fathom.skaphos.io"}, key.Name)
 	}
