@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -382,4 +383,52 @@ func TestUpgradeReplaceAbortsWhenTheCRDWasReplacedConcurrently(t *testing.T) {
 			t.Errorf("the release was upgraded after an aborted replace: %v", env.log.all())
 		}
 	}
+}
+
+// With --accept-incompatible-crds a replace goes ahead over an inventory that
+// could not be listed; what it removed is then unknown, and neither the text
+// nor the structured result may claim it removed nothing.
+func TestUpgradeReplaceOverAnUnlistedInventoryReportsAnUnknownCount(t *testing.T) {
+	t.Run("text", func(t *testing.T) {
+		env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+		env.listForbidden["AddonCheckList"] = true
+		out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds")
+		if err != nil {
+			t.Fatalf("upgrade --accept-incompatible-crds: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "replaced crd/"+addonCheckCRD+": removed 0 objects") {
+			t.Errorf("an unlisted inventory was reported as zero removed objects:\n%s", out)
+		}
+		if !strings.Contains(out, "replaced crd/"+addonCheckCRD+": removed an unknown number of objects") {
+			t.Errorf("output lacks the unknown-count line:\n%s", out)
+		}
+	})
+	t.Run("json", func(t *testing.T) {
+		env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+		env.listForbidden["AddonCheckList"] = true
+		out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds", "-o", "json")
+		if err != nil {
+			t.Fatalf("upgrade -o json: %v\n%s", err, out)
+		}
+		var plan struct {
+			CRDs []struct {
+				Name                  string
+				RemovedObjects        *int
+				RemovedObjectsUnknown bool
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &plan); err != nil {
+			t.Fatalf("decode: %v\n%s", err, out)
+		}
+		for _, c := range plan.CRDs {
+			if c.Name != addonCheckCRD {
+				continue
+			}
+			if !c.RemovedObjectsUnknown || c.RemovedObjects != nil {
+				t.Errorf("%s: removedObjectsUnknown=%v removedObjects=%v, want unknown and no count", c.Name, c.RemovedObjectsUnknown, c.RemovedObjects)
+			}
+			return
+		}
+		t.Fatalf("no %s in the result:\n%s", addonCheckCRD, out)
+	})
 }
