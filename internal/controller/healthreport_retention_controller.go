@@ -247,19 +247,21 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	reads := &readBudget{left: retentionReadBudget}
 
 	// Orphans: reports whose check (same kind, name and UID) no longer exists.
-	// A stamp is written only once the check was confirmed gone, and a UID
-	// never comes back, so a source with a stamped report is known dead and
-	// costs no read at all: the window's expiries need no GET, and the read
-	// budget goes to checks not yet confirmed. A report without a UID label
-	// follows the name alone, which a new check can take again, so it is
-	// always checked. Only the operator's own kinds qualify: anyone can stamp
-	// a foreign report, and a foreign report is never this sweep's to prune.
+	// The operator writes a stamp only once the check was confirmed gone, and
+	// a UID never comes back, so when the cache also finds the check gone a
+	// stamped source needs no uncached confirmation: the window's expiries
+	// cost no GET, and the read budget goes to checks not yet confirmed. The
+	// cached lookup is still made: anyone who can patch a report can add the
+	// annotation, and a stamp alone must never outvote a check the cache can
+	// see. A report without a UID label follows the name alone, which a new
+	// check can take again, so it never qualifies; nor does a foreign kind.
 	alive := map[reportSource]bool{}
+	stampedGone := map[reportSource]bool{}
 	for i := range list.Items {
 		report := &list.Items[i]
 		if src := sourceOf(report); src.uid != "" && src.name != "" && reportWritingKind(src.kind) {
 			if _, stamped := orphanedAt(report); stamped {
-				alive[src] = false
+				stampedGone[src] = true
 			}
 		}
 	}
@@ -295,7 +297,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			var latest string
 			var unsure bool
 			var err error
-			live, latest, unsure, err = r.checkExists(ctx, namespace, src, reads)
+			live, latest, unsure, err = r.checkExists(ctx, namespace, src, reads, stampedGone[src])
 			if err != nil {
 				failures = append(failures, err)
 			}
@@ -709,7 +711,10 @@ func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fat
 // failed read, or the pass's read budget spent): the caller then counts the
 // check as alive and spares its reports from the window and the cap for this
 // pass, so nothing is stamped or deleted on a guess.
-func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget) (live bool, latest string, unsure bool, err error) {
+//
+// stamped says the operator already confirmed this source gone on an earlier
+// pass; a cached "gone" then needs no uncached confirmation.
+func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget, stamped bool) (live bool, latest string, unsure bool, err error) {
 	if !reportWritingKind(src.kind) {
 		return true, "", false, nil
 	}
@@ -719,6 +724,9 @@ func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, names
 	}
 	if live {
 		return true, latest, false, nil
+	}
+	if stamped {
+		return false, "", false, nil
 	}
 	if !reads.take() {
 		return true, "", true, nil

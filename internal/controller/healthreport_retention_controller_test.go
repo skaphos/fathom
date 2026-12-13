@@ -550,6 +550,18 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).NotTo(ContainElement("bad-z-old"), "the retries resumed where the last pass stopped and reached it")
 	})
 
+	It("never lets a stamp outvote a check the cache can see", func() {
+		r.Window = 0
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "alive", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		report := newReport("alive-1", "AddonCheck", "alive", string(check.UID), now)
+		// Hand-written: anyone who can patch a report can add the annotation.
+		report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+		create(report)
+		reconcile()
+		Expect(names()).To(ConsistOf("alive-1"), "the check exists, so its report is no orphan")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
