@@ -372,6 +372,23 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("fresh-1", "recreated-1"), "a zero window deletes nothing a stale cache calls orphaned")
 	})
 
+	It("never rewrites a stamp from a stale, unstamped copy", func() {
+		create(newReport("once", "AddonCheck", "gone", "gone-uid", now.Add(-time.Hour)))
+		stale := &snapshotClient{Client: k8sClient}
+		Expect(stale.List(ctx, &fathomv1.HealthReportList{}, client.InNamespace(ns))).To(Succeed())
+		r.Client = stale
+
+		reconcile()
+		first := deletedAt("once")
+		Expect(first).To(Equal(now.Format(time.RFC3339)))
+
+		// A second pass (say, triggered by another report's creation) reads the
+		// same cached snapshot, from before the stamp landed.
+		now = now.Add(time.Hour)
+		reconcile()
+		Expect(deletedAt("once")).To(Equal(first), "the original stamp stands; the window is not extended")
+	})
+
 	It("does not count a report someone else deleted after the list", func() {
 		r.Window = 0
 		create(newReport("racy", "AddonCheck", "gone", "gone-uid", now))

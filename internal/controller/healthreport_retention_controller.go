@@ -294,6 +294,8 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			failures = append(failures, err)
 			continue
 		}
+		// Stamped now, or (on a Conflict) by someone no later than now: either
+		// way it expires no later than one window from now.
 		nextExpiry = soonerExpiry(nextExpiry, r.Window)
 	}
 
@@ -368,14 +370,20 @@ func orphanedAt(report *fathomv1.HealthReport) (time.Time, bool) {
 }
 
 // stamp records the first time the report's check was found gone. The
-// annotation is written once and never rewritten.
+// annotation is written once and never rewritten. The patch is conditional
+// on the resourceVersion the sweep read: a creation-triggered pass can read a
+// cached, still unstamped copy after an earlier pass's stamp landed, and an
+// unconditional merge patch would replace the original time and silently
+// extend retention. A Conflict means the report changed since it was read
+// (most likely: it is already stamped), so this pass leaves it to the next
+// one, which reads it fresh; it is not a failure.
 func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) error {
-	patch := client.MergeFrom(report.DeepCopy())
+	patch := client.MergeFromWithOptions(report.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	if report.Annotations == nil {
 		report.Annotations = map[string]string{}
 	}
 	report.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] = now.UTC().Format(time.RFC3339)
-	if err := r.Patch(ctx, report, patch); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Patch(ctx, report, patch); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
 		return fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
 	}
 	return nil
