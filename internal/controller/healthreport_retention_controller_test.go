@@ -274,8 +274,10 @@ var _ = Describe("HealthReport retention", func() {
 		// orphans than one pass's budget: stamps must not starve the cap.
 		r.Client = refusingClient{Client: k8sClient, all: true, patchOnly: true}
 		r.CapPerKind = retentionWriteBudget + 4
+		// Created oldest first, so creation order (the cap's first key) agrees
+		// with observation order even when the creates straddle a second.
 		var objs []client.Object
-		for i := 0; i < retentionWriteBudget+5; i++ {
+		for i := retentionWriteBudget + 4; i >= 0; i-- {
 			objs = append(objs, newReport(fmt.Sprintf("p-%03d", i), "AddonCheck", "gone", "gone-uid", now.Add(-time.Duration(i)*time.Minute)))
 		}
 		create(objs...)
