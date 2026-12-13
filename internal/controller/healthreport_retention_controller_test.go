@@ -372,6 +372,21 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("fresh-1", "recreated-1"), "a zero window deletes nothing a stale cache calls orphaned")
 	})
 
+	It("does not count a report someone else deleted after the list", func() {
+		r.Window = 0
+		create(newReport("racy", "AddonCheck", "gone", "gone-uid", now))
+		stale := &snapshotClient{Client: k8sClient}
+		Expect(stale.List(ctx, &fathomv1.HealthReportList{}, client.InNamespace(ns))).To(Succeed())
+		r.Client = stale
+		// The list sees "racy"; it is gone before the delete (a stale cache, or
+		// the check's own history prune).
+		Expect(k8sClient.Delete(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "racy", Namespace: ns}})).To(Succeed())
+		reconcile()
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero(), "this pass deleted nothing")
+		Expect(recorder.Events).NotTo(Receive(), "and so records no ReportsPruned Event")
+		Expect(testutil.ToFloat64(metrics.HealthReportsRetained.WithLabelValues(ns, "AddonCheck"))).To(BeZero(), "nor counts it as retained")
+	})
+
 	It("tolerates a report that vanished between the list and the delete", func() {
 		r.Window = 0
 		rep := newReport("racy", "AddonCheck", "gone", "gone-uid", now)
@@ -433,5 +448,34 @@ func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj cli
 	if _, report := obj.(*fathomv1.HealthReport); !report && key.Name == c.staleUID {
 		obj.SetUID("predecessor-uid")
 	}
+	return nil
+}
+
+// snapshotClient serves HealthReport lists from the first list it took (or
+// from a list set up front), standing in for an informer cache that lags the
+// API server. edit, if set, adjusts the snapshot once when it is taken. Every
+// other call goes to the API server.
+type snapshotClient struct {
+	client.Client
+	snapshot *fathomv1.HealthReportList
+	edit     func(*fathomv1.HealthReportList)
+}
+
+func (c *snapshotClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	reports, ok := list.(*fathomv1.HealthReportList)
+	if !ok {
+		return c.Client.List(ctx, list, opts...)
+	}
+	if c.snapshot == nil {
+		c.snapshot = &fathomv1.HealthReportList{}
+		if err := c.Client.List(ctx, c.snapshot, opts...); err != nil {
+			c.snapshot = nil
+			return err
+		}
+		if c.edit != nil {
+			c.edit(c.snapshot)
+		}
+	}
+	c.snapshot.DeepCopyInto(reports)
 	return nil
 }

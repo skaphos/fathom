@@ -177,10 +177,19 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	var last *fathomv1.HealthReport
 	var failures []error
 	// remove reports whether the report is gone: deleted now, or already gone
-	// (NotFound), which is the outcome either way.
+	// (NotFound), which is the outcome either way. Only a deletion this pass
+	// made is counted, though: a report a stale list still shows, or that the
+	// check's own history prune removed meanwhile, is gone for the cap's
+	// arithmetic but was not pruned here, so it adds nothing to the counter or
+	// the Event.
 	remove := func(report *fathomv1.HealthReport, reason string) bool {
 		budget-- // an attempt the API server saw, refused or not
-		if err := r.Delete(ctx, report); err != nil && !apierrors.IsNotFound(err) {
+		err := r.Delete(ctx, report)
+		switch {
+		case apierrors.IsNotFound(err):
+			deleted[report.UID] = true
+			return true
+		case err != nil:
 			failures = append(failures, fmt.Errorf("delete HealthReport %s/%s: %w", report.Namespace, report.Name, err))
 			return false
 		}
