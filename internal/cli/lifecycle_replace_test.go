@@ -432,3 +432,38 @@ func TestUpgradeReplaceOverAnUnlistedInventoryReportsAnUnknownCount(t *testing.T
 		t.Fatalf("no %s in the result:\n%s", addonCheckCRD, out)
 	})
 }
+
+// dualServedAddonCheck is a promoted AddonCheck CRD that still serves
+// v1alpha1 next to v1 but stores only v1: no stored version is dropped, so
+// it is not a replace, yet alpha is still available.
+func dualServedAddonCheck(c *apiextensionsv1.CustomResourceDefinition) {
+	if c.Name != addonCheckCRD {
+		return
+	}
+	alpha := *c.Spec.Versions[0].DeepCopy()
+	alpha.Name, alpha.Storage = alphaVersion, false
+	c.Spec.Versions = append(c.Spec.Versions, alpha)
+	c.Status.StoredVersions = []string{"v1"}
+}
+
+// Status must look at what the live CRD serves, not only at the replace
+// action (a dropped stored version) and the release annotation: a dual-served
+// CRD recorded at the operator's release is not current while alpha is served.
+func TestStatusReportsACRDThatStillServesAlpha(t *testing.T) {
+	withVersion(t, "v0.7.0", true)
+	env := statusEnv(t, "0.7.0", liveCRDs(t, "0.7.0", dualServedAddonCheck), true, "")
+	out, _, err := execVerb(env.f, "status")
+	if err == nil {
+		t.Fatalf("status must exit 1 while a CRD still serves alpha:\n%s", out)
+	}
+	if !strings.Contains(out, "still serves v1alpha1, which v0.7.0 no longer serves; run fathomctl upgrade") || !strings.Contains(out, "8/9 current") {
+		t.Errorf("status output lacks the served-version reason:\n%s", out)
+	}
+	// The upgrade status recommends removes the served version in place.
+	if out, _, err := execVerb(env.f, "upgrade"); err != nil {
+		t.Fatalf("same-version upgrade: %v\n%s", err, out)
+	}
+	if out, _, err := execVerb(env.f, "status"); err != nil || !strings.Contains(out, "9/9 current") {
+		t.Errorf("status after the upgrade = %v:\n%s", err, out)
+	}
+}
