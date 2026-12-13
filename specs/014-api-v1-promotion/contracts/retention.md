@@ -85,9 +85,13 @@ The guarantee: an action the API server permits is reached within
 ahead of it, and within ⌈d/10⌉ passes once it has, where d is the work
 deferred on the same budget — however many objects keep failing, provided
 the operator's cache eventually reflects the API server. Every fresh write
-and every cap re-read leaves the fresh queue (it succeeds, finds the object
-gone, or is deferred), so that work drains at 20 or more actions per pass per
-budget; orphan confirmations rotate instead (a confirmed check whose stamps
+leaves the fresh queue (it succeeds, finds the object gone, or is deferred).
+The cap spends no read on a report the cached view already spares (a name a
+cached status gives, a newest report of a check the cache finds alive), so a
+cap re-read ends in a deletion or a deferral unless the cache lags the API
+server (the uncached status names a report the cached one does not, or the
+cache misses a live check); with a converged cache that work also drains, at
+20 or more actions per pass per budget; orphan confirmations rotate instead (a confirmed check whose stamps
 are refused is confirmed again next pass), so for them n is every check
 awaiting confirmation; and deferred work rotates at 10 or more per pass. A check whose state cannot be settled
 (its reads keep failing, or the cache never shows it) keeps all of its

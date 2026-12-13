@@ -789,6 +789,48 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("moving-a", "moving-b", "moving-c"), "the cached name is spared too until the cache catches up")
 	})
 
+	It("spends no read on reports the cached view already spares", func() {
+		// Every check ahead holds two reports tied for newest, one named by its
+		// status: both are spared, and a re-read would only say so again.
+		var objs []client.Object
+		for i := range retentionReadBudget {
+			check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("t-%03d", i), Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+			create(check)
+			check.Status.LastReportName = check.Name + "-a"
+			Expect(k8sClient.Status().Update(ctx, check)).To(Succeed())
+			objs = append(objs,
+				newReport(check.Name+"-a", "AddonCheck", check.Name, string(check.UID), now.Add(-3*time.Hour)),
+				newReport(check.Name+"-b", "AddonCheck", check.Name, string(check.UID), now.Add(-3*time.Hour)),
+			)
+		}
+		v := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "v", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(v)
+		objs = append(objs,
+			newReport("v-old", "AddonCheck", "v", string(v.UID), now.Add(-2*time.Hour)),
+			newReport("v-new", "AddonCheck", "v", string(v.UID), now.Add(-time.Hour)),
+		)
+		create(objs...)
+		// The tied pairs share a creation time too, older than v's reports.
+		tied, later := metav1.NewTime(now.Add(-3*time.Hour)), metav1.NewTime(now.Add(-2*time.Hour))
+		r.Client = &snapshotClient{Client: k8sClient, edit: func(list *fathomv1.HealthReportList) {
+			for i := range list.Items {
+				if strings.HasPrefix(list.Items[i].Name, "t-") {
+					list.Items[i].CreationTimestamp = tied
+				} else {
+					list.Items[i].CreationTimestamp = later
+				}
+			}
+		}}
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads}
+		r.CapPerKind = 2*retentionReadBudget + 1
+		for range 2 {
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		}
+		Expect(names()).NotTo(ContainElement("v-old"), "the victim behind them was re-read and pruned")
+		Expect(names()).To(HaveLen(2*retentionReadBudget+1), "and nothing spared went")
+	})
+
 	It("confirms a check's absence uncached before orphaning its reports", func() {
 		fresh := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "fresh", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
 		recreated := &fathomv1.DNSCheck{ObjectMeta: metav1.ObjectMeta{Name: "recreated", Namespace: ns}, Spec: fathomv1.DNSCheckSpec{Targets: []fathomv1.DNSTarget{{Name: "kubernetes.default.svc.cluster.local"}}}}

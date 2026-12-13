@@ -654,6 +654,13 @@ func (p *retentionPass) stampOrphans() {
 // cap, the report is spared by nothing, and its check is settled (gone, or
 // alive with its status re-read uncached so the report it names now is
 // spared too). A check that cannot be settled keeps all of its reports.
+//
+// No read is spent on a report the cached view already spares: the name a
+// check's cached status gives, and a check's newest report while the cache
+// finds the check alive (an uncached read could only confirm the check lives,
+// which spares it all the same). Otherwise those reads would succeed, delete
+// nothing, and repeat in the same order every pass, ahead of a victim further
+// on that a read would free.
 func (p *retentionPass) capVictim(report *fathomv1.HealthReport) bool {
 	if p.r.CapPerKind <= 0 || p.deleted[report.UID] || p.protected[report.Name] {
 		return false
@@ -662,6 +669,9 @@ func (p *retentionPass) capVictim(report *fathomv1.HealthReport) bool {
 		return false
 	}
 	s := p.sourceFor[report.UID]
+	if s.newest[report.Name] && (s.state == sourceCachedLive || s.state == sourceLive) {
+		return false
+	}
 	if !p.resolve(s, false, 0) || p.protected[report.Name] {
 		return false
 	}
