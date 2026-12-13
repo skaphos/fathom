@@ -80,6 +80,10 @@ type crdPlan struct {
 
 	live   *apiextensionsv1.CustomResourceDefinition
 	target *apiextensionsv1.CustomResourceDefinition
+	// requireEmpty: the replace goes ahead without --accept-incompatible-crds
+	// only because its inventory was empty, so it must still be empty when
+	// the CRD is deleted (replaceCRD re-lists it).
+	requireEmpty bool
 }
 
 // normalizeChartVersion turns the CLI version into a chart version.

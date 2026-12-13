@@ -152,7 +152,9 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 			}
 			switch {
 			case p.Action == crdReplace && !p.needsAcknowledgement():
-				// Nothing would be removed: the sanction alone suffices.
+				// Nothing would be removed: the sanction alone suffices, on
+				// condition that nothing appears before the delete.
+				p.requireEmpty = true
 			case p.Action == crdReplace:
 				ack = append(ack, inventoryAckLine(p, s, release))
 			default:

@@ -326,6 +326,9 @@ type lifecycleEnv struct {
 	// kind, the way a 0.6.x cluster answers a v1 CLI's inventory (the fake
 	// client's scheme no longer knows those kinds).
 	alpha map[string][]unstructured.Unstructured
+	// afterAlphaList runs after each alpha list is served; a test can add
+	// objects once the plan has taken its inventory.
+	afterAlphaList func(kind string)
 	// beforeDelete runs before every delete; a test can race the CLI.
 	beforeDelete func(client.Object) error
 }
@@ -363,6 +366,9 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 						return &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
 					}
 					ul.Items = append([]unstructured.Unstructured(nil), env.alpha[gvk.Kind]...)
+					if env.afterAlphaList != nil {
+						env.afterAlphaList(gvk.Kind)
+					}
 					return nil
 				}
 				return c.List(ctx, list, opts...)
