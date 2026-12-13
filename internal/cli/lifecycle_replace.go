@@ -172,6 +172,7 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 	}
 	// An inventory that could not be listed is empty, not a count of zero:
 	// the replace removed every object of the kind, however many there were.
+	p.Replaced = true
 	if p.InventoryErr != "" {
 		p.RemovedUnknown = true
 		return nil
@@ -180,11 +181,13 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 	return nil
 }
 
-// renderReplaced reports what each replace removed, after the CRDs are applied.
+// renderReplaced reports what each completed replace removed: after the CRDs
+// are applied, or after a later one failed. A replace never attempted is not
+// reported; the plan already listed what it would have removed.
 func renderReplaced(w io.Writer, plans []crdPlan) {
 	for _, p := range plans {
 		switch {
-		case p.Action != crdReplace:
+		case p.Action != crdReplace || !p.Replaced:
 		case p.RemovedUnknown:
 			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed an unknown number of objects (they could not be listed: %s)\n", p.Name, p.InventoryErr)
 		default:
