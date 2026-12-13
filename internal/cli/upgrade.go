@@ -353,7 +353,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		// release again, as Helm itself allows. Any other pending state, or a
 		// failed release Helm can still roll back, is refused as before.
 		unsafe := releaseRollbackUnsafe(in.Version)
-		if !(in.ReleaseStatus == releaseFailed && in.Revision > 1 && unsafe) {
+		if in.ReleaseStatus != releaseFailed || in.Revision <= 1 || !unsafe {
 			return pendingRefusal(in, unsafe)
 		}
 	}
