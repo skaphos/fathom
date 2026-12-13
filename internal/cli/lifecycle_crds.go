@@ -65,11 +65,15 @@ type crdPlan struct {
 	Findings        []crdFinding `json:"findings,omitempty"`
 	// Replace only: the served versions before and after, the objects the
 	// replace removes (or why they could not be listed), and how many it did.
+	// RemovedUnknown is set when the replace ran over an inventory that could
+	// not be listed: RemovedObjects is then not a count, and nothing may
+	// report it as one.
 	FromVersion    string      `json:"fromVersion,omitempty"`
 	ToVersion      string      `json:"toVersion,omitempty"`
 	Inventory      []objectRef `json:"inventory,omitempty"`
 	InventoryErr   string      `json:"inventoryError,omitempty"`
 	RemovedObjects int         `json:"removedObjects,omitempty"`
+	RemovedUnknown bool        `json:"removedObjectsUnknown,omitempty"`
 
 	live   *apiextensionsv1.CustomResourceDefinition
 	target *apiextensionsv1.CustomResourceDefinition

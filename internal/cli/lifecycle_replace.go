@@ -170,6 +170,12 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 	if err := c.Create(ctx, desired, client.FieldOwner(fieldManager)); err != nil {
 		return fmt.Errorf("create CRD %s after removing its %s version: %w", p.Name, strings.Join(storedVersionsDropped(p.live, p.target), ","), err)
 	}
+	// An inventory that could not be listed is empty, not a count of zero:
+	// the replace removed every object of the kind, however many there were.
+	if p.InventoryErr != "" {
+		p.RemovedUnknown = true
+		return nil
+	}
 	p.RemovedObjects = len(p.Inventory)
 	return nil
 }
@@ -177,7 +183,11 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 // renderReplaced reports what each replace removed, after the CRDs are applied.
 func renderReplaced(w io.Writer, plans []crdPlan) {
 	for _, p := range plans {
-		if p.Action == crdReplace {
+		switch {
+		case p.Action != crdReplace:
+		case p.RemovedUnknown:
+			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed an unknown number of objects (they could not be listed: %s)\n", p.Name, p.InventoryErr)
+		default:
 			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed %d objects\n", p.Name, p.RemovedObjects)
 		}
 	}
