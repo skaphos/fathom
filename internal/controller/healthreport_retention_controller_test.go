@@ -255,6 +255,20 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("stuck"), "a refused delete does not stop the others")
 	})
 
+	It("caps a newer report when the oldest victim's delete is refused", func() {
+		r.Client = refusingClient{Client: k8sClient, name: "dns-oldest"}
+		r.CapPerKind = 2
+		create(
+			newReport("dns-oldest", "DNSCheck", "gone", "gone-uid", now.Add(-3*time.Hour)),
+			newReport("dns-mid", "DNSCheck", "gone", "gone-uid", now.Add(-2*time.Hour)),
+			newReport("dns-new", "DNSCheck", "gone", "gone-uid", now.Add(-time.Hour)),
+		)
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(MatchError(ContainSubstring("dns-oldest")), "the refusal is still reported")
+		Expect(names()).To(ConsistOf("dns-oldest", "dns-new"), "the refused victim did not count as removed; the next oldest went instead")
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "DNSCheck", "cap"))).To(Equal(1.0))
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}

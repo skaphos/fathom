@@ -151,11 +151,13 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	deleted := map[types.UID]bool{}
 	var last *fathomv1.HealthReport
 	var failures []error
-	remove := func(report *fathomv1.HealthReport, reason string) {
+	// remove reports whether the report is gone: deleted now, or already gone
+	// (NotFound), which is the outcome either way.
+	remove := func(report *fathomv1.HealthReport, reason string) bool {
 		budget-- // an attempt the API server saw, refused or not
 		if err := r.Delete(ctx, report); err != nil && !apierrors.IsNotFound(err) {
 			failures = append(failures, fmt.Errorf("delete HealthReport %s/%s: %w", report.Namespace, report.Name, err))
-			return
+			return false
 		}
 		deleted[report.UID] = true
 		if pruned[reason] == nil {
@@ -163,6 +165,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		pruned[reason][report.Labels[fathomv1.LabelHealthReportSourceKind]]++
 		last = report
+		return true
 	}
 
 	// Window: stamp the first observation, expire the old ones, and remember
@@ -225,8 +228,13 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 				if protected[victim.Name] {
 					continue
 				}
-				remove(victim, pruneReasonCap)
-				excess--
+				// Only a removal shrinks the excess: a refused victim must not
+				// stand in for a deletable newer one, or every retry picks the
+				// same refusal and the kind stays over its cap. The budget
+				// still bounds how far past refusals one pass walks.
+				if remove(victim, pruneReasonCap) {
+					excess--
+				}
 			}
 		}
 	}
