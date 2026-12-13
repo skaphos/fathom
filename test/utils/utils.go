@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2" // nolint:revive,staticcheck
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -331,4 +332,33 @@ func UncommentCode(filename, target, prefix string) error {
 	}
 
 	return nil
+}
+
+// NewestUpgradeStop is the version the lifecycle shard's alpha-to-v1
+// scenario upgrades to: the newest release marked stop in the chart's
+// upgrade-path.yaml, or the newest release when none is a stop. It must
+// match the Taskfile's E2E_LIFECYCLE_VERSIONS, which tags the locally built
+// images under that version; a later non-stop release must not move it,
+// or the scenario would build a CLI with no matching images and, from
+// 0.6.0, be refused for skipping the stop.
+func NewestUpgradeStop(raw []byte) (string, error) {
+	var doc struct {
+		Releases []struct {
+			Version string `json:"version"`
+			Stop    bool   `json:"stop"`
+		} `json:"releases"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("parse upgrade-path declaration: %w", err)
+	}
+	if len(doc.Releases) == 0 {
+		return "", fmt.Errorf("upgrade-path declaration declares no release")
+	}
+	newest := doc.Releases[len(doc.Releases)-1].Version
+	for i := len(doc.Releases) - 1; i >= 0; i-- {
+		if doc.Releases[i].Stop {
+			return doc.Releases[i].Version, nil
+		}
+	}
+	return newest, nil
 }

@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/skaphos/fathom/test/utils"
 )
 
 // E2E_LIFECYCLE_VERSIONS (Taskfile.yml) names every version the lifecycle
@@ -94,5 +96,41 @@ func TestE2ELifecycleVersionsAlwaysIncludeTheUpgradeStop(t *testing.T) {
 				t.Errorf("versions = %v, want the pair and the stop", got)
 			}
 		})
+	}
+}
+
+// A non-stop release after the stop must not move the version the images are
+// tagged under, and the Taskfile must select exactly what the e2e spec
+// builds its CLI at (utils.NewestUpgradeStop).
+func TestE2ELifecycleVersionsIgnoreANonStopReleaseAfterTheStop(t *testing.T) {
+	snippet := lifecycleVersionsSnippet(t)
+	const decl = "floor: 0.5.0\nreleases:\n  - version: 0.6.0\n    stop: false\n  - version: 0.7.0\n    stop: true\n  - version: 0.7.1\n"
+	dir := t.TempDir()
+	chartDir := filepath.Join(dir, "deploy", "helm", "fathom-operator")
+	if err := os.MkdirAll(chartDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chartDir, "Chart.yaml"), []byte("appVersion: \"0.7.1\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(chartDir, "upgrade-path.yaml"), []byte(decl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := utils.NewestUpgradeStop([]byte(decl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, override := range []string{"", "0.6.0 0.6.1"} {
+		cmd := exec.Command("sh", "-c", snippet)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "E2E_LIFECYCLE_VERSIONS="+override)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("run snippet: %v", err)
+		}
+		got := strings.Fields(string(out))
+		if len(got) != 3 || got[2] != "0.7.0" || got[2] != spec {
+			t.Errorf("override %q: versions = %v, want the stop 0.7.0 last (the e2e spec builds at %s)", override, got, spec)
+		}
 	}
 }
