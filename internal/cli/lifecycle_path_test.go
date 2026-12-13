@@ -118,7 +118,13 @@ func TestSanctionedBy(t *testing.T) {
 		{"other crd", "healthchecks.fathom.skaphos.io", "^.status.children", "maxItems", v("0.5.1"), "0.6.0", ""},
 		{"already past the release", "clusterhealths.fathom.skaphos.io", "^.status.children", "maxItems", v("0.6.0"), "0.7.0", ""},
 		{"release after the target", "dnschecks.fathom.skaphos.io", "^.spec.targets", "maxItems", v("0.6.0"), "0.7.0", ""},
-		{"wildcard", "dnschecks.fathom.skaphos.io", "^.spec.targets", "maxItems", v("0.7.0"), "0.8.0", "0.8.0"},
+		{"wildcard sanctions the version swap", "dnschecks.fathom.skaphos.io", "", "storedVersionRemoval", v("0.7.0"), "0.8.0", "0.8.0"},
+		{"wildcard sanctions a served version removal", "dnschecks.fathom.skaphos.io", "", "servedVersionRemoval", v("0.7.0"), "0.8.0", "0.8.0"},
+		// "*" covers the version replacement only, as the crd-compat gate
+		// judges it; a property finding needs its own exact-path entry.
+		{"wildcard does not sanction a property", "dnschecks.fathom.skaphos.io", "^.spec.targets", "maxItems", v("0.7.0"), "0.8.0", ""},
+		{"wildcard does not sanction a property on re-apply", "dnschecks.fathom.skaphos.io", "^.spec.targets", "maxItems", v("0.8.0"), "0.8.0", ""},
+		{"an exact path does not sanction a version swap", "clusterhealths.fathom.skaphos.io", "", "storedVersionRemoval", v("0.5.1"), "0.6.0", ""},
 		{"unknown installed version", "clusterhealths.fathom.skaphos.io", "^.status.children", "maxItems", nil, "0.9.0", "0.6.0"},
 		{"scope is never sanctioned", "dnschecks.fathom.skaphos.io", "", scopeCheck, v("0.7.0"), "0.8.0", ""},
 	}

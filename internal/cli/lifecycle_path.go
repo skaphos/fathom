@@ -46,6 +46,12 @@ type sanctionedChange struct {
 // be applied in place, so no declaration can sanction it (FR-022).
 const scopeCheck = "scope"
 
+// versionSwapChecks are the findings a "*" sanction may cover: a served or
+// stored version replaced by a new API version. crdify reports
+// storedVersionRemoval; servedVersionRemoval is the compatibility gate's own
+// check, listed so both judge a declaration the same way.
+var versionSwapChecks = map[string]bool{"servedVersionRemoval": true, "storedVersionRemoval": true}
+
 // parseUpgradePath parses and validates the declaration.
 func parseUpgradePath(data []byte) (*upgradePathDecl, error) {
 	var d upgradePathDecl
@@ -149,10 +155,17 @@ func (d *upgradePathDecl) oldestDirect(to *semver.Version) string {
 // (CRDs recorded by a newer release are refused before sanctions are judged,
 // so the window cannot license rewriting a newer schema). Scope findings
 // are never sanctioned.
+//
+// A "*" entry sanctions the version replacement and nothing else, exactly
+// as scripts/check-crd-compat.sh judges it: a property finding needs its own
+// exact-path entry, and a version swap needs "*". Otherwise the same-version
+// window would let 0.7.0's alpha-swap entries license any property change a
+// re-apply of 0.7.0 makes to a v1 CRD (tightening a relaxed limit, say).
 func (d *upgradePathDecl) sanctionedBy(crd, path, check string, from, to *semver.Version) (*sanctionedChange, string) {
 	if check == scopeCheck {
 		return nil, ""
 	}
+	swap := versionSwapChecks[check]
 	for i := len(d.Releases) - 1; i >= 0; i-- {
 		e := &d.Releases[i]
 		if e.version.GreaterThan(to) {
@@ -164,7 +177,7 @@ func (d *upgradePathDecl) sanctionedBy(crd, path, check string, from, to *semver
 		}
 		for j := range e.Sanctioned {
 			s := &e.Sanctioned[j]
-			if s.CRD == crd && (s.Path == "*" || s.Path == path) {
+			if s.CRD == crd && (s.Path == "*") == swap && (swap || s.Path == path) {
 				return s, e.version.String()
 			}
 		}
