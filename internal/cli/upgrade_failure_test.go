@@ -206,3 +206,20 @@ func TestPendingRefusalAfterAReplaceDoesNotSuggestHelmRollback(t *testing.T) {
 		t.Errorf("pending refusal after a replace = %v, want RELEASE.md and no helm rollback", err)
 	}
 }
+
+// An earlier attempt replaced the CRDs but failed before Helm recorded the
+// upgrade: the release is still 0.6.0 over v1 CRDs recorded at 0.7.0, so the
+// plan has no replace and no finding. --rollback-on-failure must still be
+// refused: a rollback would restore the alpha-only operator over v1 CRDs.
+func TestUpgradeRollbackOnFailureRefusedAfterAPartialMigration(t *testing.T) {
+	withVersion(t, "v0.7.0", true)
+	env := upgradeEnv(t, "0.6.0", "0.7.0", nil, nil)
+	before := len(env.log.all())
+	_, _, err := execVerb(env.f, "upgrade", "--rollback-on-failure")
+	if err == nil || !strings.Contains(err.Error(), reasonRollbackRefused) {
+		t.Fatalf("err = %v, want %s", err, reasonRollbackRefused)
+	}
+	if w := env.log.all()[before:]; len(w) != 0 {
+		t.Errorf("refused upgrade wrote %v", w)
+	}
+}

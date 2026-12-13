@@ -369,11 +369,23 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	plan.Release, plan.Namespace = in.Release, in.Namespace
 	plan.Operator = operatorChange{FromImages: in.Images, ToImages: imageReferences(version)}
-	if opts.rollbackOnFailure && planHasIncompatibleChange(plan) {
+	switch {
+	case !opts.rollbackOnFailure:
+	case planHasIncompatibleChange(plan):
 		plan.Refusals = append(plan.Refusals, refusal{
 			Reason: reasonRollbackRefused,
 			Detail: "--rollback-on-failure cannot be used: the plan applies an incompatible CRD change, and the previous operator may not run against the new schema",
 			Next:   strings.TrimSpace(command + " --accept-incompatible-crds"),
+		})
+	case rollbackUnsafe(plan):
+		// A partly completed migration: an earlier attempt replaced the CRDs
+		// but failed before Helm recorded the upgrade, so this plan finds the
+		// old release over current CRDs and no finding at all. Rolling back
+		// would still restore an operator that predates the replacement.
+		plan.Refusals = append(plan.Refusals, refusal{
+			Reason: reasonRollbackRefused,
+			Detail: fmt.Sprintf("--rollback-on-failure cannot be used: a release since v%s replaced a served CRD version, and the previous operator cannot run against the replaced CRDs", plan.From),
+			Next:   command,
 		})
 	}
 
