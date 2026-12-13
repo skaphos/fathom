@@ -138,6 +138,35 @@ func TestCompatGateRefusesMixedLayoutVersionEntries(t *testing.T) {
 	}
 }
 
+// A version name the walk would read as literal text rather than resolve
+// must be refused: with both CRDs spelling it `*version` (or `>-`), a
+// v1alpha1 -> v1 replacement compared equal and passed with no removal
+// finding.
+func TestCompatGateRefusesUnresolvedVersionNameSyntax(t *testing.T) {
+	alpha := fixtureCRD(baseProps)
+	withAlias := func(version string) string {
+		anchored := strings.Replace(alpha, "  name: widgets.fixtures.skaphos.io\n",
+			"  name: widgets.fixtures.skaphos.io\n  labels:\n    fixtures.skaphos.io/version: &version "+version+"\n", 1)
+		return strings.Replace(anchored, "- name: v1alpha1", "- name: *version", 1)
+	}
+	blockScalar := func(version string) string {
+		return strings.Replace(alpha, "- name: v1alpha1", "- name: >-\n        "+version, 1)
+	}
+	cases := map[string]func(string) string{"alias": withAlias, "block scalar": blockScalar}
+	for name, layout := range cases {
+		t.Run(name, func(t *testing.T) {
+			oldCRD, newCRD := layout("v1alpha1"), layout("v1")
+			if oldCRD == alpha || newCRD == oldCRD {
+				t.Fatal("fixture rewrite did not apply")
+			}
+			ok, out := runCRDCompat(t, writeFixture(t, oldCRD, newCRD, ""))
+			if ok || !strings.Contains(out, "cannot read the served versions") {
+				t.Fatalf("ok = %v, want a refusal naming the unreadable versions:\n%s", ok, out)
+			}
+		})
+	}
+}
+
 // A CRD whose served versions cannot be read is refused, never judged as
 // serving none: an unreadable layout must not become a silent pass.
 func TestCompatGateRefusesACRDWhoseVersionsItCannotRead(t *testing.T) {

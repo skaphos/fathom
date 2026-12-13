@@ -131,6 +131,7 @@ fi
 python3 - "$workdir" "$allowlist" "${compared[@]}" <<'PYEOF'
 import json
 import os
+import re
 import sys
 
 workdir, allowlist_path, names = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -228,6 +229,8 @@ def served_versions(path):
             # caller fails closed instead of comparing a partial version set.
             value = value.split("#", 1)[0].strip().strip("'\"")
             if key == "name":
+                if not VERSION_NAME.fullmatch(value):
+                    return None
                 name = value
             elif key == "served":
                 if value not in ("true", "false"):
@@ -237,6 +240,13 @@ def served_versions(path):
         return None
     return served if entries and served else None
 
+
+# A Kubernetes API version name (v1, v1alpha1, v2beta3). The walk reads only
+# plain scalars, so any other spelling -- a block scalar (`name: >-`), an
+# alias (`name: *v`), an anchor or a tag -- is refused rather than compared
+# as literal text, which could match across CRDs whose resolved versions
+# differ.
+VERSION_NAME = re.compile(r"v[0-9]+(?:(?:alpha|beta)[0-9]+)?")
 
 SERVED_VERSION_REMOVAL = "servedVersionRemoval"
 
