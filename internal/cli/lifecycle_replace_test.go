@@ -655,3 +655,70 @@ func TestStatusDoesNotListTheReplaceInventory(t *testing.T) {
 		t.Error("the upgrade plan took no inventory; the status assertion above proves nothing")
 	}
 }
+
+// Helm moves the release without its CRDs, so an install can reach 0.7.0 or
+// 0.7.1 with the check CRDs still storing v1alpha1. The 0.7.0 swap sanction
+// is outstanding for as long as the live CRD has not been through it, so a
+// 0.7.1 fathomctl must still judge the replace by it: refused without the
+// flag (inventory consent), replaced with it, and --rollback-on-failure
+// refused. A CRD with no recorded version (applied by Helm) counts as not
+// through it.
+func TestUpgradePatchReleaseStillSanctionsAnOutstandingReplace(t *testing.T) {
+	cases := []struct{ name, installed, crdVersion string }{
+		{"0.7.0 release upgraded by a 0.7.1 CLI", "0.7.0", "0.6.0"},
+		{"0.7.1 release re-applied by a 0.7.1 CLI", "0.7.1", "0.6.0"},
+		{"0.7.0 release over Helm-applied alpha CRDs", "0.7.0", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withVersion(t, "v0.7.1", true)
+			env := upgradeEnv(t, tc.installed, tc.crdVersion, alphaCheckCRDs, nil)
+			env.alpha["AddonCheckList"] = []unstructured.Unstructured{alphaAddonCheck("team-a", "coredns")}
+			before := len(env.log.all())
+			_, _, err := execVerb(env.f, "upgrade")
+			if err == nil || !strings.Contains(err.Error(), reasonAckRequired) || !strings.Contains(err.Error(), "sanctioned by v0.7.0") {
+				t.Fatalf("err = %v, want %s citing the 0.7.0 sanction", err, reasonAckRequired)
+			}
+			_, _, err = execVerb(env.f, "upgrade", "--accept-incompatible-crds", "--rollback-on-failure")
+			if err == nil || !strings.Contains(err.Error(), reasonRollbackRefused) {
+				t.Fatalf("err = %v, want %s", err, reasonRollbackRefused)
+			}
+			if w := env.log.all()[before:]; len(w) != 0 {
+				t.Errorf("refused upgrades changed the cluster: %v", w)
+			}
+			out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds")
+			if err != nil {
+				t.Fatalf("upgrade --accept-incompatible-crds: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "replaced crd/"+addonCheckCRD+": removed 1 objects") {
+				t.Errorf("output lacks the replaced line:\n%s", out)
+			}
+		})
+	}
+}
+
+// Once a CRD has been through the swap (recorded at or after its release),
+// a dropped stored version is something newer and the old sanction does not
+// cover it.
+func TestOutstandingSwapNeedsTheCRDToPredateTheSwap(t *testing.T) {
+	d := mustParsePath(t, testUpgradePath)
+	const crd = "dnschecks.fathom.skaphos.io"
+	cases := []struct {
+		name, check, recorded, to, want string
+	}{
+		{"recorded before the swap", "storedVersionRemoval", "0.7.0", "0.8.1", "0.8.0"},
+		{"no recorded version", "storedVersionRemoval", "", "0.8.1", "0.8.0"},
+		{"recorded at the swap", "storedVersionRemoval", "0.8.0", "0.8.1", ""},
+		{"swap after the target", "storedVersionRemoval", "0.7.0", "0.7.5", ""},
+		{"property findings are never widened", "maxItems", "0.7.0", "0.8.1", ""},
+		{"unparsable record fails closed", "storedVersionRemoval", "seven", "0.8.1", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, release := d.outstandingSwap(crd, tc.check, tc.recorded, v(tc.to))
+			if release != tc.want || (s != nil) != (tc.want != "") {
+				t.Errorf("outstandingSwap = %+v, %q; want %q", s, release, tc.want)
+			}
+		})
+	}
+}

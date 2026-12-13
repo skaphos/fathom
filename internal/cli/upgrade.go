@@ -140,6 +140,11 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 			var release string
 			if judged {
 				s, release = decl.sanctionedBy(p.Name, finding.Path, finding.Check, from, to)
+				if s == nil && p.Action == crdReplace {
+					// The release may have moved past the swap without
+					// its CRDs; judge the swap by the CRD's own state.
+					s, release = decl.outstandingSwap(p.Name, finding.Check, p.RecordedVersion, to)
+				}
 			}
 			if s == nil {
 				p.Action = crdRefuse

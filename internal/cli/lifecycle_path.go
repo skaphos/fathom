@@ -185,6 +185,52 @@ func (d *upgradePathDecl) sanctionedBy(crd, path, check string, from, to *semver
 	return nil, ""
 }
 
+// outstandingSwap returns the "*" sanction for a version-swap finding on
+// crd that the live CRD has not been through yet, whatever the Helm release
+// says. `helm upgrade` moves the release without its CRDs, so a release at
+// 0.7.0 or 0.7.1 can sit on CRDs that still store v1alpha1; sanctionedBy's
+// release window (from < S <= to) then excludes 0.7.0's sanction and the
+// replace dead-ends on unsanctioned-incompatible, even with the flag.
+//
+// The finding itself shows the CRD still stores a version the target drops;
+// the newest "*" entry for crd from a release S <= to is outstanding when
+// the release that last applied the CRD (recorded) predates S, or when none
+// recorded it (Helm and kubectl do not). A CRD recorded at or after S has
+// been through that swap, so its dropped version is something newer and
+// stays unsanctioned. Only version-swap checks are judged here: property
+// findings keep the release-window rule, and an unparsable record fails
+// closed.
+func (d *upgradePathDecl) outstandingSwap(crd, check, recorded string, to *semver.Version) (*sanctionedChange, string) {
+	if !versionSwapChecks[check] {
+		return nil, ""
+	}
+	var rec *semver.Version
+	if recorded != "" {
+		v, err := semver.NewVersion(recorded)
+		if err != nil {
+			return nil, ""
+		}
+		rec = v
+	}
+	for i := len(d.Releases) - 1; i >= 0; i-- {
+		e := &d.Releases[i]
+		if e.version.GreaterThan(to) {
+			continue
+		}
+		for j := range e.Sanctioned {
+			s := &e.Sanctioned[j]
+			if s.CRD != crd || s.Path != "*" {
+				continue
+			}
+			if rec == nil || rec.LessThan(e.version) {
+				return s, e.version.String()
+			}
+			return nil, ""
+		}
+	}
+	return nil, ""
+}
+
 // versionSwapIn reports whether a release with from < version <= to
 // sanctions a served-version replacement ("*"): across it, the older
 // release's operator cannot run against the newer CRDs.
