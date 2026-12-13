@@ -48,8 +48,8 @@
     "semantic_hash": ""
   },
   "test/e2e/nodelocaldns_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5287051,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2123513,
     "ast_hash": "3cd06c902640c4f9dbf3613a8d692e5e",
     "semantic_hash": ""
   },
@@ -144,8 +144,8 @@
     "semantic_hash": ""
   },
   "test/e2e/coredns_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5286562,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212325,
     "ast_hash": "1c16f251c88f0e4349ce619b4840bc13",
     "semantic_hash": ""
   },
@@ -156,8 +156,8 @@
     "semantic_hash": ""
   },
   "internal/metrics/metrics.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285819,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212254,
     "ast_hash": "a11d6c01a00832ec348980f9fed8a227",
     "semantic_hash": ""
   },
@@ -186,14 +186,14 @@
     "semantic_hash": ""
   },
   "internal/app/run.go": {
-    "mtime": 1797187374.5966015,
-    "seen": 1797187382.5284607,
+    "mtime": 1797188603.5680652,
+    "seen": 1797188613.2121296,
     "ast_hash": "af27c7c26a9b3886e29f5642c3ac5dde",
     "semantic_hash": ""
   },
   "internal/app/options.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5284543,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212123,
     "ast_hash": "17154f21456c1d6d3376890784ca0e50",
     "semantic_hash": ""
   },
@@ -744,8 +744,8 @@
     "semantic_hash": ""
   },
   "internal/controller/addoncheck_controller_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285115,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2121835,
     "ast_hash": "1f5af8b1ec487851b579007ca439fc73",
     "semantic_hash": ""
   },
@@ -768,8 +768,8 @@
     "semantic_hash": ""
   },
   "internal/controller/nodecertificatecheck_helpers.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.52856,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122324,
     "ast_hash": "ba332572751e7e38bf2567dc6e566a28",
     "semantic_hash": ""
   },
@@ -852,8 +852,8 @@
     "semantic_hash": ""
   },
   "internal/controller/addoncheck_controller.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285106,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2121828,
     "ast_hash": "65724ddfbafe110ea31f9a45bcbdb9fe",
     "semantic_hash": ""
   },
@@ -888,8 +888,8 @@
     "semantic_hash": ""
   },
   "internal/controller/nodecertificatecheck_controller.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285575,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122304,
     "ast_hash": "44756e8da156aa370bb3028f43e260cb",
     "semantic_hash": ""
   },
@@ -972,8 +972,8 @@
     "semantic_hash": ""
   },
   "api/v1alpha1/zz_generated.deepcopy.go": {
-    "mtime": 1797187303.7078817,
-    "seen": 1797187382.5282094,
+    "mtime": 1797188530.0718696,
+    "seen": 1797188613.2117891,
     "ast_hash": "304ec774b25f03303cd7e524013d2aab",
     "semantic_hash": ""
   },
@@ -1044,14 +1044,14 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5287347,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2123778,
     "ast_hash": "91fca14631aef9431bd89debefc95e33",
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5287366,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2123795,
     "ast_hash": "91fca14631aef9431bd89debefc95e33",
     "semantic_hash": ""
   },
@@ -1140,8 +1140,8 @@
     "semantic_hash": ""
   },
   "docs/architecture.md": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5287523,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212394,
     "ast_hash": "9fd343a7f068c93cba5003d0997386e4",
     "semantic_hash": ""
   },
@@ -1176,8 +1176,8 @@
     "semantic_hash": ""
   },
   "docs/adr/0002-healthreport-as-first-class-crd.md": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5287447,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2123868,
     "ast_hash": "a735e47970d7560506aba1927216c18a",
     "semantic_hash": ""
   },
@@ -1212,26 +1212,26 @@
     "semantic_hash": ""
   },
   "docs/guides/node-certificate-checks.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.528763,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2124043,
     "ast_hash": "76cb7599bc9c990b40f0fb235838d2a7",
     "semantic_hash": ""
   },
   "docs/guides/addon-checks.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.528757,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212398,
     "ast_hash": "7260cc1df12f6d72db6fe7d1aa0e3c39",
     "semantic_hash": ""
   },
   "docs/guides/monitoring.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5287623,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2124035,
     "ast_hash": "0bcca3dcace76bc288696b0e818026e8",
     "semantic_hash": ""
   },
   "docs/reference/api.md": {
-    "mtime": 1797187266.1574738,
-    "seen": 1797187382.5287652,
+    "mtime": 1797188491.5246975,
+    "seen": 1797188613.212406,
     "ast_hash": "42c181beb47fbb0d41d89ac691bef991",
     "semantic_hash": ""
   },
@@ -1242,20 +1242,20 @@
     "semantic_hash": ""
   },
   "docs/reference/status-conditions.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5287693,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2124107,
     "ast_hash": "c94a32b91792e1b301c4bcd985c4017a",
     "semantic_hash": ""
   },
   "docs/reference/configuration.md": {
-    "mtime": 1797187376.004061,
-    "seen": 1797187382.5287662,
+    "mtime": 1797188604.998387,
+    "seen": 1797188613.2124069,
     "ast_hash": "bf5137d862b5cfc2a86a937a33e9b618",
     "semantic_hash": ""
   },
   "docs/reference/rbac.md": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5287688,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2124102,
     "ast_hash": "60995f394140b3f5c35976ee50753884",
     "semantic_hash": ""
   },
@@ -1704,38 +1704,38 @@
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_addonchecks.yaml": {
-    "mtime": 1797187301.6486816,
-    "seen": 1797187382.5282302,
+    "mtime": 1797188527.0182695,
+    "seen": 1797188613.2118094,
     "ast_hash": "7f95c685c74d60e2ef9dbe1dcd99e5de",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_clusterhealths.yaml": {
-    "mtime": 1797187301.6530817,
-    "seen": 1797187382.5282345,
+    "mtime": 1797188527.0270696,
+    "seen": 1797188613.2118132,
     "ast_hash": "348cc20133135da97a5355be547b06d0",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_dnschecks.yaml": {
-    "mtime": 1797187301.6574817,
-    "seen": 1797187382.5282352,
+    "mtime": 1797188527.0314696,
+    "seen": 1797188613.211814,
     "ast_hash": "b7ffa03b8a53ac8bc57401ace41abed8",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_healthchecks.yaml": {
-    "mtime": 1797187301.6574817,
-    "seen": 1797187382.5282362,
+    "mtime": 1797188527.0358696,
+    "seen": 1797188613.2118146,
     "ast_hash": "9544bd8dce2cac5e54a7d1b6e4eff0fd",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_healthreports.yaml": {
-    "mtime": 1797187301.6618817,
-    "seen": 1797187382.5282369,
+    "mtime": 1797188527.0402696,
+    "seen": 1797188613.2118154,
     "ast_hash": "1a08fc8ca5f6f2827c80a7df1586edb7",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_nodecertificatechecks.yaml": {
-    "mtime": 1797187301.6838818,
-    "seen": 1797187382.5282378,
+    "mtime": 1797188527.0534697,
+    "seen": 1797188613.2118165,
     "ast_hash": "0e0e5c1bacde8ecef8f5a52027e3042a",
     "semantic_hash": ""
   },
@@ -1812,110 +1812,110 @@
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-argocd.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282497,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118275,
     "ast_hash": "dc960b176edbba9cd48320f25fbea52e",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-azure-workload-identity.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282507,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118282,
     "ast_hash": "fcb37c9ab47cf09dcbb199815c52386f",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-cert-manager.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282514,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211829,
     "ast_hash": "03f957ddd583921feb706b9309d95bad",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-cilium.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.528252,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.21183,
     "ast_hash": "24ac45ecd388c802d8be635534a68981",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-coredns.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282524,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118306,
     "ast_hash": "16f200b70217efe8d28da2817bf35716",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-descheduler.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282528,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118313,
     "ast_hash": "2c1fb316844e62ad07d01cc3bcae6ddc",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-envoy-gateway.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.528254,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211832,
     "ast_hash": "863908aed88152c9a16cce8bff7a1c93",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-external-dns.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282545,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118328,
     "ast_hash": "b1a993951d6d7b46de1608e5c9a5250b",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-istio.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282555,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118337,
     "ast_hash": "a5f251c50ee41f74bcf37035399e0eed",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-keda.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282564,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118344,
     "ast_hash": "c2a82d1d93a499915efdbdbe9432dd63",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-kube-state-metrics.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282571,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211835,
     "ast_hash": "4eb5807abb72e1bb7fb69eb185514270",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-kured.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282576,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118356,
     "ast_hash": "dd33d4a9fd436f8b66a5ce59e0b1bb5e",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-metrics-server.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282583,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211836,
     "ast_hash": "f1f3a618f11467fc763d1b1ed862d13d",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-node-local-dns.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282588,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118366,
     "ast_hash": "71c0e2e21b35c008647d3ed127623f14",
     "semantic_hash": ""
   },
   "config/rbac/addons/addon-vpa.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282593,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118373,
     "ast_hash": "d4c982b587159889809395ac948219a1",
     "semantic_hash": ""
   },
   "config/rbac/addons/kustomization.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.52826,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211838,
     "ast_hash": "abde9b77a3dd33278fa6c122f6aa8a76",
     "semantic_hash": ""
   },
   "config/rbac/addons/kustomizeconfig.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.528261,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118385,
     "ast_hash": "e65eb9ba47025507e19f1f583bdb3661",
     "semantic_hash": ""
   },
   "config/rbac/addons/operator-impersonate.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5282614,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.2118392,
     "ast_hash": "a59ef9439c32f941d0b248d985cf525f",
     "semantic_hash": ""
   },
@@ -2028,8 +2028,8 @@
     "semantic_hash": ""
   },
   "config/rbac/role.yaml": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5282805,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2118564,
     "ast_hash": "561afe157b95c319f92728615d2ed9bd",
     "semantic_hash": ""
   },
@@ -2088,50 +2088,50 @@
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_addonchecks.yaml": {
-    "mtime": 1797187265.3380651,
-    "seen": 1797187382.528314,
+    "mtime": 1797188490.8077614,
+    "seen": 1797188613.2119193,
     "ast_hash": "7f95c685c74d60e2ef9dbe1dcd99e5de",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_clusterhealths.yaml": {
-    "mtime": 1797187265.338289,
-    "seen": 1797187382.5283167,
+    "mtime": 1797188490.8080049,
+    "seen": 1797188613.2119224,
     "ast_hash": "348cc20133135da97a5355be547b06d0",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_dnschecks.yaml": {
-    "mtime": 1797187265.3383496,
-    "seen": 1797187382.5283172,
+    "mtime": 1797188490.808048,
+    "seen": 1797188613.2119234,
     "ast_hash": "b7ffa03b8a53ac8bc57401ace41abed8",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_healthchecks.yaml": {
-    "mtime": 1797187265.3384116,
-    "seen": 1797187382.5283177,
+    "mtime": 1797188490.8080926,
+    "seen": 1797188613.2119246,
     "ast_hash": "9544bd8dce2cac5e54a7d1b6e4eff0fd",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_healthreports.yaml": {
-    "mtime": 1797187265.3384686,
-    "seen": 1797187382.5283184,
+    "mtime": 1797188490.808133,
+    "seen": 1797188613.2119248,
     "ast_hash": "1a08fc8ca5f6f2827c80a7df1586edb7",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_nodecertificatechecks.yaml": {
-    "mtime": 1797187265.3385315,
-    "seen": 1797187382.528319,
+    "mtime": 1797188490.8081813,
+    "seen": 1797188613.2119257,
     "ast_hash": "0e0e5c1bacde8ecef8f5a52027e3042a",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/files/addon-rbac.yaml": {
-    "mtime": 1797187261.2382739,
-    "seen": 1797187382.5283208,
+    "mtime": 1797188487.1114974,
+    "seen": 1797188613.211928,
     "ast_hash": "7612de81bf9131a568df3718ff3071e2",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/files/manager-rules.yaml": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5283215,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2119288,
     "ast_hash": "13928e7e45225cc3716fee7ecb482a1c",
     "semantic_hash": ""
   },
@@ -2202,8 +2202,8 @@
     "semantic_hash": ""
   },
   "docs/reference/operator-rbac.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5287683,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2124095,
     "ast_hash": "5358aa410ef11e3d233e280f3a6503c6",
     "semantic_hash": ""
   },
@@ -2490,8 +2490,8 @@
     "semantic_hash": ""
   },
   "internal/controller/dnscheck_controller.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285375,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212211,
     "ast_hash": "c7c63ef22f9b2e793aaf487038197b90",
     "semantic_hash": ""
   },
@@ -2712,8 +2712,8 @@
     "semantic_hash": ""
   },
   "docs/guides/dns-checks.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.52876,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2124014,
     "ast_hash": "435c7825e6983843ddf0b22d1db300d4",
     "semantic_hash": ""
   },
@@ -2904,15 +2904,15 @@
     "semantic_hash": ""
   },
   "internal/cli/reports.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5284944,
-    "ast_hash": "056df9f5e44249c6a7d99d0367dfb215",
+    "mtime": 1797188605.6486397,
+    "seen": 1797188613.212167,
+    "ast_hash": "0c1389d9adac16bf6ef9281d0f213434",
     "semantic_hash": ""
   },
   "internal/cli/reports_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5284948,
-    "ast_hash": "1d779c4fa252728faa60c4584daab722",
+    "mtime": 1797188605.6486397,
+    "seen": 1797188613.2121675,
+    "ast_hash": "44835c45ed3270a340958bb71c24a9be",
     "semantic_hash": ""
   },
   "internal/cli/root.go": {
@@ -3126,20 +3126,20 @@
     "semantic_hash": ""
   },
   "internal/controller/nodehealthcheck_controller.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285642,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212237,
     "ast_hash": "ce19fc4f739d4def6797d0b19bf0e8d6",
     "semantic_hash": ""
   },
   "internal/controller/nodehealthcheck_controller_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285652,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122376,
     "ast_hash": "012d557d63dc8f6a99b6bed881812cad",
     "semantic_hash": ""
   },
   "internal/controller/nodehealthcheck_helpers.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285661,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122386,
     "ast_hash": "0c4ca960fde0cd2ae55d9d650b9b9d22",
     "semantic_hash": ""
   },
@@ -3204,8 +3204,8 @@
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_nodehealthchecks.yaml": {
-    "mtime": 1797187301.6882818,
-    "seen": 1797187382.528239,
+    "mtime": 1797188527.0578697,
+    "seen": 1797188613.2118175,
     "ast_hash": "3766b226d0f2cc9584a4e84e56b03df5",
     "semantic_hash": ""
   },
@@ -3228,14 +3228,14 @@
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_nodehealthchecks.yaml": {
-    "mtime": 1797187265.3385906,
-    "seen": 1797187382.52832,
+    "mtime": 1797188490.8082252,
+    "seen": 1797188613.2119267,
     "ast_hash": "3766b226d0f2cc9584a4e84e56b03df5",
     "semantic_hash": ""
   },
   "docs/guides/node-health-checks.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.528764,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212405,
     "ast_hash": "cec5087025b681fe85de4ee6122b172c",
     "semantic_hash": ""
   },
@@ -3444,26 +3444,26 @@
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_addondefinitionbindings.yaml": {
-    "mtime": 1797187301.6530817,
-    "seen": 1797187382.528232,
+    "mtime": 1797188527.0270696,
+    "seen": 1797188613.211811,
     "ast_hash": "0eddff3fb9f2ba2a20440a80fd45cbd8",
     "semantic_hash": ""
   },
   "config/crd/bases/fathom.skaphos.io_addondefinitions.yaml": {
-    "mtime": 1797187301.6530817,
-    "seen": 1797187382.5282338,
+    "mtime": 1797188527.0270696,
+    "seen": 1797188613.2118123,
     "ast_hash": "ad7a70cc20ed6a3e7d5802421e84f85f",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_addondefinitionbindings.yaml": {
-    "mtime": 1797187265.3381512,
-    "seen": 1797187382.5283148,
+    "mtime": 1797188490.807894,
+    "seen": 1797188613.2119207,
     "ast_hash": "0eddff3fb9f2ba2a20440a80fd45cbd8",
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/crds/fathom.skaphos.io_addondefinitions.yaml": {
-    "mtime": 1797187265.3382108,
-    "seen": 1797187382.528316,
+    "mtime": 1797188490.8079457,
+    "seen": 1797188613.2119215,
     "ast_hash": "ad7a70cc20ed6a3e7d5802421e84f85f",
     "semantic_hash": ""
   },
@@ -3708,8 +3708,8 @@
     "semantic_hash": ""
   },
   "pkg/addondefinition/inventory_generated.go": {
-    "mtime": 1797187263.0554738,
-    "seen": 1797187382.5286157,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.212287,
     "ast_hash": "6d68a831bb79c33db3d2ef8a79ff4506",
     "semantic_hash": ""
   },
@@ -3720,56 +3720,56 @@
     "semantic_hash": ""
   },
   "config/samples/addondefinition/annotationstaleness.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.528283,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118585,
     "ast_hash": "ca2f3a0b681a7cd473fc1a96ff9d20b7",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/condition.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.528285,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118597,
     "ast_hash": "995e9b8ca97dcc4551c3899f1099b920",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/configmap.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.528286,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118607,
     "ast_hash": "d1e5ff865184b12c78e7d4473bed2141",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/crd.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.528287,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118616,
     "ast_hash": "882e3ee8539d159ff9ed41d3cf27c81b",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/cronjob.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.5282876,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118824,
     "ast_hash": "a7e92f2805230c476deb5256ebc356c5",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/field.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.5282886,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118845,
     "ast_hash": "14dbbbe4297dc18e6d6c9d5861a818b0",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/podprojection.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.5282893,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118855,
     "ast_hash": "53738181ebac8b710b75c86dc9d938f1",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/webhook.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.5282898,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.2118866,
     "ast_hash": "9b1bf87b67fe2d8a637fefc1a2470641",
     "semantic_hash": ""
   },
   "config/samples/addondefinition/workload.yaml": {
-    "mtime": 1797187263.0598738,
-    "seen": 1797187382.5282907,
+    "mtime": 1797188488.8274975,
+    "seen": 1797188613.211888,
     "ast_hash": "32be54eccbceb15821582182c150d37f",
     "semantic_hash": ""
   },
@@ -4062,8 +4062,8 @@
     "semantic_hash": ""
   },
   "internal/app/runtime_wiring_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5284667,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2121367,
     "ast_hash": "69061a18f56f8cb695540b6d71a870e3",
     "semantic_hash": ""
   },
@@ -4194,9 +4194,9 @@
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_crds.go": {
-    "mtime": 1797187372.7566974,
-    "seen": 1797187382.5284843,
-    "ast_hash": "e832d1ca09cfd0e07647ac7697f294d9",
+    "mtime": 1797188604.799565,
+    "seen": 1797188613.2121558,
+    "ast_hash": "e18075ac17bf6469b3a1cf866fe4550a",
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_crds_test.go": {
@@ -4206,9 +4206,9 @@
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_fakes_test.go": {
-    "mtime": 1797187372.7566974,
-    "seen": 1797187382.5284853,
-    "ast_hash": "a0e3e8f8878178a7c7a911c5200f83f7",
+    "mtime": 1797188604.799565,
+    "seen": 1797188613.2121572,
+    "ast_hash": "e51db4085e01102f1cdc712688c37648",
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_helm.go": {
@@ -4284,9 +4284,9 @@
     "semantic_hash": ""
   },
   "internal/cli/upgrade.go": {
-    "mtime": 1797187372.7566974,
-    "seen": 1797187382.528504,
-    "ast_hash": "a1d37fbca84e0dc968e9e23d1cfdc47d",
+    "mtime": 1797188604.799565,
+    "seen": 1797188613.2121758,
+    "ast_hash": "87eb2df10c4433b24f519f64191178de",
     "semantic_hash": ""
   },
   "internal/cli/upgrade_failure_test.go": {
@@ -4314,8 +4314,8 @@
     "semantic_hash": ""
   },
   "internal/metrics/contract_doc_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285807,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122529,
     "ast_hash": "e432e65f03b9cf40d8591f1ee049e07f",
     "semantic_hash": ""
   },
@@ -4380,8 +4380,8 @@
     "semantic_hash": ""
   },
   "test/e2e/fathomctl_lifecycle_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5286644,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2123337,
     "ast_hash": "af9c014045880618b0e6b2e3dc504820",
     "semantic_hash": ""
   },
@@ -4404,8 +4404,8 @@
     "semantic_hash": ""
   },
   "deploy/helm/fathom-operator/files/prometheus-rule-groups.yaml": {
-    "mtime": 1797187265.347874,
-    "seen": 1797187382.5283222,
+    "mtime": 1797188490.8188639,
+    "seen": 1797188613.2119296,
     "ast_hash": "dea4a1ae20e0bfc093177d86c9e3f519",
     "semantic_hash": ""
   },
@@ -4512,8 +4512,8 @@
     "semantic_hash": ""
   },
   "api/v1/annotations.go": {
-    "mtime": 1797187372.7681339,
-    "seen": 1797187382.5281765,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2117565,
     "ast_hash": "590a8af4e89d3788d83ef6a445c40039",
     "semantic_hash": ""
   },
@@ -4614,8 +4614,8 @@
     "semantic_hash": ""
   },
   "api/v1/zz_generated.deepcopy.go": {
-    "mtime": 1797187303.7034817,
-    "seen": 1797187382.5281954,
+    "mtime": 1797188530.0718696,
+    "seen": 1797188613.2117739,
     "ast_hash": "d6114f57931a41c1f163f4bd50e5b267",
     "semantic_hash": ""
   },
@@ -4734,8 +4734,8 @@
     "semantic_hash": ""
   },
   "internal/app/options_retention_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5284562,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2121253,
     "ast_hash": "64f3711e68df440982d8da5fe43d15fd",
     "semantic_hash": ""
   },
@@ -4752,15 +4752,15 @@
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_replace.go": {
-    "mtime": 1797187372.7566974,
-    "seen": 1797187382.5284886,
-    "ast_hash": "a3b579e856cd24d371975ca970f4c204",
+    "mtime": 1797188604.799565,
+    "seen": 1797188613.2121608,
+    "ast_hash": "2942c9f3723ea820ef9e44e1939d80a4",
     "semantic_hash": ""
   },
   "internal/cli/lifecycle_replace_test.go": {
-    "mtime": 1797187372.7566974,
-    "seen": 1797187382.5284896,
-    "ast_hash": "1c11691197899673410aaa238a5231fc",
+    "mtime": 1797188604.799565,
+    "seen": 1797188613.2121615,
+    "ast_hash": "6b6bbf0cff99d2f64389e085f81c1f30",
     "semantic_hash": ""
   },
   "internal/controller/crd_v1_contract_test.go": {
@@ -4770,27 +4770,27 @@
     "semantic_hash": ""
   },
   "internal/controller/healthreport_history.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5285468,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122197,
     "ast_hash": "10a5729aa8db366294b5087ed614dccd",
     "semantic_hash": ""
   },
   "internal/controller/healthreport_history_test.go": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.528548,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2122207,
     "ast_hash": "e043344abbb960727337f0c73120927b",
     "semantic_hash": ""
   },
   "internal/controller/healthreport_retention_controller.go": {
-    "mtime": 1797187376.004061,
-    "seen": 1797187382.5285506,
-    "ast_hash": "70fe9df8cec23c3162262d8255b0d465",
+    "mtime": 1797188607.0419173,
+    "seen": 1797188613.2122235,
+    "ast_hash": "6145362913f46f62620fc442cf8970a5",
     "semantic_hash": ""
   },
   "internal/controller/healthreport_retention_controller_test.go": {
-    "mtime": 1797187376.004061,
-    "seen": 1797187382.5285513,
-    "ast_hash": "15554fe46580acabeb69b4002e4b6807",
+    "mtime": 1797188607.0419173,
+    "seen": 1797188613.2122245,
+    "ast_hash": "ed81279bc55931a82909c1041859ffcf",
     "semantic_hash": ""
   },
   "scripts/check_crd_compat_test.go": {
@@ -4878,14 +4878,14 @@
     "semantic_hash": ""
   },
   "docs/adr/0010-healthreport-retention.md": {
-    "mtime": 1797187374.1123564,
-    "seen": 1797187382.5287514,
+    "mtime": 1797188603.0472968,
+    "seen": 1797188613.2123933,
     "ast_hash": "0b3d1093e244d2a72caacc39413a1553",
     "semantic_hash": ""
   },
   "specs/014-api-v1-promotion/adversarial-review.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5288837,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2125156,
     "ast_hash": "38bb01c87295ba3aa669b5181a8d1091",
     "semantic_hash": ""
   },
@@ -4914,14 +4914,14 @@
     "semantic_hash": ""
   },
   "specs/014-api-v1-promotion/contracts/retention.md": {
-    "mtime": 1797187376.004061,
-    "seen": 1797187382.528888,
-    "ast_hash": "dc46ab0b59ad61983db5a56efd4280ce",
+    "mtime": 1797188607.0419173,
+    "seen": 1797188613.21252,
+    "ast_hash": "67d3b9976d1a86b0e507511a70e68eff",
     "semantic_hash": ""
   },
   "specs/014-api-v1-promotion/data-model.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.528889,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.212521,
     "ast_hash": "5a65d547e02b9f61d0b7336a7f24ff48",
     "semantic_hash": ""
   },
@@ -4938,8 +4938,8 @@
     "semantic_hash": ""
   },
   "specs/014-api-v1-promotion/research.md": {
-    "mtime": 1797187372.7698975,
-    "seen": 1797187382.5288908,
+    "mtime": 1797188604.8171651,
+    "seen": 1797188613.2125227,
     "ast_hash": "c3c6bae00e88f49b760b9ab1a36951e8",
     "semantic_hash": ""
   },
@@ -4950,8 +4950,8 @@
     "semantic_hash": ""
   },
   "specs/014-api-v1-promotion/tasks.md": {
-    "mtime": 1797187376.2326975,
-    "seen": 1797187382.5288923,
+    "mtime": 1797188605.211599,
+    "seen": 1797188613.2125237,
     "ast_hash": "856b223c94faa6cdb39ede007dd46dd3",
     "semantic_hash": ""
   }
