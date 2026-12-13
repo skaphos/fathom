@@ -437,6 +437,16 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		}
 	}
 	if err := applyCRDs(ctx, f, env.c, plan.CRDs, version, opts.timeout); err != nil {
+		// Replacements that completed before the failure deleted objects
+		// irreversibly; the admin must learn which, whatever the output
+		// format (a failed upgrade emits no structured result, so they go
+		// with the error).
+		var done strings.Builder
+		renderReplaced(&done, plan.CRDs)
+		if done.Len() > 0 {
+			return fmt.Errorf("%w\nCRD replacements completed before the failure (their objects are gone):\n  %s",
+				err, strings.ReplaceAll(strings.TrimSuffix(done.String(), "\n"), "\n", "\n  "))
+		}
 		return err
 	}
 	if !f.opts.output.structured() {

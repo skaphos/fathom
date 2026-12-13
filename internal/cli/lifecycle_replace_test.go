@@ -8,6 +8,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -465,5 +466,38 @@ func TestStatusReportsACRDThatStillServesAlpha(t *testing.T) {
 	}
 	if out, _, err := execVerb(env.f, "status"); err != nil || !strings.Contains(out, "9/9 current") {
 		t.Errorf("status after the upgrade = %v:\n%s", err, out)
+	}
+}
+
+// When a later replace fails, the replaces that already completed have
+// deleted objects irreversibly: the failure must name them (in every output
+// format), and must not claim the unattempted ones.
+func TestUpgradeReplaceFailureReportsTheCompletedReplacements(t *testing.T) {
+	for _, format := range []string{"table", "json"} {
+		t.Run(format, func(t *testing.T) {
+			env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+			env.beforeDelete = func(obj client.Object) error {
+				if crd, ok := obj.(*apiextensionsv1.CustomResourceDefinition); ok && crd.Name == "clusterhealths.fathom.skaphos.io" {
+					return errors.New("injected delete failure")
+				}
+				return nil
+			}
+			args := []string{"--accept-incompatible-crds"}
+			if format == "json" {
+				args = append(args, "-o", "json")
+			}
+			out, _, err := execVerb(env.f, "upgrade", args...)
+			if err == nil || !strings.Contains(err.Error(), "injected delete failure") {
+				t.Fatalf("err = %v, want the injected failure", err)
+			}
+			if !strings.Contains(err.Error(), "replaced crd/"+addonCheckCRD+": removed 1 objects") {
+				t.Errorf("the failure does not report the completed replace:\n%v", err)
+			}
+			for _, notYet := range []string{"replaced crd/clusterhealths", "replaced crd/dnschecks", "replaced crd/healthchecks"} {
+				if strings.Contains(err.Error(), notYet) || strings.Contains(out, notYet) {
+					t.Errorf("an unattempted or failed replace is reported as done (%s):\n%v\n%s", notYet, err, out)
+				}
+			}
+		})
 	}
 }
