@@ -134,10 +134,14 @@ type retentionMemory struct {
 	readsFrom      string             // deferred reads resume at this source key
 	writesFrom     string             // deferred writes resume at this report name
 	orphansFrom    string             // fresh orphan confirmations resume at this source key
+	// confirmedGone holds check UIDs this reconciler's own uncached read found
+	// gone. A UID never comes back, so the cache agreeing is enough for these
+	// later on; it is lost on restart, which costs one read per check.
+	confirmedGone map[types.UID]bool
 }
 
 func (m retentionMemory) empty() bool {
-	return len(m.deferredReads) == 0 && len(m.deferredWrites) == 0 && m.readsFrom == "" && m.writesFrom == "" && m.orphansFrom == ""
+	return len(m.deferredReads) == 0 && len(m.deferredWrites) == 0 && len(m.confirmedGone) == 0 && m.readsFrom == "" && m.writesFrom == "" && m.orphansFrom == ""
 }
 
 // memoryFor returns a working copy of the namespace's memory.
@@ -151,6 +155,10 @@ func (r *HealthReportRetentionReconciler) memoryFor(namespace string) retentionM
 		readsFrom:      m.readsFrom,
 		writesFrom:     m.writesFrom,
 		orphansFrom:    m.orphansFrom,
+		confirmedGone:  make(map[types.UID]bool, len(m.confirmedGone)),
+	}
+	for k := range m.confirmedGone {
+		out.confirmedGone[k] = true
 	}
 	for k := range m.deferredReads {
 		out.deferredReads[k] = true
@@ -434,13 +442,14 @@ func (p *retentionPass) classify(items []fathomv1.HealthReport) {
 		p.count[src.kind]++
 	}
 	for _, s := range p.sources {
-		// The cached lookup costs no read. The operator writes a stamp only
-		// once the check was confirmed gone, and a UID never comes back, so
-		// when the cache also finds the check gone a stamped source needs no
-		// uncached confirmation; a stamp alone never outvotes a check the cache
-		// can see, since anyone who can patch a report can add one. A report
-		// without a UID label follows the name alone, which a new check can
-		// take again, so it never qualifies.
+		// The cached lookup costs no read. A check the cache finds gone is
+		// settled without an uncached read only when this reconciler's own
+		// uncached read already found that UID gone (a UID never comes back).
+		// A stamp is no evidence: anyone who can patch a report can add one,
+		// and a lagging cache can miss a live check, so a stamped report whose
+		// check is not confirmed is confirmed within the read budget like any
+		// other. A report without a UID label follows the name alone, which a
+		// new check can take again, so it never qualifies.
 		live, latest, err := p.r.sourceMatches(p.ctx, p.r.Client, p.namespace, s.src)
 		switch {
 		case err != nil:
@@ -451,7 +460,7 @@ func (p *retentionPass) classify(items []fathomv1.HealthReport) {
 			if latest != "" {
 				p.protected[latest] = true
 			}
-		case s.src.uid != "" && slices.ContainsFunc(s.reports, func(r *fathomv1.HealthReport) bool { _, ok := orphanedAt(r); return ok }):
+		case s.src.uid != "" && p.mem.confirmedGone[types.UID(s.src.uid)]:
 			s.state = sourceGone
 		default:
 			s.state = sourcePending
@@ -513,6 +522,9 @@ func (p *retentionPass) resolve(s *sourceInfo, retry bool, keep int) bool {
 	delete(p.mem.deferredReads, k)
 	if !live {
 		s.state = sourceGone
+		if s.src.uid != "" {
+			p.mem.confirmedGone[types.UID(s.src.uid)] = true
+		}
 		return true
 	}
 	s.state = sourceLive
@@ -797,6 +809,24 @@ func (p *retentionPass) remember() {
 	for uid := range p.mem.deferredWrites {
 		if p.sourceFor[uid] == nil || p.deleted[uid] {
 			delete(p.mem.deferredWrites, uid)
+		}
+	}
+	// A confirmation is kept while some report of that check remains.
+	remaining := map[types.UID]bool{}
+	for _, s := range p.sources {
+		if s.src.uid == "" {
+			continue
+		}
+		for _, report := range s.reports {
+			if !p.deleted[report.UID] {
+				remaining[types.UID(s.src.uid)] = true
+				break
+			}
+		}
+	}
+	for uid := range p.mem.confirmedGone {
+		if !remaining[uid] {
+			delete(p.mem.confirmedGone, uid)
 		}
 	}
 	p.r.saveMemory(p.namespace, p.mem)

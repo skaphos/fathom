@@ -95,9 +95,13 @@ cache misses a live check); with a converged cache that work also drains, at
 are refused is confirmed again next pass), so for them n is every check
 awaiting confirmation; and deferred work rotates at 10 or more per pass. A check whose state cannot be settled
 (its reads keep failing, or the cache never shows it) keeps all of its
-reports: never stamped, expired or capped on a guess. A report already
-stamped needs no uncached confirmation once the operator's cache also finds
-its check gone.
+reports: never stamped, expired or capped on a guess. A stamp is no
+evidence that a check is gone (anyone who can patch a report can add one, and
+a lagging cache can miss a live check), so a stamped report's check is
+confirmed uncached like any other, and counts towards n above. Only a check
+UID the operator's own uncached read already found gone skips that read on
+later passes, while the cache agrees; that memory is lost on restart, which
+costs one read per such check.
 
 ### The cap's spared reports
 

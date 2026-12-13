@@ -460,7 +460,32 @@ var _ = Describe("HealthReport retention", func() {
 		r.APIReader = countingReader{Reader: k8sClient, calls: &reads}
 		reconcile()
 		Expect(names()).To(ConsistOf("retained"), "the expired one went")
-		Expect(reads).To(BeZero(), "a stamp already records the confirmation")
+		Expect(reads).To(Equal(2), "a stamp is no confirmation: each check is read once")
+
+		reads = 0
+		reconcile()
+		Expect(reads).To(BeZero(), "a check this reconciler confirmed gone is not read again")
+	})
+
+	It("never lets a stamp outvote a live check the cache has not seen yet", func() {
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "alive", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		older := newReport("alive-1", "AddonCheck", "alive", string(check.UID), now.Add(-2*time.Hour))
+		current := newReport("alive-2", "AddonCheck", "alive", string(check.UID), now.Add(-time.Hour))
+		// Hand-written, already expired: anyone who can patch a report can add it.
+		for _, report := range []*fathomv1.HealthReport{older, current} {
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+		}
+		create(older, current)
+		// The check informer has not caught up; the API server has the check.
+		r.Client = staleCheckClient{Client: k8sClient, missing: "alive"}
+		r.APIReader = k8sClient
+
+		reconcile()
+		Expect(names()).To(ConsistOf("alive-1", "alive-2"), "an expired stamp deletes nothing of a live check")
+		r.Window = 0
+		reconcile()
+		Expect(names()).To(ConsistOf("alive-1", "alive-2"), "nor does a zero window")
 	})
 
 	It("reaches a gone check behind more than a budget's worth of unconfirmed ones", func() {
@@ -505,6 +530,8 @@ var _ = Describe("HealthReport retention", func() {
 			Expect(k8sClient.Delete(ctx, o)).To(Succeed())
 		}
 		r.Client = stale
+		// An earlier pass already confirmed the check gone, so this one reads nothing.
+		r.memory = map[string]retentionMemory{ns: {confirmedGone: map[types.UID]bool{"gone-uid": true}}}
 		res := reconcile()
 		Expect(res.RequeueAfter).To(Equal(retentionStalledAfter), "the budget went on reports already gone: no reason to retry within a second")
 		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero())
