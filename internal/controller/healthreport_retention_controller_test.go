@@ -375,6 +375,25 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("zz-prev", "aa-new"), "an ambiguous tie spares both")
 	})
 
+	It("spares the report a live check's status names now, not only the cached name", func() {
+		check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "moving", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		create(check)
+		check.Status.LastReportName = "moving-b"
+		Expect(k8sClient.Status().Update(ctx, check)).To(Succeed())
+		create(
+			newReport("moving-a", "AddonCheck", "moving", string(check.UID), now.Add(-3*time.Hour)),
+			newReport("moving-b", "AddonCheck", "moving", string(check.UID), now.Add(-2*time.Hour)),
+			newReport("moving-c", "AddonCheck", "moving", string(check.UID), now.Add(-time.Hour)),
+		)
+		// The API names B; the check informer still names A. C is in flight.
+		r.Client = staleCheckClient{Client: k8sClient, staleStatus: "moving", staleLatest: "moving-a"}
+		r.APIReader = k8sClient
+		r.CapPerKind = 2
+		reconcile()
+		Expect(names()).To(ContainElement("moving-b"), "the report the check names now is never capped away")
+		Expect(names()).To(ConsistOf("moving-a", "moving-b", "moving-c"), "the cached name is spared too until the cache catches up")
+	})
+
 	It("confirms a check's absence uncached before orphaning its reports", func() {
 		fresh := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "fresh", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
 		recreated := &fathomv1.DNSCheck{ObjectMeta: metav1.ObjectMeta{Name: "recreated", Namespace: ns}, Spec: fathomv1.DNSCheckSpec{Targets: []fathomv1.DNSTarget{{Name: "kubernetes.default.svc.cluster.local"}}}}
@@ -473,11 +492,13 @@ func (c refusingClient) Delete(ctx context.Context, obj client.Object, opts ...c
 }
 
 // staleCheckClient stands in for an informer cache that lags the API server:
-// it has not seen the check named missing yet, and still holds the deleted
-// predecessor (another UID) of the check named staleUID.
+// it has not seen the check named missing yet, still holds the deleted
+// predecessor (another UID) of the check named staleUID, and still sees the
+// AddonCheck named staleStatus naming staleLatest as its last report.
 type staleCheckClient struct {
 	client.Client
-	missing, staleUID string
+	missing, staleUID        string
+	staleStatus, staleLatest string
 }
 
 func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -489,6 +510,9 @@ func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj cli
 	}
 	if _, report := obj.(*fathomv1.HealthReport); !report && key.Name == c.staleUID {
 		obj.SetUID("predecessor-uid")
+	}
+	if check, ok := obj.(*fathomv1.AddonCheck); ok && key.Name == c.staleStatus {
+		check.Status.LastReportName = c.staleLatest
 	}
 	return nil
 }

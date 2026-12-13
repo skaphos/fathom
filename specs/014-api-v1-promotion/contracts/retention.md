@@ -52,7 +52,10 @@ nor a live check's newest report (created, its name not yet published to
 status; every report tied for newest when creation and observation times
 tie), so a namespace with more live checks of one kind than the cap
 stays above it by at most two reports per live check, more only while a
-check's newest timestamp is tied. A pass never blocks a check's own reconcile.
+check's newest timestamp is tied or the operator's cache still names an
+older report than the API server (before deleting any report of a live
+check, the cap re-reads that check's status uncached and spares both
+names). A pass never blocks a check's own reconcile.
 
 ## Observability
 

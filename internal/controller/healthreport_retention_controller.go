@@ -104,6 +104,14 @@ type reportSource struct {
 	kind, name, uid string
 }
 
+func sourceOf(report *fathomv1.HealthReport) reportSource {
+	return reportSource{
+		kind: report.Labels[fathomv1.LabelHealthReportSourceKind],
+		name: report.Labels[fathomv1.LabelHealthReportSourceName],
+		uid:  report.Labels[fathomv1.LabelHealthReportSourceUID],
+	}
+}
+
 // Reconcile sweeps one namespace (req.Name).
 func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	namespace := req.Name
@@ -128,11 +136,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	var orphans []*fathomv1.HealthReport
 	for i := range list.Items {
 		report := &list.Items[i]
-		src := reportSource{
-			kind: report.Labels[fathomv1.LabelHealthReportSourceKind],
-			name: report.Labels[fathomv1.LabelHealthReportSourceName],
-			uid:  report.Labels[fathomv1.LabelHealthReportSourceUID],
-		}
+		src := sourceOf(report)
 		if src.kind == "" || src.name == "" {
 			continue // not a report this operator wrote; never touched
 		}
@@ -264,6 +268,31 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		byKind[kind] = append(byKind[kind], report)
 	}
+	// The cached status pointer can lag too: the API may already name a newer
+	// report than the informer has seen, and sparing only the cached name
+	// would cap away the one the check names now. Before the cap deletes any
+	// report of a live check, that check's status is re-read uncached (once
+	// per check per pass, and only for checks that actually have a victim, so
+	// at most one GET per budgeted write) and the report it names is spared
+	// too; the cached name stays spared as well. A check whose status cannot
+	// be re-read loses no reports this pass.
+	confirmed := map[reportSource]bool{}
+	confirmLatest := func(src reportSource) bool {
+		if ok, seen := confirmed[src]; seen {
+			return ok
+		}
+		_, latest, err := r.sourceMatches(ctx, r.apiReader(), namespace, src)
+		if err != nil {
+			failures = append(failures, err)
+			confirmed[src] = false
+			return false
+		}
+		if latest != "" {
+			protected[latest] = true
+		}
+		confirmed[src] = true
+		return true
+	}
 	if r.CapPerKind > 0 {
 		for _, reports := range byKind {
 			excess := len(reports) - r.CapPerKind
@@ -276,6 +305,9 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 					break
 				}
 				if protected[victim.Name] {
+					continue
+				}
+				if src := sourceOf(victim); alive[src] && (!confirmLatest(src) || protected[victim.Name]) {
 					continue
 				}
 				// Only a removal shrinks the excess: a refused victim must not
