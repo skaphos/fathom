@@ -42,6 +42,9 @@ const (
 	crdUpdate    = "update"
 	crdUnchanged = "unchanged"
 	crdRefuse    = "refuse"
+	// crdReplace: the target drops a version the live CRD stores, so the CRD
+	// is deleted (with its objects) and created again (lifecycle_replace.go).
+	crdReplace = "replace"
 )
 
 // crdFinding is one crdify incompatibility. Path is empty for CRD-level
@@ -60,9 +63,33 @@ type crdPlan struct {
 	Action          string       `json:"action"`
 	RecordedVersion string       `json:"recordedVersion,omitempty"`
 	Findings        []crdFinding `json:"findings,omitempty"`
+	// Replace only: the served versions before and after, the objects the
+	// replace removes (or why they could not be listed), and how many it did.
+	// RemovedObjects is counted by listing the kind just before the delete,
+	// not taken from the plan's inventory. RemovedUnknown is set when that
+	// list failed: RemovedObjects is then not a count, and nothing may
+	// report it as one.
+	FromVersion    string      `json:"fromVersion,omitempty"`
+	ToVersion      string      `json:"toVersion,omitempty"`
+	Inventory      []objectRef `json:"inventory,omitempty"`
+	InventoryErr   string      `json:"inventoryError,omitempty"`
+	RemovedObjects int         `json:"removedObjects,omitempty"`
+	RemovedUnknown bool        `json:"removedObjectsUnknown,omitempty"`
+	// Deleted is set once the live CRD (and with it every object of the
+	// kind) is gone; Replaced once the target was created in its place. A
+	// failure in between leaves Deleted without Replaced, and every summary
+	// still reports the deletion.
+	Deleted  bool `json:"deleted,omitempty"`
+	Replaced bool `json:"replaced,omitempty"`
 
 	live   *apiextensionsv1.CustomResourceDefinition
 	target *apiextensionsv1.CustomResourceDefinition
+	// requireEmpty: the replace goes ahead without --accept-incompatible-crds
+	// only because its inventory was empty, so it must still be empty when
+	// the CRD is deleted (replaceCRD re-lists it).
+	requireEmpty bool
+	// removedListErr is why the pre-delete list failed (RemovedUnknown).
+	removedListErr string
 }
 
 // normalizeChartVersion turns the CLI version into a chart version.
@@ -99,10 +126,24 @@ func targetCRDs() ([]*apiextensionsv1.CustomResourceDefinition, error) {
 	return crds, nil
 }
 
+// inventoryMode says whether planCRDs lists the objects a replace removes.
+type inventoryMode bool
+
+const (
+	// withInventory: an upgrade or install plan, which must show (and get
+	// consent for) every object a replace deletes.
+	withInventory inventoryMode = true
+	// withoutInventory: a read-only caller (status, version detection) that
+	// only judges the CRDs. Listing every check and HealthReport across all
+	// namespaces would make it slow and memory-hungry for nothing.
+	withoutInventory inventoryMode = false
+)
+
 // planCRDs compares every target CRD with its live counterpart. Findings are
 // raw here; matching them against the upgrade-path declaration is the
-// caller's job, because only it knows the installed version.
-func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.CustomResourceDefinition) ([]crdPlan, error) {
+// caller's job, because only it knows the installed version. Replace
+// inventories are taken only in withInventory mode.
+func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.CustomResourceDefinition, mode inventoryMode) ([]crdPlan, error) {
 	plans := make([]crdPlan, 0, len(targets))
 	for _, target := range targets {
 		p := crdPlan{Name: target.Name, Scope: string(target.Spec.Scope), target: target}
@@ -123,9 +164,19 @@ func planCRDs(ctx context.Context, c client.Client, targets []*apiextensionsv1.C
 			return nil, err
 		}
 		p.Findings = findings
-		if crdSpecEqual(live, target) {
+		switch {
+		case len(storedVersionsDropped(live, target)) > 0:
+			p.Action = crdReplace
+			p.FromVersion, _ = servedVersion(live)
+			p.ToVersion, _ = servedVersion(target)
+			if mode == withInventory {
+				if p.Inventory, err = inventoryOf(ctx, c, live); err != nil {
+					p.InventoryErr = err.Error()
+				}
+			}
+		case crdSpecEqual(live, target):
 			p.Action = crdUnchanged
-		} else {
+		default:
 			p.Action = crdUpdate
 		}
 		plans = append(plans, p)
@@ -206,8 +257,15 @@ func crdSpecEqual(live, target *apiextensionsv1.CustomResourceDefinition) bool {
 // CRD first created by helm or kubectl would keep properties and versions the
 // target removed. A post-apply comparison proves the result.
 func applyCRDs(ctx context.Context, f *factory, c client.Client, plans []crdPlan, version string, timeout time.Duration) error {
-	for _, p := range plans {
+	for i := range plans {
+		p := &plans[i]
 		if p.Action == crdUnchanged && p.RecordedVersion == version {
+			continue
+		}
+		if p.Action == crdReplace {
+			if err := replaceCRD(ctx, f, c, p, version, timeout); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := applyCRD(ctx, c, p.target, version); err != nil {

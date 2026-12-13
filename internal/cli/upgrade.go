@@ -45,6 +45,11 @@ type upgradePlan struct {
 	Refusals  []refusal      `json:"refusals,omitempty"`
 	Operator  operatorChange `json:"operator"`
 	Values    map[string]any `json:"values,omitempty"`
+
+	// swapSincePrevious: a release between the previous Helm revision and
+	// this one replaces a served version, so that revision's operator may
+	// not run against the live CRDs (see previousRevisionFloor).
+	swapSincePrevious bool
 }
 
 type operatorChange struct {
@@ -105,16 +110,24 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 	if err != nil {
 		return nil, err
 	}
-	crds, err := planCRDs(ctx, c, targets)
+	crds, err := planCRDs(ctx, c, targets, withInventory)
 	if err != nil {
 		return nil, err
 	}
-	if req.perCRDFrom {
-		plan.Refusals = append(plan.Refusals, recordedVersionRefusals(crds, to)...)
-	}
+	// CRDs a newer release applied are never rewritten to this one's schema,
+	// whatever the sanctions say: on upgrade this is the Helm-moved release
+	// case (a same-version re-apply) meeting CRDs from a later 0.x.y CLI.
+	plan.Refusals = append(plan.Refusals, recordedVersionRefusals(crds, to)...)
 	var ack []string
 	for i := range crds {
 		p := &crds[i]
+		if p.Action == crdReplace && req.perCRDFrom {
+			// Leftover CRDs carry no recorded version to judge a sanction
+			// against, and a replace deletes every object of the kind.
+			p.Action = crdRefuse
+			plan.Refusals = append(plan.Refusals, leftoverStoredVersionRefusal(p))
+			continue
+		}
 		from, judged := sanctionBase(req, p)
 		for j := range p.Findings {
 			finding := &p.Findings[j]
@@ -127,6 +140,11 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 			var release string
 			if judged {
 				s, release = decl.sanctionedBy(p.Name, finding.Path, finding.Check, from, to)
+				if s == nil && p.Action == crdReplace {
+					// The release may have moved past the swap without
+					// its CRDs; judge the swap by the CRD's own state.
+					s, release = decl.outstandingSwap(p.Name, finding.Check, p.RecordedVersion, to)
+				}
 			}
 			if s == nil {
 				p.Action = crdRefuse
@@ -134,7 +152,17 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 				continue
 			}
 			finding.SanctionedBy = fmt.Sprintf("v%s (%s)", release, s.Issue)
-			if !req.accept {
+			if req.accept {
+				continue
+			}
+			switch {
+			case p.Action == crdReplace && !p.needsAcknowledgement():
+				// Nothing would be removed: the sanction alone suffices, on
+				// condition that nothing appears before the delete.
+				p.requireEmpty = true
+			case p.Action == crdReplace:
+				ack = append(ack, inventoryAckLine(p, s, release))
+			default:
 				ack = append(ack, fmt.Sprintf("%s %s: %s — %s (sanctioned by v%s)", p.Name, finding.Path, s.Reason, s.Issue, release))
 			}
 		}
@@ -147,7 +175,25 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 		})
 	}
 	plan.CRDs = crds
+	plan.swapSincePrevious = decl.versionSwapIn(previousRevisionFloor(decl, req.from, to), to)
 	return plan, nil
+}
+
+// previousRevisionFloor is the oldest version the revision `helm rollback`
+// would restore can be at. Upgrading from an older install it is that
+// install. At the same version it is not this invocation's plan at all: a
+// retry after a replace and a timed-out rollout finds the release and CRDs
+// already at this version and plans nothing, while the revision before it is
+// still the pre-replace one. Without reading Helm history, the oldest
+// version that reaches this one directly (the last stop below it, or the
+// floor) bounds it, so the answer errs towards suppressing the rollback.
+func previousRevisionFloor(decl *upgradePathDecl, from string, to *semver.Version) *semver.Version {
+	if from != "" {
+		if v, err := semver.NewVersion(from); err == nil && v.LessThan(to) {
+			return v
+		}
+	}
+	return semver.MustParse(decl.oldestDirect(to))
 }
 
 // sanctionBase is the "from" version a CRD's findings are judged against,
@@ -207,9 +253,17 @@ func recordedVersionRefusals(crds []crdPlan, to *semver.Version) []refusal {
 	}
 	return []refusal{{
 		Reason: reasonCRDDowngrade,
-		Detail: fmt.Sprintf("these CRDs were applied by a newer release than this fathomctl (v%s) and installing would downgrade them: %s", to, strings.Join(newer, ", ")),
+		Detail: fmt.Sprintf("these CRDs were applied by a newer release than this fathomctl (v%s) and applying its CRDs would downgrade them: %s", to, strings.Join(newer, ", ")),
 		Next:   "use the fathomctl release that matches those CRDs",
 	}}
+}
+
+func leftoverStoredVersionRefusal(p *crdPlan) refusal {
+	return refusal{
+		Reason: reasonLeftoverStoredVersion,
+		Detail: fmt.Sprintf("%s was left behind by an earlier uninstall and stores %s, which this release no longer serves; install cannot replace it because leftover CRDs record no version to sanction the change against", p.Name, strings.Join(storedVersionsDropped(p.live, p.target), ", ")),
+		Next:   "fathomctl export --output <file>; kubectl delete crd " + p.Name + "; fathomctl install",
+	}
 }
 
 func scopeRefusal(p *crdPlan) refusal {
@@ -225,10 +279,17 @@ func unsanctionedRefusal(p *crdPlan, f *crdFinding) refusal {
 	if f.Path != "" {
 		where += " " + f.Path
 	}
+	next := "export the affected resources, apply the new CRD manually once they are compatible (or uninstall --purge-crds --export), then rerun"
+	if p.FromVersion != "" {
+		// A replace needs a "*" sanction from a release on this CLI's upgrade
+		// path; without one the only way forward is the documented manual sequence.
+		next = "no release on this fathomctl's upgrade path sanctions replacing the stored " + p.FromVersion +
+			" version; follow RELEASE.md \"v1 API migration\" (fathomctl export, delete the CRDs, reinstall, re-apply the export)"
+	}
 	return refusal{
 		Reason: reasonUnsanctioned,
 		Detail: fmt.Sprintf("%s: incompatible change (%s) that no release sanctions: %s", where, f.Check, f.Message),
-		Next:   "export the affected resources, apply the new CRD manually once they are compatible (or uninstall --purge-crds --export), then rerun",
+		Next:   next,
 	}
 }
 
@@ -292,7 +353,16 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	command += " -n " + in.Namespace
 	if in.pending() {
-		return pendingRefusal(in)
+		// A failed latest revision after a replace is the state the Helm
+		// error path's "retry: fathomctl upgrade" leads to. Rolling back
+		// cannot recover it (the previous operator cannot run against the
+		// replaced CRDs), so the retry fixes forward: it upgrades the failed
+		// release again, as Helm itself allows. Any other pending state, or a
+		// failed release Helm can still roll back, is refused as before.
+		unsafe := releaseRollbackUnsafe(in.Version)
+		if in.ReleaseStatus != releaseFailed || in.Revision <= 1 || !unsafe {
+			return pendingRefusal(in, unsafe)
+		}
 	}
 	// A dry run changes nothing, so a read-only identity may still see the plan.
 	if !opts.dryRun {
@@ -306,11 +376,23 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	plan.Release, plan.Namespace = in.Release, in.Namespace
 	plan.Operator = operatorChange{FromImages: in.Images, ToImages: imageReferences(version)}
-	if opts.rollbackOnFailure && planHasIncompatibleChange(plan) {
+	switch {
+	case !opts.rollbackOnFailure:
+	case planHasIncompatibleChange(plan):
 		plan.Refusals = append(plan.Refusals, refusal{
 			Reason: reasonRollbackRefused,
 			Detail: "--rollback-on-failure cannot be used: the plan applies an incompatible CRD change, and the previous operator may not run against the new schema",
 			Next:   strings.TrimSpace(command + " --accept-incompatible-crds"),
+		})
+	case rollbackUnsafe(plan):
+		// A partly completed migration: an earlier attempt replaced the CRDs
+		// but failed before Helm recorded the upgrade, so this plan finds the
+		// old release over current CRDs and no finding at all. Rolling back
+		// would still restore an operator that predates the replacement.
+		plan.Refusals = append(plan.Refusals, refusal{
+			Reason: reasonRollbackRefused,
+			Detail: fmt.Sprintf("--rollback-on-failure cannot be used: a release since v%s replaced a served CRD version, and the previous operator cannot run against the replaced CRDs", plan.From),
+			Next:   command,
 		})
 	}
 
@@ -339,11 +421,13 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	// Same version and current CRDs is a no-op only when the user asked for no
 	// value changes; -f/--set at the same version still upgrades (FR-025).
-	if plan.From == plan.To && allUnchanged(plan) && len(env.userValues) == 0 {
+	if plan.From == plan.To && allUnchanged(plan) && len(env.userValues) == 0 && !in.pending() {
 		// The documented retry after a timed-out rollout lands here, so the
 		// operator must be Available before this reports success.
 		if err := waitManagerAvailable(ctx, f, env.c, in.Namespace, in.Release, opts.timeout); err != nil {
-			return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts))
+			// Nothing is replaced on this run, but an earlier one may have
+			// been: the documented retry after a replace lands here.
+			return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, rollbackUnsafe(plan)))
 		}
 		if f.opts.output.structured() {
 			return encode(out, f.opts.output, plan)
@@ -352,8 +436,34 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		return nil
 	}
 
+	if planHasReplace(plan) {
+		// A replace deletes CRDs, which the generic upgrade preflight does not
+		// ask for; refuse here, before any write, rather than part-way through.
+		if err := preflightPermissions(ctx, f, env.c, []permission{{Verb: "delete", Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"}}); err != nil {
+			return err
+		}
+	}
 	if err := applyCRDs(ctx, f, env.c, plan.CRDs, version, opts.timeout); err != nil {
+		// Replacements that completed before the failure deleted objects
+		// irreversibly; the admin must learn which, whatever the output
+		// format (a failed upgrade emits no structured result, so they go
+		// with the error).
+		var done strings.Builder
+		renderReplaced(&done, plan.CRDs)
+		if done.Len() > 0 {
+			return fmt.Errorf("%w\nCRD deletions completed before the failure (their objects are gone):\n  %s",
+				err, strings.ReplaceAll(strings.TrimSuffix(done.String(), "\n"), "\n", "\n  "))
+		}
 		return err
+	}
+	// Report the replacements before Helm runs: a Helm error or a timed-out
+	// rollout ends the upgrade without a result document, and the deletions
+	// are irreversible either way. Structured output keeps stdout for that
+	// document, so the summary goes to stderr there.
+	if f.opts.output.structured() {
+		renderReplaced(cmd.ErrOrStderr(), plan.CRDs)
+	} else {
+		renderReplaced(out, plan.CRDs)
 	}
 	if _, err := env.rc.Upgrade(ctx, releaseRequest{
 		Name: in.Release, Namespace: in.Namespace, Version: version,
@@ -361,8 +471,9 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}); err != nil {
 		return fmt.Errorf("%w\nThe CRDs are already at v%s's schema; the operator was not upgraded. To recover:\n"+
 			"  inspect: helm history %s -n %s\n"+
-			"  if the latest revision is failed: helm rollback %s -n %s  # restores the previous operator; CRDs stay\n"+
-			"  retry:   fathomctl upgrade -n %s  # once the cause above is fixed", err, version, in.Release, in.Namespace, in.Release, in.Namespace, in.Namespace)
+			"%s"+
+			"  retry:   fathomctl upgrade -n %s  # once the cause above is fixed",
+			err, version, in.Release, in.Namespace, rollbackHint(rollbackUnsafe(plan), "if the latest revision is failed: ", in.Release, in.Namespace), in.Namespace)
 	}
 	if err := waitManagerAvailable(ctx, f, env.c, in.Namespace, in.Release, opts.timeout); err != nil {
 		if opts.rollbackOnFailure {
@@ -371,7 +482,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 			}
 			return fmt.Errorf("%w\nthe operator was rolled back to the previous revision; the CRDs stay on v%s's schema", err, version)
 		}
-		return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts))
+		return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, rollbackUnsafe(plan)))
 	}
 	if f.opts.output.structured() {
 		return encode(out, f.opts.output, plan)
@@ -380,14 +491,63 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	return nil
 }
 
-func upgradeRecovery(ctx context.Context, c client.Client, in *install, opts *upgradeOptions) string {
+func upgradeRecovery(ctx context.Context, c client.Client, in *install, opts *upgradeOptions, replaced bool) string {
 	deploy := managerDeploymentName(ctx, c, in.Namespace, in.Release)
 	return strings.Join([]string{
 		"The new release was left in place. To recover:",
 		fmt.Sprintf("  inspect:   kubectl -n %s describe deploy/%s", in.Namespace, deploy),
 		fmt.Sprintf("  retry:     fathomctl upgrade -n %s --timeout %s  # a longer timeout", in.Namespace, opts.timeout*2),
-		fmt.Sprintf("  roll back: helm rollback %s -n %s  # the operator only; CRDs stay", in.Release, in.Namespace),
+		strings.TrimSuffix(rollbackHint(replaced, "roll back: ", in.Release, in.Namespace), "\n"),
 	}, "\n")
+}
+
+// rollbackHint is the roll-back line of a recovery message. Helm can restore
+// the previous operator only while the CRDs it ran against still exist; after
+// a replace no revision can run, and only the documented procedure goes back.
+func rollbackHint(replaced bool, label, release, namespace string) string {
+	if replaced {
+		// No Helm revision can run against the replaced CRDs, so the hint must
+		// not even spell the rollback command out.
+		return "  roll back: no previous revision can run against the replaced CRDs; follow RELEASE.md \"v1 API migration\" (Rollback)\n"
+	}
+	return fmt.Sprintf("  %shelm rollback %s -n %s  # the operator only; CRDs stay\n", label, release, namespace)
+}
+
+// releaseRollbackUnsafe judges, before any plan, whether the revision
+// `helm rollback` would restore from a release at version may predate a
+// served-version replacement: the same declaration judgement as
+// swapSincePrevious, bounded by the oldest version that reaches version
+// directly. Anything it cannot read counts as unsafe.
+func releaseRollbackUnsafe(version string) bool {
+	raw, err := readUpgradePathFile()
+	if err != nil {
+		return true
+	}
+	decl, err := parseUpgradePath(raw)
+	if err != nil {
+		return true
+	}
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return true
+	}
+	return decl.versionSwapIn(previousRevisionFloor(decl, "", v), v)
+}
+
+// rollbackUnsafe reports whether `helm rollback` may restore an operator
+// that cannot run against the live CRDs: this plan replaces CRDs, or a
+// release since the previous revision replaced a served version.
+func rollbackUnsafe(plan *upgradePlan) bool {
+	return planHasReplace(plan) || plan.swapSincePrevious
+}
+
+func planHasReplace(plan *upgradePlan) bool {
+	for _, p := range plan.CRDs {
+		if p.Action == crdReplace {
+			return true
+		}
+	}
+	return false
 }
 
 func planHasIncompatibleChange(plan *upgradePlan) bool {
@@ -460,6 +620,7 @@ func printPlan(w io.Writer, format outputFormat, plan *upgradePlan) error {
 		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", p.Name, p.Action, detail)
 	}
 	_ = tw.Flush()
+	renderInventory(w, plan.CRDs)
 	_, _ = fmt.Fprintf(w, "Operator:  %s -> %s\n", plan.Operator.FromImages["operator"], plan.Operator.ToImages["operator"])
 	if len(plan.Values) > 0 {
 		raw, err := yaml.Marshal(plan.Values)

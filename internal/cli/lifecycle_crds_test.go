@@ -139,7 +139,7 @@ func TestPlanCRDsAddedOptionalFieldIsAnUpdate(t *testing.T) {
 	})
 	env := newLifecycleEnv(t, older...)
 	targets, _ := targetCRDs()
-	plans, err := planCRDs(context.Background(), env.c, targets)
+	plans, err := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestPlanCRDsAddedOptionalFieldIsAnUpdate(t *testing.T) {
 func TestPlanCRDsMissingIsAdd(t *testing.T) {
 	env := newLifecycleEnv(t)
 	targets, _ := targetCRDs()
-	plans, err := planCRDs(context.Background(), env.c, targets)
+	plans, err := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestApplyCRDsReplacesForeignOwnedCRDsExactly(t *testing.T) {
 	})
 	env := newLifecycleEnv(t, live...)
 	targets, _ := targetCRDs()
-	plans, err := planCRDs(context.Background(), env.c, targets)
+	plans, err := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestApplyCRDsReplacesForeignOwnedCRDsExactly(t *testing.T) {
 func TestApplyCRDsStampsUnchangedCRDsOnlyWhenTheVersionMoves(t *testing.T) {
 	env := newLifecycleEnv(t, liveCRDs(t, "0.6.0", nil)...)
 	targets, _ := targetCRDs()
-	plans, _ := planCRDs(context.Background(), env.c, targets)
+	plans, _ := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err := applyCRDs(context.Background(), env.f, env.c, plans, "0.6.0", time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestApplyCRDsTimesOutWaitingForEstablished(t *testing.T) {
 	env := newLifecycleEnv(t)
 	env.neverEstablish = true
 	targets, _ := targetCRDs()
-	plans, err := planCRDs(context.Background(), env.c, targets)
+	plans, err := planCRDs(context.Background(), env.c, targets, withInventory)
 	if err != nil {
 		t.Fatal(err)
 	}

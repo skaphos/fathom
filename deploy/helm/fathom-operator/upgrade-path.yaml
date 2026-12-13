@@ -18,7 +18,10 @@
 #                          migrate before a later schema accepts them.
 #   releases[].sanctioned  incompatible CRD changes the release deliberately
 #                          makes: crd (metadata.name), path (crdify property
-#                          path, or "*"), reason and issue (shown verbatim).
+#                          path for a property change, or "*" for a served or
+#                          stored version replaced by a new API version, which
+#                          is all "*" sanctions), reason and issue (shown
+#                          verbatim).
 #                          `upgrade` applies them only with
 #                          --accept-incompatible-crds.
 floor: 0.5.0

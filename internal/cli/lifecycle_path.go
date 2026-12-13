@@ -46,6 +46,12 @@ type sanctionedChange struct {
 // be applied in place, so no declaration can sanction it (FR-022).
 const scopeCheck = "scope"
 
+// versionSwapChecks are the findings a "*" sanction may cover: a served or
+// stored version replaced by a new API version. crdify reports
+// storedVersionRemoval; servedVersionRemoval is the compatibility gate's own
+// check, listed so both judge a declaration the same way.
+var versionSwapChecks = map[string]bool{"servedVersionRemoval": true, "storedVersionRemoval": true}
+
 // parseUpgradePath parses and validates the declaration.
 func parseUpgradePath(data []byte) (*upgradePathDecl, error) {
 	var d upgradePathDecl
@@ -142,25 +148,104 @@ func (d *upgradePathDecl) oldestDirect(to *semver.Version) string {
 // sanctionedBy returns the entry that sanctions a finding on crd at path for
 // an upgrade from A to B: one declared by a release with A < version <= B,
 // matching the CRD and the path (or "*"). A nil from means the installed
-// version is unknown, so every recorded release up to B counts. Scope
-// findings are never sanctioned.
+// version is unknown, so every recorded release up to B counts. A
+// same-version re-apply (A == B) counts B's own sanctions: `helm upgrade`
+// moves the release without its CRDs, so the CRD transition B declares is
+// still ahead of the cluster and `status` sends the user here to make it
+// (CRDs recorded by a newer release are refused before sanctions are judged,
+// so the window cannot license rewriting a newer schema). Scope findings
+// are never sanctioned.
+//
+// A "*" entry sanctions the version replacement and nothing else, exactly
+// as scripts/check-crd-compat.sh judges it: a property finding needs its own
+// exact-path entry, and a version swap needs "*". Otherwise the same-version
+// window would let 0.7.0's alpha-swap entries license any property change a
+// re-apply of 0.7.0 makes to a v1 CRD (tightening a relaxed limit, say).
 func (d *upgradePathDecl) sanctionedBy(crd, path, check string, from, to *semver.Version) (*sanctionedChange, string) {
 	if check == scopeCheck {
 		return nil, ""
 	}
+	swap := versionSwapChecks[check]
 	for i := len(d.Releases) - 1; i >= 0; i-- {
 		e := &d.Releases[i]
-		if e.version.GreaterThan(to) || (from != nil && !e.version.GreaterThan(from)) {
+		if e.version.GreaterThan(to) {
+			continue
+		}
+		sameVersionReapply := from != nil && from.Equal(to) && e.version.Equal(to)
+		if from != nil && !e.version.GreaterThan(from) && !sameVersionReapply {
 			continue
 		}
 		for j := range e.Sanctioned {
 			s := &e.Sanctioned[j]
-			if s.CRD == crd && (s.Path == "*" || s.Path == path) {
+			if s.CRD == crd && (s.Path == "*") == swap && (swap || s.Path == path) {
 				return s, e.version.String()
 			}
 		}
 	}
 	return nil, ""
+}
+
+// outstandingSwap returns the "*" sanction for a version-swap finding on
+// crd that the live CRD has not been through yet, whatever the Helm release
+// says. `helm upgrade` moves the release without its CRDs, so a release at
+// 0.7.0 or 0.7.1 can sit on CRDs that still store v1alpha1; sanctionedBy's
+// release window (from < S <= to) then excludes 0.7.0's sanction and the
+// replace dead-ends on unsanctioned-incompatible, even with the flag.
+//
+// The finding itself shows the CRD still stores a version the target drops;
+// the newest "*" entry for crd from a release S <= to is outstanding when
+// the release that last applied the CRD (recorded) predates S, or when none
+// recorded it (Helm and kubectl do not). A CRD recorded at or after S has
+// been through that swap, so its dropped version is something newer and
+// stays unsanctioned. Only version-swap checks are judged here: property
+// findings keep the release-window rule, and an unparsable record fails
+// closed.
+func (d *upgradePathDecl) outstandingSwap(crd, check, recorded string, to *semver.Version) (*sanctionedChange, string) {
+	if !versionSwapChecks[check] {
+		return nil, ""
+	}
+	var rec *semver.Version
+	if recorded != "" {
+		v, err := semver.NewVersion(recorded)
+		if err != nil {
+			return nil, ""
+		}
+		rec = v
+	}
+	for i := len(d.Releases) - 1; i >= 0; i-- {
+		e := &d.Releases[i]
+		if e.version.GreaterThan(to) {
+			continue
+		}
+		for j := range e.Sanctioned {
+			s := &e.Sanctioned[j]
+			if s.CRD != crd || s.Path != "*" {
+				continue
+			}
+			if rec == nil || rec.LessThan(e.version) {
+				return s, e.version.String()
+			}
+			return nil, ""
+		}
+	}
+	return nil, ""
+}
+
+// versionSwapIn reports whether a release with from < version <= to
+// sanctions a served-version replacement ("*"): across it, the older
+// release's operator cannot run against the newer CRDs.
+func (d *upgradePathDecl) versionSwapIn(from, to *semver.Version) bool {
+	for _, e := range d.Releases {
+		if !e.version.GreaterThan(from) || e.version.GreaterThan(to) {
+			continue
+		}
+		for _, s := range e.Sanctioned {
+			if s.Path == "*" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func prefixV(vs []string) []string {

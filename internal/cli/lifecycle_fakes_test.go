@@ -21,10 +21,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -97,6 +101,9 @@ type fakeReleaseClient struct {
 	// while the old one keeps the Deployment Available.
 	surgeStuck bool
 	listErr    error
+	// upgradeErr makes Upgrade fail the way Helm does after it has recorded
+	// the new revision: that revision is left failed.
+	upgradeErr error
 	// onUninstall models the operator writing while it shuts down.
 	onUninstall func(ctx context.Context)
 }
@@ -178,6 +185,11 @@ func (r *fakeReleaseClient) Upgrade(ctx context.Context, req releaseRequest) (*h
 		cfg = mergeValues(rel.Config, req.Values)
 	}
 	rel.Revision++
+	if r.upgradeErr != nil {
+		rel.Status, rel.ChartVersion, rel.AppVersion = releaseFailed, req.Version, req.Version
+		return nil, r.upgradeErr
+	}
+	rel.Status = releaseDeployed
 	rel.ChartVersion, rel.AppVersion, rel.Config = req.Version, req.Version, cfg
 	return rel, r.writeManager(ctx, rel, r.operatorReady)
 }
@@ -310,6 +322,20 @@ type lifecycleEnv struct {
 	listForbidden map[string]bool
 	// listNoMatch lists list kinds a stale REST mapping does not resolve.
 	listNoMatch map[string]bool
+	// alpha serves unstructured lists at fathom.skaphos.io/v1alpha1 by list
+	// kind, the way a 0.6.x cluster answers a v1 CLI's inventory (the fake
+	// client's scheme no longer knows those kinds).
+	alpha map[string][]unstructured.Unstructured
+	// fathomLists records every List of a fathom.skaphos.io kind, as
+	// "<version>/<ListKind>", so a test can assert what was enumerated.
+	fathomLists []string
+	// afterAlphaList runs after each alpha list is served; a test can add
+	// objects once the plan has taken its inventory.
+	afterAlphaList func(kind string)
+	// beforeCreate runs before every create; an error fails the create.
+	beforeCreate func(client.Object) error
+	// beforeDelete runs before every delete; a test can race the CLI.
+	beforeDelete func(client.Object) error
 }
 
 func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
@@ -318,7 +344,7 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &lifecycleEnv{log: &eventLog{}, denied: map[string]bool{}, listForbidden: map[string]bool{}, listNoMatch: map[string]bool{}}
+	env := &lifecycleEnv{log: &eventLog{}, denied: map[string]bool{}, listForbidden: map[string]bool{}, listNoMatch: map[string]bool{}, alpha: map[string][]unstructured.Unstructured{}}
 	logWrite := func(op string, obj client.Object) {
 		kind := fmt.Sprintf("%T", obj)
 		kind = kind[strings.LastIndex(kind, ".")+1:]
@@ -333,15 +359,34 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 		WithStatusSubresource(&fathomv1.HealthCheck{}).
 		WithInterceptorFuncs(interceptor.Funcs{
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if gvk, err := apiutil.GVKForObject(list, c.Scheme()); err == nil && gvk.Group == "fathom.skaphos.io" {
+					env.fathomLists = append(env.fathomLists, gvk.Version+"/"+gvk.Kind)
+				}
 				if gvk := list.GetObjectKind().GroupVersionKind(); env.listForbidden[gvk.Kind] {
 					return apierrors.NewForbidden(gvk.GroupVersion().WithResource(strings.ToLower(strings.TrimSuffix(gvk.Kind, "List"))+"s").GroupResource(), "", errors.New("denied by test"))
 				}
 				if gvk := list.GetObjectKind().GroupVersionKind(); env.listNoMatch[gvk.Kind] {
 					return &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
 				}
+				if gvk := list.GetObjectKind().GroupVersionKind(); gvk.Version == alphaVersion && gvk.Group == "fathom.skaphos.io" {
+					ul, ok := list.(*unstructured.UnstructuredList)
+					if !ok {
+						return &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
+					}
+					ul.Items = append([]unstructured.Unstructured(nil), env.alpha[gvk.Kind]...)
+					if env.afterAlphaList != nil {
+						env.afterAlphaList(gvk.Kind)
+					}
+					return nil
+				}
 				return c.List(ctx, list, opts...)
 			},
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if env.beforeCreate != nil {
+					if err := env.beforeCreate(obj); err != nil {
+						return err
+					}
+				}
 				establish(obj)
 				logWrite("create", obj)
 				return c.Create(ctx, obj, opts...)
@@ -352,6 +397,23 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 				return c.Update(ctx, obj, opts...)
 			},
 			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if env.beforeDelete != nil {
+					if err := env.beforeDelete(obj); err != nil {
+						return err
+					}
+				}
+				// The fake client checks only a resourceVersion
+				// precondition; play the API server for a UID one.
+				do := &client.DeleteOptions{}
+				do.ApplyOptions(opts)
+				if do.Preconditions != nil && do.Preconditions.UID != nil {
+					current := obj.DeepCopyObject().(client.Object)
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), current); err == nil && current.GetUID() != *do.Preconditions.UID {
+						gvk, _ := apiutil.GVKForObject(obj, c.Scheme())
+						return apierrors.NewConflict(schema.GroupResource{Group: gvk.Group, Resource: strings.ToLower(gvk.Kind) + "s"}, obj.GetName(),
+							fmt.Errorf("Precondition failed: UID in precondition: %s, UID in object meta: %s", *do.Preconditions.UID, current.GetUID()))
+					}
+				}
 				logWrite("delete", obj)
 				return c.Delete(ctx, obj, opts...)
 			},
@@ -396,6 +458,8 @@ func liveCRDs(t *testing.T, version string, mutate func(*apiextensionsv1.CustomR
 	var out []client.Object
 	for _, crd := range targets {
 		live := crd.DeepCopy()
+		// The API server gives every object a UID; the fake client does not.
+		live.UID = types.UID("uid-" + live.Name)
 		if version != "" {
 			live.Annotations = withAnnotation(live.Annotations, crdVersionAnnotation, version)
 		}

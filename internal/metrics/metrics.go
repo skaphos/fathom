@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/skaphos/fathom/internal/nodecert"
@@ -226,6 +227,8 @@ func init() {
 		NodeCertificateExpiryDays,
 		NodeHealthCheckResult,
 		NodeHealthFilesystemFreePercent,
+		HealthReportsRetained,
+		HealthReportsPrunedTotal,
 	)
 }
 
@@ -406,4 +409,83 @@ func DeleteNodeHealthSeries(namespace, check string) {
 	labels := prometheus.Labels{"namespace": namespace, "check": check}
 	NodeHealthCheckResult.DeletePartialMatch(labels)
 	NodeHealthFilesystemFreePercent.DeletePartialMatch(labels)
+}
+
+// HealthReport retention (spec 014, contracts/retention.md): what a namespace
+// holds for deleted checks, and what each prune pass removed and why.
+var (
+	// HealthReportsRetained is the number of reports in a namespace whose
+	// check no longer exists, per source kind, as of the last sweep.
+	HealthReportsRetained = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "fathom_healthreports_retained",
+			Help: "HealthReports kept for a deleted check, by namespace and source kind.",
+		},
+		[]string{"namespace", "source_kind"},
+	)
+
+	// HealthReportsPrunedTotal counts reports the retention sweep deleted, by
+	// reason: "window" (the deleted check's retention window elapsed) or "cap"
+	// (the namespace exceeded its per-kind cap).
+	HealthReportsPrunedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "fathom_healthreports_pruned_total",
+			Help: "HealthReports pruned by the retention sweep, by namespace, source kind and reason.",
+		},
+		[]string{"namespace", "source_kind", "reason"},
+	)
+)
+
+// ObserveReportsRetained sets the retained gauge for one namespace and kind.
+func ObserveReportsRetained(namespace, kind string, n int) {
+	HealthReportsRetained.WithLabelValues(namespace, kind).Set(float64(n))
+}
+
+// RecordReportsPruned adds a prune pass's deletions for one namespace, kind
+// and reason.
+func RecordReportsPruned(namespace, kind, reason string, n int) {
+	if n > 0 {
+		HealthReportsPrunedTotal.WithLabelValues(namespace, kind, reason).Add(float64(n))
+	}
+}
+
+// DeleteRetentionSeries removes a namespace's retained gauge series, for a
+// namespace that holds no reports. Its pruned counters stay: the namespace
+// still exists, and a counter that vanished would read as a reset.
+func DeleteRetentionSeries(namespace string) {
+	HealthReportsRetained.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
+}
+
+// HasPrunedSeries reports whether a namespace still has a pruned counter
+// series.
+func HasPrunedSeries(namespace string) bool {
+	ch := make(chan prometheus.Metric)
+	go func() {
+		HealthReportsPrunedTotal.Collect(ch)
+		close(ch)
+	}()
+	found := false
+	for m := range ch {
+		if found {
+			continue // drain
+		}
+		var out dto.Metric
+		if m.Write(&out) != nil {
+			continue
+		}
+		for _, l := range out.GetLabel() {
+			if l.GetName() == "namespace" && l.GetValue() == namespace {
+				found = true
+			}
+		}
+	}
+	return found
+}
+
+// DeleteNamespaceRetentionSeries removes every retention series of a
+// namespace that no longer exists, its pruned counters included, so a
+// cluster that churns namespaces does not accumulate series without bound.
+func DeleteNamespaceRetentionSeries(namespace string) {
+	HealthReportsRetained.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
+	HealthReportsPrunedTotal.DeletePartialMatch(prometheus.Labels{"namespace": namespace})
 }

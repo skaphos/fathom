@@ -345,3 +345,40 @@ func TestWarnErrorDoesNotPanic(t *testing.T) {
 	}()
 	warnError(os.ErrNotExist)
 }
+
+func TestNewestUpgradeStop(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, raw, want string
+		wantErr         bool
+	}{
+		{
+			name: "a non-stop release after the stop",
+			raw:  "floor: 0.5.0\nreleases:\n  - version: 0.6.0\n    stop: false\n  - version: 0.7.0\n    stop: true\n  - version: 0.7.1\n",
+			want: "0.7.0",
+		},
+		{
+			name: "the newest of several stops",
+			raw:  "floor: 0.5.0\nreleases:\n  - version: 0.7.0\n    stop: true\n  - version: 0.8.0\n  - version: 0.9.0\n    stop: true\n",
+			want: "0.9.0",
+		},
+		{
+			// The Taskfile's fallback: with no stop, the newest release.
+			name: "no stop",
+			raw:  "floor: 0.5.0\nreleases:\n  - version: 0.6.0\n  - version: 0.6.1\n",
+			want: "0.6.1",
+		},
+		{name: "no release", raw: "floor: 0.5.0\nreleases: []\n", wantErr: true},
+		{name: "malformed", raw: "releases: [", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := NewestUpgradeStop([]byte(tt.raw))
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Errorf("NewestUpgradeStop = %q, %v; want %q (error %v)", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}

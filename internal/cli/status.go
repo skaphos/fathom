@@ -16,6 +16,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/spf13/cobra"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -61,7 +62,8 @@ this fathomctl's.
 It is read-only and needs only: list Deployments across namespaces (to find
 the operator), get/list Secrets in the operator's namespace and the -n
 namespace (Helm release records) and get/list CRDs — no cluster-wide Secret
-access.
+access. While a check kind's CRD still serves v1alpha1 it also lists that
+kind's objects, to size the removal the upgrade will make.
 
 Exit codes: 0 when Fathom is installed and current, or not installed at all;
 1 when the operator is not Available, a CRD is outdated, newer or missing, the
@@ -158,18 +160,34 @@ func crdStatuses(ctx context.Context, c client.Client, operator string) ([]crdSt
 	if err != nil {
 		return nil, err
 	}
-	plans, err := planCRDs(ctx, c, targets)
+	plans, err := planCRDs(ctx, c, targets, withoutInventory)
 	if err != nil {
 		return nil, err
 	}
 	opV, opErr := semver.NewVersion(operator)
 	cliV, _ := normalizeChartVersion(clientVersion())
+	// A CLI older than the operator cannot judge which versions the
+	// operator's release serves: a newer release may serve one this CLI's
+	// CRDs have never heard of.
+	cliOlder := cliV != "" && opErr == nil && semver.MustParse(cliV).LessThan(opV)
 	var out []crdStatus
 	for _, p := range plans {
 		s := crdStatus{Name: p.Name, Scope: p.Scope, RecordedVersion: p.RecordedVersion}
+		extra := extraServedVersions(p.live, p.target)
 		switch {
 		case p.Action == crdAdd:
 			s.State = crdMissing
+		case p.Action == crdReplace:
+			s.State = crdOutdated
+			s.Reason = fmt.Sprintf("serves %s; run fathomctl export, then fathomctl upgrade", p.FromVersion)
+		case len(extra) > 0 && !cliOlder:
+			// The replace action only sees a dropped *stored* version. A
+			// promoted CRD can still serve v1alpha1 next to v1 while storing
+			// only v1, under a matching release annotation; judged by the
+			// annotation alone it would read current while alpha stays
+			// available. An in-place update removes the served version.
+			s.State = crdOutdated
+			s.Reason = fmt.Sprintf("still serves %s, which %s no longer serves; run fathomctl upgrade", strings.Join(extra, ","), cliRelease(cliV))
 		case p.RecordedVersion != "" && opErr == nil:
 			recV, err := semver.NewVersion(p.RecordedVersion)
 			switch {
@@ -199,6 +217,35 @@ func crdStatuses(ctx context.Context, c client.Client, operator string) ([]crdSt
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// extraServedVersions lists the versions the live CRD serves that the target
+// does not serve.
+func extraServedVersions(live, target *apiextensionsv1.CustomResourceDefinition) []string {
+	if live == nil || target == nil {
+		return nil
+	}
+	served := map[string]bool{}
+	for _, v := range target.Spec.Versions {
+		if v.Served {
+			served[v.Name] = true
+		}
+	}
+	var extra []string
+	for _, v := range live.Spec.Versions {
+		if v.Served && !served[v.Name] {
+			extra = append(extra, v.Name)
+		}
+	}
+	return extra
+}
+
+// cliRelease names this CLI's release in a status reason.
+func cliRelease(cliV string) string {
+	if cliV == "" {
+		return "this fathomctl's release"
+	}
+	return "v" + cliV
 }
 
 // statusUpgradePath describes how to get from the installed version to this
