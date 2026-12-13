@@ -49,6 +49,13 @@ const (
 	// namespace whose checks went while the operator was down drains in bounded
 	// passes instead of one startup burst (contracts/retention.md).
 	retentionWriteBudget = 50
+	// retentionReadBudget bounds the uncached GETs per reconcile (confirming a
+	// check is gone, re-reading a live check's status before the cap takes one
+	// of its reports), failed ones included, so a namespace with many checks
+	// cannot turn an API outage into an unbounded burst of reads or hold the
+	// worker. Work a pass could not confirm waits for the next pass, a
+	// second later, and is never treated as confirmed in the meantime.
+	retentionReadBudget = 50
 	// retentionResync is how often a namespace is swept without a trigger, so
 	// a check deleted while the operator was down is still noticed and its
 	// orphans still expire.
@@ -99,6 +106,22 @@ func (r *HealthReportRetentionReconciler) now() time.Time {
 	return time.Now()
 }
 
+// readBudget counts down a pass's uncached reads; short records that some
+// work went unconfirmed because the budget ran out.
+type readBudget struct {
+	left  int
+	short bool
+}
+
+func (b *readBudget) take() bool {
+	if b.left <= 0 {
+		b.short = true
+		return false
+	}
+	b.left--
+	return true
+}
+
 // reportSource is the identity a report carries in its labels.
 type reportSource struct {
 	kind, name, uid string
@@ -129,6 +152,8 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{}, nil
 	}
 
+	reads := &readBudget{left: retentionReadBudget}
+
 	// Orphans: reports whose check (same kind, name and UID) no longer exists.
 	alive := map[reportSource]bool{}
 	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
@@ -152,7 +177,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		if !known {
 			var latest string
 			var err error
-			if live, latest, err = r.checkExists(ctx, namespace, src); err != nil {
+			if live, latest, err = r.checkExists(ctx, namespace, src, reads); err != nil {
 				return ctrl.Result{}, err
 			}
 			alive[src] = live
@@ -291,6 +316,10 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		if ok, seen := confirmed[src]; seen {
 			return ok
 		}
+		if !reads.take() {
+			confirmed[src] = false // unconfirmed: its reports wait for the next pass
+			return false
+		}
 		_, latest, err := r.sourceMatches(ctx, r.apiReader(), namespace, src)
 		if err != nil {
 			failures = append(failures, err)
@@ -386,7 +415,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	if len(failures) > 0 {
 		return ctrl.Result{}, fmt.Errorf("%d retention write(s) in %s failed: %w", len(failures), namespace, errors.Join(failures...))
 	}
-	if budget == 0 {
+	if budget == 0 || reads.short {
 		return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 	}
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
@@ -459,13 +488,18 @@ func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fat
 // it. A kind this operator does not write reports for is treated as alive, so
 // foreign reports are never pruned. A cached "gone" is only a hint: it is
 // confirmed through APIReader before the report is called an orphan.
-func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource) (bool, string, error) {
+// With the pass's read budget spent, an unconfirmed "gone" counts as alive
+// for this pass: the report is neither stamped nor deleted on a guess.
+func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource, reads *readBudget) (bool, string, error) {
 	if !reportWritingKind(src.kind) {
 		return true, "", nil
 	}
 	live, latest, err := r.sourceMatches(ctx, r.Client, namespace, src)
 	if err != nil || live {
 		return live, latest, err
+	}
+	if !reads.take() {
+		return true, "", nil
 	}
 	// Uncached on purpose — see APIReader. A lagging cache's "gone" is the
 	// answer that would cost history, so the API server has the last word.

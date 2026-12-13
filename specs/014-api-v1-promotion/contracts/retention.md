@@ -45,7 +45,11 @@ of that kind are deleted with reason `cap`. "Oldest" orders by
 ## Bounded work
 
 Each pass attempts at most 50 writes (stamps and deletes, refused attempts
-included) and requeues after one second if work remains. A report the API server refuses to write is
+included) and at most 50 uncached reads (confirming a check is gone,
+re-reading a live check's status before capping its reports, failed reads
+included), and requeues after one second if work remains. A report whose
+check could not be confirmed gone within the read budget is left alone
+until a later pass confirms it. A report the API server refuses to write is
 reported and retried with backoff without blocking the rest of the pass. The
 cap never removes the report a live check's `status.lastReportName` names,
 nor a live check's newest report (created, its name not yet published to

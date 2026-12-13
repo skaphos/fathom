@@ -353,6 +353,44 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.ToFloat64(metrics.HealthReportsRetained.WithLabelValues(ns, "AddonCheck"))).To(Equal(1.0), "only the kept orphan is retained")
 	})
 
+	It("bounds the uncached status re-reads per pass, failed ones included", func() {
+		sources := retentionReadBudget + 1
+		var objs []client.Object
+		for i := range sources {
+			check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("c-%03d", i), Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+			create(check)
+			objs = append(objs,
+				newReport(fmt.Sprintf("c-%03d-old", i), "AddonCheck", check.Name, string(check.UID), now.Add(-2*time.Hour)),
+				newReport(fmt.Sprintf("c-%03d-new", i), "AddonCheck", check.Name, string(check.UID), now.Add(-time.Hour)),
+			)
+		}
+		create(objs...)
+		// Every check has a cap victim (its older report), and the API server
+		// refuses every uncached read.
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, fail: true}
+		r.CapPerKind = sources
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(HaveOccurred(), "the refused reads are reported")
+		Expect(reads).To(Equal(retentionReadBudget), "an outage cannot drive unbounded reads per pass")
+		Expect(names()).To(HaveLen(2*sources), "and nothing unconfirmed was capped")
+	})
+
+	It("bounds the uncached orphan confirmations per pass and continues shortly after", func() {
+		var objs []client.Object
+		for i := range retentionReadBudget + 1 {
+			report := newReport(fmt.Sprintf("g-%03d", i), "AddonCheck", fmt.Sprintf("gone-%03d", i), "gone-uid", now)
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-time.Hour).Format(time.RFC3339)}
+			objs = append(objs, report)
+		}
+		create(objs...)
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads}
+		res := reconcile()
+		Expect(reads).To(Equal(retentionReadBudget), "one confirmation per gone check, up to the budget")
+		Expect(res.RequeueAfter).To(Equal(retentionContinueAfter), "the unconfirmed rest is picked up a second later")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -610,4 +648,20 @@ func (c *snapshotClient) List(ctx context.Context, list client.ObjectList, opts 
 	}
 	c.snapshot.DeepCopyInto(reports)
 	return nil
+}
+
+// countingReader counts uncached reads and, with fail set, refuses them all,
+// standing in for an API server outage.
+type countingReader struct {
+	client.Reader
+	calls *int
+	fail  bool
+}
+
+func (c countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	*c.calls++
+	if c.fail {
+		return apierrors.NewServiceUnavailable("api server unavailable")
+	}
+	return c.Reader.Get(ctx, key, obj, opts...)
 }
