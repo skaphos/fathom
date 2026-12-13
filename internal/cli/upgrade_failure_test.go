@@ -124,3 +124,41 @@ func TestUpgradeFailureAfterAReplaceDoesNotSuggestHelmRollback(t *testing.T) {
 		t.Errorf("recovery text does not point at the documented rollback:\n%v", err)
 	}
 }
+
+// A retry after a replace and a timed-out rollout finds the release and the
+// CRDs already at v0.7.0 and plans nothing, yet the revision `helm rollback`
+// would restore is still the pre-replace v0.6.0 one: the second failure must
+// keep suppressing the rollback advice the first one suppressed.
+func TestUpgradeRetryAfterAFailedReplaceDoesNotSuggestHelmRollback(t *testing.T) {
+	env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+	env.rc.operatorReady = false
+	_, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds", "--timeout", "30ms")
+	if err == nil || strings.Contains(err.Error(), "helm rollback") {
+		t.Fatalf("first failure = %v, want a failure without helm rollback advice", err)
+	}
+	_, _, err = execVerb(env.f, "upgrade", "--timeout", "30ms")
+	if err == nil {
+		t.Fatal("retry succeeded with an unavailable operator")
+	}
+	if strings.Contains(err.Error(), "helm rollback") {
+		t.Errorf("the retry's recovery text suggests helm rollback to the pre-replace revision:\n%v", err)
+	}
+	if !strings.Contains(err.Error(), "RELEASE.md") {
+		t.Errorf("the retry's recovery text does not point at the documented rollback:\n%v", err)
+	}
+}
+
+// Past the stop that replaced the CRDs, the previous revision runs against
+// them, so a failed same-version retry still offers helm rollback.
+func TestUpgradeRetryPastTheReplaceStillSuggestsHelmRollback(t *testing.T) {
+	withVersion(t, "v0.7.1", true)
+	env := upgradeEnv(t, "0.7.1", "0.7.1", nil, nil)
+	env.rc.operatorReady = false
+	if err := env.rc.writeManager(context.Background(), env.rc.releases["fathom-system/fathom"], false); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := execVerb(env.f, "upgrade", "--timeout", "30ms")
+	if err == nil || !strings.Contains(err.Error(), "helm rollback fathom -n fathom-system") {
+		t.Errorf("err = %v, want the helm rollback line", err)
+	}
+}

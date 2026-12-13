@@ -45,6 +45,11 @@ type upgradePlan struct {
 	Refusals  []refusal      `json:"refusals,omitempty"`
 	Operator  operatorChange `json:"operator"`
 	Values    map[string]any `json:"values,omitempty"`
+
+	// swapSincePrevious: a release between the previous Helm revision and
+	// this one replaces a served version, so that revision's operator may
+	// not run against the live CRDs (see previousRevisionFloor).
+	swapSincePrevious bool
 }
 
 type operatorChange struct {
@@ -163,7 +168,25 @@ func buildUpgradePlan(ctx context.Context, c client.Client, req planRequest) (*u
 		})
 	}
 	plan.CRDs = crds
+	plan.swapSincePrevious = decl.versionSwapIn(previousRevisionFloor(decl, req.from, to), to)
 	return plan, nil
+}
+
+// previousRevisionFloor is the oldest version the revision `helm rollback`
+// would restore can be at. Upgrading from an older install it is that
+// install. At the same version it is not this invocation's plan at all: a
+// retry after a replace and a timed-out rollout finds the release and CRDs
+// already at this version and plans nothing, while the revision before it is
+// still the pre-replace one. Without reading Helm history, the oldest
+// version that reaches this one directly (the last stop below it, or the
+// floor) bounds it, so the answer errs towards suppressing the rollback.
+func previousRevisionFloor(decl *upgradePathDecl, from string, to *semver.Version) *semver.Version {
+	if from != "" {
+		if v, err := semver.NewVersion(from); err == nil && v.LessThan(to) {
+			return v
+		}
+	}
+	return semver.MustParse(decl.oldestDirect(to))
 }
 
 // sanctionBase is the "from" version a CRD's findings are judged against,
@@ -374,7 +397,9 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		// The documented retry after a timed-out rollout lands here, so the
 		// operator must be Available before this reports success.
 		if err := waitManagerAvailable(ctx, f, env.c, in.Namespace, in.Release, opts.timeout); err != nil {
-			return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, false))
+			// Nothing is replaced on this run, but an earlier one may have
+			// been: the documented retry after a replace lands here.
+			return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, rollbackUnsafe(plan)))
 		}
 		if f.opts.output.structured() {
 			return encode(out, f.opts.output, plan)
@@ -404,7 +429,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 			"  inspect: helm history %s -n %s\n"+
 			"%s"+
 			"  retry:   fathomctl upgrade -n %s  # once the cause above is fixed",
-			err, version, in.Release, in.Namespace, rollbackHint(planHasReplace(plan), "if the latest revision is failed: ", in.Release, in.Namespace), in.Namespace)
+			err, version, in.Release, in.Namespace, rollbackHint(rollbackUnsafe(plan), "if the latest revision is failed: ", in.Release, in.Namespace), in.Namespace)
 	}
 	if err := waitManagerAvailable(ctx, f, env.c, in.Namespace, in.Release, opts.timeout); err != nil {
 		if opts.rollbackOnFailure {
@@ -413,7 +438,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 			}
 			return fmt.Errorf("%w\nthe operator was rolled back to the previous revision; the CRDs stay on v%s's schema", err, version)
 		}
-		return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, planHasReplace(plan)))
+		return fmt.Errorf("%w\n%s", err, upgradeRecovery(ctx, env.c, in, opts, rollbackUnsafe(plan)))
 	}
 	if f.opts.output.structured() {
 		return encode(out, f.opts.output, plan)
@@ -442,6 +467,13 @@ func rollbackHint(replaced bool, label, release, namespace string) string {
 		return "  roll back: no previous revision can run against the replaced CRDs; follow RELEASE.md \"v1 API migration\" (Rollback)\n"
 	}
 	return fmt.Sprintf("  %shelm rollback %s -n %s  # the operator only; CRDs stay\n", label, release, namespace)
+}
+
+// rollbackUnsafe reports whether `helm rollback` may restore an operator
+// that cannot run against the live CRDs: this plan replaces CRDs, or a
+// release since the previous revision replaced a served version.
+func rollbackUnsafe(plan *upgradePlan) bool {
+	return planHasReplace(plan) || plan.swapSincePrevious
 }
 
 func planHasReplace(plan *upgradePlan) bool {

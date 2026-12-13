@@ -185,6 +185,23 @@ func (d *upgradePathDecl) sanctionedBy(crd, path, check string, from, to *semver
 	return nil, ""
 }
 
+// versionSwapIn reports whether a release with from < version <= to
+// sanctions a served-version replacement ("*"): across it, the older
+// release's operator cannot run against the newer CRDs.
+func (d *upgradePathDecl) versionSwapIn(from, to *semver.Version) bool {
+	for _, e := range d.Releases {
+		if !e.version.GreaterThan(from) || e.version.GreaterThan(to) {
+			continue
+		}
+		for _, s := range e.Sanctioned {
+			if s.Path == "*" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func prefixV(vs []string) []string {
 	out := make([]string, len(vs))
 	for i, v := range vs {
