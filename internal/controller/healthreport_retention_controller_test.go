@@ -490,6 +490,66 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("flaky-old", "flaky-new"), "nor does a zero window take them")
 	})
 
+	It("re-reads a readable check's status even when a budget's worth of others keep failing", func() {
+		var objs []client.Object
+		newCheck := func(name string) {
+			check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+			create(check)
+			objs = append(objs,
+				newReport(name+"-old", "AddonCheck", name, string(check.UID), now.Add(-2*time.Hour)),
+				newReport(name+"-new", "AddonCheck", name, string(check.UID), now.Add(-time.Hour)),
+			)
+		}
+		// The failing checks' victims are the oldest, so the cap reaches them first.
+		for i := range retentionReadBudget {
+			newCheck(fmt.Sprintf("bad-%03d", i))
+		}
+		newCheck("good")
+		create(objs...)
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, failPrefix: "bad-"}
+		r.CapPerKind = retentionReadBudget + 1
+
+		for pass := range 3 {
+			reads = 0
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+			Expect(err).To(HaveOccurred(), "the failing reads are reported")
+			Expect(reads).To(BeNumerically("<=", retentionReadBudget), "pass %d stays within the read budget", pass)
+		}
+		Expect(names()).NotTo(ContainElement("good-old"), "the readable check's victim went once the failing ones were deferred")
+		Expect(names()).To(HaveLen(2*retentionReadBudget+1), "and no unreadable check lost a report")
+	})
+
+	It("rotates the leftover reads among deferred checks so a recovered one is reached", func() {
+		var objs []client.Object
+		newCheck := func(name string) {
+			check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+			create(check)
+			objs = append(objs,
+				newReport(name+"-old", "AddonCheck", name, string(check.UID), now.Add(-2*time.Hour)),
+				newReport(name+"-new", "AddonCheck", name, string(check.UID), now.Add(-time.Hour)),
+			)
+		}
+		// More failing checks than one pass can retry; "bad-z" sorts and ages last.
+		for i := range retentionReadBudget + 10 {
+			newCheck(fmt.Sprintf("bad-%03d", i))
+		}
+		newCheck("bad-z")
+		create(objs...)
+		reads := 0
+		r.CapPerKind = retentionReadBudget + 11
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, failPrefix: "bad-"}
+		for range 2 {
+			_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		}
+		Expect(names()).To(ContainElement("bad-z-old"))
+
+		// "bad-z" recovers; every check is deferred by now.
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads, failPrefix: "bad-0"}
+		_, _ = r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(names()).NotTo(ContainElement("bad-z-old"), "the retries resumed where the last pass stopped and reached it")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -758,13 +818,14 @@ func (c *snapshotClient) List(ctx context.Context, list client.ObjectList, opts 
 // standing in for an API server outage.
 type countingReader struct {
 	client.Reader
-	calls *int
-	fail  bool
+	calls      *int
+	fail       bool
+	failPrefix string // refuse only reads of objects whose name starts with this
 }
 
 func (c countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	*c.calls++
-	if c.fail {
+	if c.fail || (c.failPrefix != "" && strings.HasPrefix(key.Name, c.failPrefix)) {
 		return apierrors.NewServiceUnavailable("api server unavailable")
 	}
 	return c.Reader.Get(ctx, key, obj, opts...)

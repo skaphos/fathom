@@ -51,7 +51,10 @@ included), and requeues after one second if work remains and the pass made
 progress (a deletion, a stamp or a successful read), after a minute if it
 made none. A report whose check could not be confirmed gone within the read
 budget is left alone until a later pass, which starts where this one
-stopped, confirms it; a report already stamped needs no confirmation. A report the API server refuses to write is
+stopped, confirms it; a report already stamped needs no confirmation. A
+live check whose status re-read fails is deferred: later passes re-read
+readable checks first and retry deferred ones with the reads left over, in
+rotation, so failing checks never starve a readable one. A report the API server refuses to write is
 reported and retried with backoff without blocking the rest of the pass. The
 cap never removes the report a live check's `status.lastReportName` names,
 nor a live check's newest report (created, its name not yet published to
