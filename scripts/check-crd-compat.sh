@@ -187,10 +187,19 @@ def served_versions(path):
         return None
     served, entries = [], 0
     name, is_served, entry_indent = None, False, None
+    seen_served, in_entry = False, False
 
     def flush():
-        if name is not None and is_served:
+        # Every entry must yield both keys. One that does not is a layout this
+        # walk cannot read (a flow-style `- {name: ..., served: ...}` entry,
+        # say), and dropping it would compare a partial version set.
+        if not in_entry:
+            return True
+        if name is None or not seen_served:
+            return False
+        if is_served:
             served.append(name)
+        return True
 
     for line in lines[start:]:
         stripped = line.strip()
@@ -202,11 +211,15 @@ def served_versions(path):
             if not is_item or indent < vindent:
                 break
             entry_indent = indent
+        if indent == entry_indent and stripped == "-":
+            return None  # a standalone-dash entry: unsupported, fail closed
         if indent < entry_indent or (indent == entry_indent and not is_item):
             break  # left the versions block
         if is_item and indent == entry_indent:
-            flush()
+            if not flush():
+                return None
             name, is_served, entries = None, False, entries + 1
+            seen_served, in_entry = False, True
             stripped, indent = stripped[2:].strip(), entry_indent + 2
         if indent == entry_indent + 2 and ":" in stripped:
             key, _, value = stripped.partition(":")
@@ -219,8 +232,9 @@ def served_versions(path):
             elif key == "served":
                 if value not in ("true", "false"):
                     return None
-                is_served = value == "true"
-    flush()
+                is_served, seen_served = value == "true", True
+    if not flush():
+        return None
     return served if entries and served else None
 
 

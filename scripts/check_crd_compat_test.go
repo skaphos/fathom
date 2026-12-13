@@ -107,6 +107,37 @@ func TestCompatGateRefusesAnUnrecognisedServedValue(t *testing.T) {
 	}
 }
 
+// A version entry the walk cannot read must not be dropped from an otherwise
+// readable block: a block-style v1 followed by a flow-style or standalone-dash
+// v1alpha1 used to parse as just [v1], so a v1-only target passed the removal
+// check. The gate must refuse to judge such a baseline instead.
+func TestCompatGateRefusesMixedLayoutVersionEntries(t *testing.T) {
+	alpha := strings.TrimRight(fixtureCRD(baseProps), "\n") + "\n"
+	v1Only := strings.Replace(alpha, "- name: v1alpha1", "- name: v1", 1)
+	if v1Only == alpha {
+		t.Fatal("fixture no longer serves v1alpha1")
+	}
+	// A second, unserved-by-target v1alpha1 entry, schema and all, so crdify
+	// can compare the CRDs and only the served-version walk is under test.
+	entry := strings.Replace(alpha[strings.Index(alpha, "    - name: v1alpha1"):], "storage: true", "storage: false", 1)
+	cases := map[string]string{
+		"flow-style entry":       `    - {"name": "v1alpha1", "served": true, "storage": false, "schema": {"openAPIV3Schema": {"type": "object"}}}` + "\n",
+		"standalone-dash entry":  strings.Replace(entry, "    - name: v1alpha1\n", "    -\n      name: v1alpha1\n", 1),
+		"entry without a served": strings.Replace(entry, "      served: true\n", "", 1),
+	}
+	for name, extra := range cases {
+		if extra == entry {
+			t.Fatalf("%s: fixture rewrite did not apply", name)
+		}
+		t.Run(name, func(t *testing.T) {
+			ok, out := runCRDCompat(t, writeFixture(t, v1Only+extra, v1Only, ""))
+			if ok || !strings.Contains(out, "cannot read the served versions") {
+				t.Fatalf("ok = %v, want a refusal naming the unreadable versions:\n%s", ok, out)
+			}
+		})
+	}
+}
+
 // A CRD whose served versions cannot be read is refused, never judged as
 // serving none: an unreadable layout must not become a silent pass.
 func TestCompatGateRefusesACRDWhoseVersionsItCannotRead(t *testing.T) {
