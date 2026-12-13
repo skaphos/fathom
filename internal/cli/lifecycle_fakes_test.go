@@ -22,10 +22,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -372,6 +375,18 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 						return err
 					}
 				}
+				// The fake client checks only a resourceVersion
+				// precondition; play the API server for a UID one.
+				do := &client.DeleteOptions{}
+				do.ApplyOptions(opts)
+				if do.Preconditions != nil && do.Preconditions.UID != nil {
+					current := obj.DeepCopyObject().(client.Object)
+					if err := c.Get(ctx, client.ObjectKeyFromObject(obj), current); err == nil && current.GetUID() != *do.Preconditions.UID {
+						gvk, _ := apiutil.GVKForObject(obj, c.Scheme())
+						return apierrors.NewConflict(schema.GroupResource{Group: gvk.Group, Resource: strings.ToLower(gvk.Kind) + "s"}, obj.GetName(),
+							fmt.Errorf("Precondition failed: UID in precondition: %s, UID in object meta: %s", *do.Preconditions.UID, current.GetUID()))
+					}
+				}
 				logWrite("delete", obj)
 				return c.Delete(ctx, obj, opts...)
 			},
@@ -416,6 +431,8 @@ func liveCRDs(t *testing.T, version string, mutate func(*apiextensionsv1.CustomR
 	var out []client.Object
 	for _, crd := range targets {
 		live := crd.DeepCopy()
+		// The API server gives every object a UID; the fake client does not.
+		live.UID = types.UID("uid-" + live.Name)
 		if version != "" {
 			live.Annotations = withAnnotation(live.Annotations, crdVersionAnnotation, version)
 		}
