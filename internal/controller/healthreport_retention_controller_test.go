@@ -313,6 +313,46 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(HaveEach(HavePrefix("expired-")))
 	})
 
+	It("counts a finalizer-held report as pruned once, by the pass that deleted it", func() {
+		r.Window = 0
+		held := newReport("held", "AddonCheck", "gone", "gone-uid", now)
+		held.Finalizers = []string{"example.com/hold"}
+		create(held)
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Patch(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "held", Namespace: ns}},
+				client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`))))).To(Succeed())
+		})
+
+		reconcile()
+		Expect(names()).To(ContainElement("held"), "the finalizer keeps it listable")
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(Equal(1.0))
+		Eventually(recorder.Events).Should(Receive(ContainSubstring("ReportsPruned")))
+
+		reconcile()
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(Equal(1.0), "the second pass deleted nothing")
+		Expect(recorder.Events).NotTo(Receive(), "and records no Event")
+		Expect(testutil.ToFloat64(metrics.HealthReportsRetained.WithLabelValues(ns, "AddonCheck"))).To(BeZero(), "a report being deleted is not retained")
+	})
+
+	It("counts a report already being deleted as gone for the cap", func() {
+		r.CapPerKind = 1
+		held := newReport("held", "AddonCheck", "gone", "gone-uid", now.Add(-2*time.Hour))
+		held.Finalizers = []string{"example.com/hold"}
+		create(held)
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Patch(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "held", Namespace: ns}},
+				client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"finalizers":null}}`))))).To(Succeed())
+		})
+		Expect(k8sClient.Delete(ctx, held)).To(Succeed())
+		create(newReport("keep", "AddonCheck", "gone", "gone-uid", now.Add(-time.Hour)))
+
+		reconcile()
+		Expect(names()).To(ConsistOf("held", "keep"), "one report on its way out and one kept: the kind is at its cap")
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "cap"))).To(BeZero())
+		Expect(recorder.Events).NotTo(Receive())
+		Expect(testutil.ToFloat64(metrics.HealthReportsRetained.WithLabelValues(ns, "AddonCheck"))).To(Equal(1.0), "only the kept orphan is retained")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}

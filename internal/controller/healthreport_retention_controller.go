@@ -140,6 +140,14 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		if src.kind == "" || src.name == "" {
 			continue // not a report this operator wrote; never touched
 		}
+		if report.DeletionTimestamp != nil {
+			// Already being deleted (a finalizer holds it): it is on its way
+			// out, so it is neither an orphan to expire again nor retained,
+			// and the cap counts it as gone. Deleting it again would succeed
+			// and count it as pruned on every pass until the finalizer goes;
+			// it was counted once, by the pass whose delete succeeded.
+			continue
+		}
 		live, known := alive[src]
 		if !known {
 			var latest string
@@ -261,7 +269,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	byKind := map[string][]*fathomv1.HealthReport{}
 	for i := range list.Items {
 		report := &list.Items[i]
-		if deleted[report.UID] {
+		if deleted[report.UID] || report.DeletionTimestamp != nil {
 			continue
 		}
 		kind := report.Labels[fathomv1.LabelHealthReportSourceKind]
