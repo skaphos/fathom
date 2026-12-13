@@ -40,8 +40,8 @@ fathomctl status                      # CRDs current; exit 0
 ## 4. Uninstall leaves no workloads, keeps data
 
 ```sh
-kubectl apply -f config/samples/fathom_v1alpha1_nodecertificatecheck.yaml
-kubectl apply -f config/samples/fathom_v1alpha1_dnscheck.yaml
+kubectl apply -f config/samples/fathom_v1_nodecertificatecheck.yaml
+kubectl apply -f config/samples/fathom_v1_dnscheck.yaml
 fathomctl uninstall
 kubectl get ds,pod,sa,netpol,role,rolebinding,cm -A -l fathom.skaphos.io/managed-by=fathom  # none
 kubectl get validatingadmissionpolicy fathom-node-report-authenticity                          # NotFound
