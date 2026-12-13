@@ -119,13 +119,13 @@ var _ = Describe("v1 API contract", func() {
 		It("rejects a foreign group", func() {
 			err := k8sClient.Create(ctx, newHC("v1-contract-foreign", "example.com/v1"))
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(`supported values: "fathom.skaphos.io/v1"`))
+			Expect(err.Error()).To(ContainSubstring(`supported values: "", "fathom.skaphos.io/v1"`))
 		})
 
 		It("rejects the retired alpha version", func() {
 			err := k8sClient.Create(ctx, newHC("v1-contract-alpha", "fathom.skaphos.io/v1alpha1"))
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(`supported values: "fathom.skaphos.io/v1"`))
+			Expect(err.Error()).To(ContainSubstring(`supported values: "", "fathom.skaphos.io/v1"`))
 		})
 
 		It("accepts v1 explicitly and when left empty", func() {

@@ -13,13 +13,14 @@ import (
 // (AddonCheck, DNSCheck, NodeCertificateCheck, or NodeHealthCheck) whose status
 // a HealthCheck mirrors and surfaces for ClusterHealth aggregation.
 type CheckTargetRef struct {
-	// APIVersion of the target check resource. When empty, defaults to
-	// fathom.skaphos.io/v1, which is also the only accepted value: every
-	// kind a HealthCheck can target is served at v1, and a foreign group or
-	// version is rejected at admission rather than silently mirrored.
+	// APIVersion of the target check resource. When empty (omitted or an
+	// explicit ""), defaults to fathom.skaphos.io/v1, which is also the only
+	// accepted non-empty value: every kind a HealthCheck can target is served
+	// at v1, and a foreign group or version is rejected at admission rather
+	// than silently mirrored.
 	// +optional
 	// +kubebuilder:validation:MaxLength=317
-	// +kubebuilder:validation:Enum=fathom.skaphos.io/v1
+	// +kubebuilder:validation:Enum="";fathom.skaphos.io/v1
 	APIVersion string `json:"apiVersion,omitempty"`
 
 	// Kind of the target check resource: AddonCheck, DNSCheck,

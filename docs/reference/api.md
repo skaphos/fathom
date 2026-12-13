@@ -320,7 +320,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `apiVersion` _string_ | APIVersion of the target check resource. When empty, defaults to<br />fathom.skaphos.io/v1, which is also the only accepted value: every<br />kind a HealthCheck can target is served at v1, and a foreign group or<br />version is rejected at admission rather than silently mirrored. |  | Enum: [fathom.skaphos.io/v1] <br />MaxLength: 317 <br />Optional: \{\} <br /> |
+| `apiVersion` _string_ | APIVersion of the target check resource. When empty (omitted or an<br />explicit ""), defaults to fathom.skaphos.io/v1, which is also the only<br />accepted non-empty value: every kind a HealthCheck can target is served<br />at v1, and a foreign group or version is rejected at admission rather<br />than silently mirrored. |  | Enum: [ fathom.skaphos.io/v1] <br />MaxLength: 317 <br />Optional: \{\} <br /> |
 | `kind` _string_ | Kind of the target check resource: AddonCheck, DNSCheck,<br />NodeCertificateCheck, or NodeHealthCheck. |  | MaxLength: 63 <br />MinLength: 1 <br /> |
 | `name` _string_ | Name of the target check resource. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
 | `namespace` _string_ | Namespace of the target check resource. When empty, the HealthCheck's<br />own namespace is used. |  | MaxLength: 253 <br />Optional: \{\} <br /> |

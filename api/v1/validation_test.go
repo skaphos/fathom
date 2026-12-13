@@ -221,9 +221,15 @@ func TestGeneratedHealthCheckTargetAPIVersionContract(t *testing.T) {
 	// v1 admits exactly its own group version (FR-009, spec 014): every kind a
 	// HealthCheck can target is served at v1, so a foreign group or the
 	// retired alpha version is rejected at admission rather than mirrored.
-	// Widening this enum later (a v2) is a compatible change.
-	if len(apiVersion.Enum) != 1 || string(apiVersion.Enum[0].Raw) != `"fathom.skaphos.io/v1"` {
-		t.Fatalf("checkRef.apiVersion enum = %v, want exactly fathom.skaphos.io/v1", apiVersion.Enum)
+	// The empty string is also admitted because the contract says an empty
+	// value selects fathom.skaphos.io/v1, and an unstructured client can send
+	// "" explicitly. Widening this enum later (a v2) is a compatible change.
+	var got []string
+	for _, v := range apiVersion.Enum {
+		got = append(got, string(v.Raw))
+	}
+	if len(got) != 2 || got[0] != `""` || got[1] != `"fathom.skaphos.io/v1"` {
+		t.Fatalf("checkRef.apiVersion enum = %v, want exactly [\"\" fathom.skaphos.io/v1]", got)
 	}
 
 	foundImmutable := false

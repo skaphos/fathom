@@ -65,11 +65,13 @@ spec:
                 properties:
                   apiVersion:
                     description: |-
-                      APIVersion of the target check resource. When empty, defaults to
-                      fathom.skaphos.io/v1, which is also the only accepted value: every
-                      kind a HealthCheck can target is served at v1, and a foreign group or
-                      version is rejected at admission rather than silently mirrored.
+                      APIVersion of the target check resource. When empty (omitted or an
+                      explicit ""), defaults to fathom.skaphos.io/v1, which is also the only
+                      accepted non-empty value: every kind a HealthCheck can target is served
+                      at v1, and a foreign group or version is rejected at admission rather
+                      than silently mirrored.
                     enum:
+                    - ""
                     - fathom.skaphos.io/v1
                     maxLength: 317
                     type: string

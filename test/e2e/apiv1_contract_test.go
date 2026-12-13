@@ -110,7 +110,7 @@ spec:
     name: target
 `, ns, apiVersion))
 			Expect(err).To(HaveOccurred(), apiVersion)
-			Expect(out).To(ContainSubstring(`supported values: "fathom.skaphos.io/v1"`), apiVersion)
+			Expect(out).To(ContainSubstring(`supported values: "", "fathom.skaphos.io/v1"`), apiVersion)
 		}
 	})
 
