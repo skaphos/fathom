@@ -213,7 +213,7 @@ func oldestRecordedVersion(ctx context.Context, c client.Client) string {
 	if err != nil {
 		return ""
 	}
-	plans, err := planCRDs(ctx, c, targets)
+	plans, err := planCRDs(ctx, c, targets, withoutInventory)
 	if err != nil {
 		return ""
 	}

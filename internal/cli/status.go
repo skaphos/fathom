@@ -160,7 +160,7 @@ func crdStatuses(ctx context.Context, c client.Client, operator string) ([]crdSt
 	if err != nil {
 		return nil, err
 	}
-	plans, err := planCRDs(ctx, c, targets)
+	plans, err := planCRDs(ctx, c, targets, withoutInventory)
 	if err != nil {
 		return nil, err
 	}
