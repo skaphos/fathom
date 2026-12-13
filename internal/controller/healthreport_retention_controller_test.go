@@ -269,6 +269,23 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "DNSCheck", "cap"))).To(Equal(1.0))
 	})
 
+	It("keeps capping when every stamp is refused", func() {
+		// A policy that refuses patches but allows deletes, and more unstamped
+		// orphans than one pass's budget: stamps must not starve the cap.
+		r.Client = refusingClient{Client: k8sClient, all: true, patchOnly: true}
+		r.CapPerKind = retentionWriteBudget + 4
+		var objs []client.Object
+		for i := 0; i < retentionWriteBudget+5; i++ {
+			objs = append(objs, newReport(fmt.Sprintf("p-%03d", i), "AddonCheck", "gone", "gone-uid", now.Add(-time.Duration(i)*time.Minute)))
+		}
+		create(objs...)
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: ns}})
+		Expect(err).To(MatchError(ContainSubstring("stamp")), "the refused stamps are still reported")
+		Expect(names()).To(HaveLen(retentionWriteBudget+4), "the kind is back at its cap")
+		Expect(names()).NotTo(ContainElement(fmt.Sprintf("p-%03d", retentionWriteBudget+4)), "the oldest report went")
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "cap"))).To(Equal(1.0))
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -349,9 +366,10 @@ var _ = Describe("HealthReport retention", func() {
 // an admission policy or RBAC gap that affects a single object.
 type refusingClient struct {
 	client.Client
-	name  string
-	all   bool // refuse every report, not just name
-	calls *int // writes attempted, refused or not
+	name      string
+	all       bool // refuse every report, not just name
+	patchOnly bool // refuse only patches (stamps); deletes go through
+	calls     *int // writes attempted, refused or not
 }
 
 func (c refusingClient) refuses(obj client.Object) bool {
@@ -369,7 +387,7 @@ func (c refusingClient) Patch(ctx context.Context, obj client.Object, patch clie
 }
 
 func (c refusingClient) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
-	if c.refuses(obj) {
+	if c.refuses(obj) && !c.patchOnly {
 		return apierrors.NewForbidden(schema.GroupResource{Group: "fathom.skaphos.io", Resource: "healthreports"}, c.name, errors.New("denied by policy"))
 	}
 	return c.Client.Delete(ctx, obj, opts...)

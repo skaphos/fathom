@@ -183,33 +183,39 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return true
 	}
 
-	// Window: stamp the first observation, expire the old ones, and remember
-	// how soon the earliest survivor is due so the next pass is not left to
-	// the hourly resync or to unrelated report traffic in the namespace.
+	// Deletions come before stamps. A stamp only starts a clock, while the
+	// window's expiries and the cap are what bound the namespace; if stamps
+	// spent the budget first, a policy that refuses patches but allows deletes
+	// would exhaust every pass on the same refused stamps (50 unstamped
+	// orphans suffice) and the cap would never run. In this order a policy
+	// that refuses deletes instead starves stamps, which only postpones
+	// deletion: the safe direction.
+
+	// Window: expire the old orphans, set the unstamped aside for the stamp
+	// phase, and remember how soon the earliest survivor is due so the next
+	// pass is not left to the hourly resync or to unrelated report traffic in
+	// the namespace.
 	var nextExpiry time.Duration
+	var unstamped []*fathomv1.HealthReport
 	for _, report := range orphans {
-		if budget == 0 {
-			break
-		}
 		if r.Window <= 0 {
-			remove(report, pruneReasonWindow)
+			if budget > 0 {
+				remove(report, pruneReasonWindow)
+			}
 			continue
 		}
 		deletedAt, ok := orphanedAt(report)
 		if !ok {
-			budget--
-			if err := r.stamp(ctx, report, now); err != nil {
-				failures = append(failures, err)
-				continue
-			}
-			nextExpiry = soonerExpiry(nextExpiry, r.Window)
+			unstamped = append(unstamped, report)
 			continue
 		}
 		if remaining := r.Window - now.Sub(deletedAt); remaining > 0 {
 			nextExpiry = soonerExpiry(nextExpiry, remaining)
 			continue
 		}
-		remove(report, pruneReasonWindow)
+		if budget > 0 {
+			remove(report, pruneReasonWindow)
+		}
 	}
 
 	// Cap: per kind, oldest first, live and orphaned alike — except the report
@@ -253,6 +259,23 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 				}
 			}
 		}
+	}
+
+	// Stamp: record the first observation of each orphan the cap left behind,
+	// with whatever budget the deletions did not spend.
+	for _, report := range unstamped {
+		if budget == 0 {
+			break
+		}
+		if deleted[report.UID] {
+			continue // capped away this pass; nothing left to stamp
+		}
+		budget--
+		if err := r.stamp(ctx, report, now); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		nextExpiry = soonerExpiry(nextExpiry, r.Window)
 	}
 
 	// Observability: what is retained now, what went, and why.
