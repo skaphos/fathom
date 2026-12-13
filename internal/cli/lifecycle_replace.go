@@ -128,13 +128,30 @@ func inventoryAckLine(p *crdPlan, s *sanctionedChange, release string) string {
 // replaceCRD deletes the live CRD, waits until it is gone (its objects go
 // with it), creates the target and leaves the Established wait to the
 // caller. A CRD already gone at delete time counts as replaced.
+//
+// The delete is bound to the CRD the plan inventoried by a UID
+// precondition: consent covered that CRD and those objects. If another
+// upgrade replaced the CRD in between (and users recreated checks under
+// the new one), a delete by name alone would remove the new CRD and every
+// object in it; with the precondition the API server refuses, and the
+// upgrade aborts so a rerun plans against what is there now.
 func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, version string, timeout time.Duration) error {
+	if p.live == nil || p.live.UID == "" {
+		// Fail closed: without the inventoried identity nothing binds the
+		// delete to what was acknowledged.
+		return fmt.Errorf("CRD %s has no recorded identity from the plan; refusing to delete it", p.Name)
+	}
+	uid := p.live.UID
 	live := &apiextensionsv1.CustomResourceDefinition{}
 	live.Name = p.Name
-	if err := c.Delete(ctx, live); err != nil && !apierrors.IsNotFound(err) {
+	err := c.Delete(ctx, live, client.Preconditions{UID: &uid})
+	switch {
+	case apierrors.IsConflict(err):
+		return fmt.Errorf("CRD %s changed since the plan listed its objects (it is no longer uid %s); refusing to delete it: rerun fathomctl upgrade to plan against the current CRD: %w", p.Name, uid, err)
+	case err != nil && !apierrors.IsNotFound(err):
 		return fmt.Errorf("delete CRD %s for replacement: %w", p.Name, err)
 	}
-	err := waitBounded(ctx, f, timeout, func(ctx context.Context) (bool, error) {
+	err = waitBounded(ctx, f, timeout, func(ctx context.Context) (bool, error) {
 		err := c.Get(ctx, client.ObjectKey{Name: p.Name}, &apiextensionsv1.CustomResourceDefinition{})
 		if apierrors.IsNotFound(err) {
 			return true, nil

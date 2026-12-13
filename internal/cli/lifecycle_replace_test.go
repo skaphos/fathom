@@ -336,3 +336,50 @@ func TestUpgradeAtTheSameVersionDoesNotSanctionAPropertyWithTheSwapEntry(t *test
 		t.Errorf("refused upgrade changed the cluster: %v", w)
 	}
 }
+
+// The delete is bound to the CRD the plan inventoried. If another upgrade
+// replaced it in between and users recreated checks under the new CRD, the
+// UID precondition makes the API server refuse, and the upgrade aborts with
+// the new CRD (and its objects) intact rather than deleting them by name.
+func TestUpgradeReplaceAbortsWhenTheCRDWasReplacedConcurrently(t *testing.T) {
+	env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+	swapped := false
+	env.beforeDelete = func(obj client.Object) error {
+		crd, ok := obj.(*apiextensionsv1.CustomResourceDefinition)
+		if !ok || crd.Name != addonCheckCRD || swapped {
+			return nil
+		}
+		swapped = true
+		// A concurrent upgrade replaced the CRD after this plan was made.
+		ctx := context.Background()
+		old := &apiextensionsv1.CustomResourceDefinition{}
+		if err := env.c.Get(ctx, client.ObjectKey{Name: addonCheckCRD}, old); err != nil {
+			return err
+		}
+		if err := env.c.Delete(ctx, old); err != nil {
+			return err
+		}
+		fresh := old.DeepCopy()
+		fresh.ResourceVersion = ""
+		fresh.UID = "uid-concurrent-replacement"
+		fresh.Spec.Versions[0].Name = "v1"
+		fresh.Status.StoredVersions = []string{"v1"}
+		return env.c.Create(ctx, fresh)
+	}
+	_, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds")
+	if err == nil || !strings.Contains(err.Error(), "changed since the plan listed its objects") {
+		t.Fatalf("err = %v, want the replace to abort on a changed CRD identity", err)
+	}
+	got := &apiextensionsv1.CustomResourceDefinition{}
+	if err := env.c.Get(context.Background(), client.ObjectKey{Name: addonCheckCRD}, got); err != nil {
+		t.Fatalf("the concurrently created CRD was removed: %v", err)
+	}
+	if got.UID != "uid-concurrent-replacement" {
+		t.Errorf("live CRD uid = %q, want the concurrent replacement left in place", got.UID)
+	}
+	for _, e := range env.log.all() {
+		if strings.HasPrefix(e, "release:upgrade") {
+			t.Errorf("the release was upgraded after an aborted replace: %v", env.log.all())
+		}
+	}
+}
