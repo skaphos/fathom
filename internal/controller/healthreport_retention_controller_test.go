@@ -155,11 +155,25 @@ var _ = Describe("HealthReport retention", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: "foreign", Namespace: ns},
 			Spec:       fathomv1.HealthReportSpec{SourceRef: fathomv1.HealthReportTargetRef{Kind: "AddonCheck", Name: "x", Namespace: ns}, Result: fathomv1.HealthReportResultPass, ObservedAt: metav1.NewTime(now)},
 		}
-		create(foreign)
+		// A kind this operator does not write is alive to orphan detection, and
+		// a report without a source name is skipped by it; the cap must agree.
+		otherKind := func(name string, observed time.Time) *fathomv1.HealthReport {
+			return newReport(name, "SomeoneElsesCheck", "theirs", "their-uid", observed)
+		}
+		nameless := func(name string, observed time.Time) *fathomv1.HealthReport {
+			report := newReport(name, "AddonCheck", "x", "", observed)
+			delete(report.Labels, fathomv1.LabelHealthReportSourceName)
+			return report
+		}
+		create(foreign,
+			otherKind("other-old", now.Add(-2*time.Hour)), otherKind("other-new", now.Add(-time.Hour)),
+			nameless("nameless-old", now.Add(-2*time.Hour)), nameless("nameless-new", now.Add(-time.Hour)),
+		)
 		r.Window = 0
 		r.CapPerKind = 1
 		reconcile()
-		Expect(names()).To(ConsistOf("foreign"))
+		Expect(names()).To(ConsistOf("foreign", "other-old", "other-new", "nameless-old", "nameless-new"),
+			"neither an unknown kind nor a nameless report is counted against, or removed by, the cap")
 	})
 
 	It("deletes at most the budget per pass and continues shortly after", func() {

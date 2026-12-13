@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -195,6 +196,9 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 
 	// Cap: per kind, oldest first, live and orphaned alike — except the report
 	// a live check's status.lastReportName still names, which stays referenceable.
+	// Only the reports this operator writes are counted or capped: the same
+	// foreign reports orphan detection skips (no source name, or a kind
+	// checkExists treats as alive) are never this sweep's to delete.
 	byKind := map[string][]*fathomv1.HealthReport{}
 	for i := range list.Items {
 		report := &list.Items[i]
@@ -202,7 +206,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			continue
 		}
 		kind := report.Labels[fathomv1.LabelHealthReportSourceKind]
-		if kind == "" {
+		if !reportWritingKind(kind) || report.Labels[fathomv1.LabelHealthReportSourceName] == "" {
 			continue
 		}
 		byKind[kind] = append(byKind[kind], report)
@@ -349,8 +353,17 @@ func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, names
 	return true, latest(), nil
 }
 
+// reportWritingKinds are the check kinds this operator writes HealthReports
+// for; checkExists resolves exactly these.
+var reportWritingKinds = []string{"AddonCheck", dnsCheckKind, "NodeCertificateCheck", nodehealth.KindNodeHealthCheck}
+
+// reportWritingKind reports whether kind is one this operator writes reports for.
+func reportWritingKind(kind string) bool {
+	return slices.Contains(reportWritingKinds, kind)
+}
+
 func (r *HealthReportRetentionReconciler) observeRetained(namespace string, retained map[string]int) {
-	for _, kind := range []string{"AddonCheck", dnsCheckKind, "NodeCertificateCheck", nodehealth.KindNodeHealthCheck} {
+	for _, kind := range reportWritingKinds {
 		metrics.ObserveReportsRetained(namespace, kind, retained[kind])
 	}
 }
