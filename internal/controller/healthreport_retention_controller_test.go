@@ -379,9 +379,8 @@ var _ = Describe("HealthReport retention", func() {
 	It("bounds the uncached orphan confirmations per pass and continues shortly after", func() {
 		var objs []client.Object
 		for i := range retentionReadBudget + 1 {
-			report := newReport(fmt.Sprintf("g-%03d", i), "AddonCheck", fmt.Sprintf("gone-%03d", i), "gone-uid", now)
-			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-time.Hour).Format(time.RFC3339)}
-			objs = append(objs, report)
+			// Unstamped: a stamped report's check is already known gone.
+			objs = append(objs, newReport(fmt.Sprintf("g-%03d", i), "AddonCheck", fmt.Sprintf("gone-%03d", i), "gone-uid", now))
 		}
 		create(objs...)
 		reads := 0
@@ -389,6 +388,23 @@ var _ = Describe("HealthReport retention", func() {
 		res := reconcile()
 		Expect(reads).To(Equal(retentionReadBudget), "one confirmation per gone check, up to the budget")
 		Expect(res.RequeueAfter).To(Equal(retentionContinueAfter), "the unconfirmed rest is picked up a second later")
+	})
+
+	It("spends no uncached read on a check already confirmed gone", func() {
+		create(
+			newReport("expired", "AddonCheck", "gone-a", "uid-a", now.Add(-2*time.Hour)),
+			newReport("retained", "AddonCheck", "gone-b", "uid-b", now.Add(-time.Hour)),
+		)
+		for name, at := range map[string]time.Time{"expired": now.Add(-48 * time.Hour), "retained": now.Add(-time.Hour)} {
+			Expect(k8sClient.Patch(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}},
+				client.RawPatch(types.MergePatchType, []byte(fmt.Sprintf(`{"metadata":{"annotations":{%q:%q}}}`,
+					fathomv1.AnnotationHealthReportSourceDeletedAt, at.Format(time.RFC3339)))))).To(Succeed())
+		}
+		reads := 0
+		r.APIReader = countingReader{Reader: k8sClient, calls: &reads}
+		reconcile()
+		Expect(names()).To(ConsistOf("retained"), "the expired one went")
+		Expect(reads).To(BeZero(), "a stamp already records the confirmation")
 	})
 
 	It("spends the budget on refused writes too", func() {

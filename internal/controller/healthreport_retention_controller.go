@@ -155,7 +155,21 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	reads := &readBudget{left: retentionReadBudget}
 
 	// Orphans: reports whose check (same kind, name and UID) no longer exists.
+	// A stamp is written only once the check was confirmed gone, and a UID
+	// never comes back, so a source with a stamped report is known dead and
+	// costs no read at all: the window's expiries need no GET, and the read
+	// budget goes to checks not yet confirmed. A report without a UID label
+	// follows the name alone, which a new check can take again, so it is
+	// always checked.
 	alive := map[reportSource]bool{}
+	for i := range list.Items {
+		report := &list.Items[i]
+		if src := sourceOf(report); src.uid != "" {
+			if _, stamped := orphanedAt(report); stamped {
+				alive[src] = false
+			}
+		}
+	}
 	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
 	newest := map[reportSource][]*fathomv1.HealthReport{} // ties kept together
 	var orphans []*fathomv1.HealthReport
