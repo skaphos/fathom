@@ -329,6 +329,8 @@ type lifecycleEnv struct {
 	// afterAlphaList runs after each alpha list is served; a test can add
 	// objects once the plan has taken its inventory.
 	afterAlphaList func(kind string)
+	// beforeCreate runs before every create; an error fails the create.
+	beforeCreate func(client.Object) error
 	// beforeDelete runs before every delete; a test can race the CLI.
 	beforeDelete func(client.Object) error
 }
@@ -374,6 +376,11 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 				return c.List(ctx, list, opts...)
 			},
 			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if env.beforeCreate != nil {
+					if err := env.beforeCreate(obj); err != nil {
+						return err
+					}
+				}
 				establish(obj)
 				logWrite("create", obj)
 				return c.Create(ctx, obj, opts...)

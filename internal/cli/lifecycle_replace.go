@@ -185,34 +185,48 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 	if err != nil {
 		return err
 	}
+	// The CRD and its objects are gone from here on, whatever happens next,
+	// so record the removal before attempting the create. A kind that could
+	// not be listed is not a count of zero: the delete removed every object
+	// of it, however many there were.
+	p.Deleted = true
+	if listErr != nil {
+		p.RemovedUnknown, p.removedListErr = true, listErr.Error()
+	} else {
+		p.RemovedObjects = len(now)
+	}
 	desired := p.target.DeepCopy()
 	desired.ResourceVersion = ""
 	desired.Annotations = withAnnotation(desired.Annotations, crdVersionAnnotation, version)
 	if err := c.Create(ctx, desired, client.FieldOwner(fieldManager)); err != nil {
-		return fmt.Errorf("create CRD %s after removing its %s version: %w", p.Name, strings.Join(storedVersionsDropped(p.live, p.target), ","), err)
+		// A rerun plans the missing CRD as an add and creates it fresh.
+		return fmt.Errorf("CRD %s was deleted (%s, with its %s version) but could not be created again: %w; rerun fathomctl upgrade to create it",
+			p.Name, p.removedSummary(), strings.Join(storedVersionsDropped(p.live, p.target), ","), err)
 	}
-	// A kind that could not be listed is not a count of zero: the replace
-	// removed every object of it, however many there were.
 	p.Replaced = true
-	if listErr != nil {
-		p.RemovedUnknown, p.removedListErr = true, listErr.Error()
-		return nil
-	}
-	p.RemovedObjects = len(now)
 	return nil
 }
 
+// removedSummary is how many objects the delete removed, for summaries.
+func (p *crdPlan) removedSummary() string {
+	if p.RemovedUnknown {
+		return "removed an unknown number of objects (they could not be listed: " + p.removedListErr + ")"
+	}
+	return fmt.Sprintf("removed %d objects (listed just before the delete)", p.RemovedObjects)
+}
+
 // renderReplaced reports what each completed replace removed: after the CRDs
-// are applied, or after a later one failed. A replace never attempted is not
-// reported; the plan already listed what it would have removed.
+// are applied, or after a later one failed. A CRD deleted but not created
+// again is reported as such; a replace never attempted is not reported (the
+// plan already listed what it would have removed).
 func renderReplaced(w io.Writer, plans []crdPlan) {
 	for _, p := range plans {
 		switch {
-		case p.Action != crdReplace || !p.Replaced:
-		case p.RemovedUnknown:
-			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed an unknown number of objects (they could not be listed: %s)\n", p.Name, p.removedListErr)
+		case p.Action != crdReplace || !p.Deleted:
+		case p.Replaced:
+			_, _ = fmt.Fprintf(w, "replaced crd/%s: %s\n", p.Name, p.removedSummary())
 		default:
-			_, _ = fmt.Fprintf(w, "replaced crd/%s: removed %d objects (listed just before the delete)\n", p.Name, p.RemovedObjects)
+			_, _ = fmt.Fprintf(w, "deleted crd/%s, not recreated: %s\n", p.Name, p.removedSummary())
 		}
 	}
 }
