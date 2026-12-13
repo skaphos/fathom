@@ -828,6 +828,25 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(deletedAt("once")).To(Equal(first), "the original stamp stands; the window is not extended")
 	})
 
+	It("claims no stamp when an unrelated change makes the stamp conflict", func() {
+		r.Window = 90 * time.Second
+		create(newReport("touched", "AddonCheck", "gone", "gone-uid", now))
+		stale := &snapshotClient{Client: k8sClient}
+		Expect(stale.List(ctx, &fathomv1.HealthReportList{}, client.InNamespace(ns))).To(Succeed())
+		// Someone else annotates the report after the list: the stamp conflicts.
+		Expect(k8sClient.Patch(ctx, &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: "touched", Namespace: ns}},
+			client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"annotations":{"example.com/note":"hi"}}}`)))).To(Succeed())
+		r.Client = stale
+
+		res := reconcile()
+		Expect(deletedAt("touched")).To(BeEmpty(), "the conflicting stamp was not written")
+		Expect(res.RequeueAfter).To(Equal(retentionContinueAfter), "so the report is looked at again shortly, not one window later")
+
+		r.Client = k8sClient
+		reconcile()
+		Expect(deletedAt("touched")).To(Equal(now.Format(time.RFC3339)), "the next pass stamps it")
+	})
+
 	It("does not count a report someone else deleted after the list", func() {
 		r.Window = 0
 		create(newReport("racy", "AddonCheck", "gone", "gone-uid", now))

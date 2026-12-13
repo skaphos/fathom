@@ -265,11 +265,12 @@ type retentionPass struct {
 	mem           retentionMemory
 	failures      []error
 
-	deleted map[types.UID]bool
-	pruned  map[string]map[string]int // reason -> kind -> count
-	last    *fathomv1.HealthReport
-	readOK  bool // a read succeeded: progress
-	stamped bool // a stamp was written: progress
+	deleted   map[types.UID]bool
+	pruned    map[string]map[string]int // reason -> kind -> count
+	last      *fathomv1.HealthReport
+	readOK    bool // a read succeeded: progress
+	stamped   bool // a stamp was written: progress
+	retrySoon bool // a stamp met a Conflict: look again shortly (not progress)
 }
 
 // Reconcile sweeps one namespace (req.Name).
@@ -380,6 +381,11 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 		}
 		return ctrl.Result{RequeueAfter: retentionStalledAfter}, nil
+	}
+	if p.retrySoon {
+		// A stamp met a Conflict: whether the report is stamped is unknown
+		// until it is read again, so look again shortly.
+		return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
 	}
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
 }
@@ -585,7 +591,7 @@ func (p *retentionPass) stampReport(report *fathomv1.HealthReport, retry bool) {
 	if !p.writes.take(0) {
 		return
 	}
-	wrote, err := p.r.stamp(p.ctx, report, p.now)
+	wrote, retry, err := p.r.stamp(p.ctx, report, p.now)
 	if err != nil {
 		p.failures = append(p.failures, err)
 		p.mem.deferredWrites[report.UID] = true
@@ -593,6 +599,7 @@ func (p *retentionPass) stampReport(report *fathomv1.HealthReport, retry bool) {
 	}
 	delete(p.mem.deferredWrites, report.UID)
 	p.stamped = p.stamped || wrote
+	p.retrySoon = p.retrySoon || retry
 }
 
 // windowDue reports whether an orphan's window has run out.
@@ -810,31 +817,32 @@ func orphanedAt(report *fathomv1.HealthReport) (time.Time, bool) {
 // on the resourceVersion the sweep read: a creation-triggered pass can read a
 // cached, still unstamped copy after an earlier pass's stamp landed, and an
 // unconditional merge patch would replace the original time and silently
-// extend retention. A Conflict means the report changed since it was read
-// (most likely: it is already stamped), so this pass leaves it to the next
-// one, which reads it fresh; it is not a failure.
+// extend retention. A Conflict means the report changed since it was read:
+// perhaps it was stamped, perhaps only an unrelated field changed. It is not
+// a failure, but nothing is known about the stamp either, so the pass claims
+// none and asks for a prompt retry, which reads the report fresh.
 //
-// It reports whether this call wrote the stamp.
-//
-// The listed report is updated in memory only when the stamp stands (written
-// now, or by someone no later than now on a Conflict), so a refused stamp
-// never makes the pass treat the report as stamped.
-func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) (bool, error) {
+// It reports whether this call wrote the stamp, and whether a Conflict asks
+// for that retry. The listed report is updated in memory only when the stamp
+// was written, so the pass never schedules against a stamp that may not exist.
+func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) (wrote, retry bool, err error) {
 	patched := report.DeepCopy()
 	patch := client.MergeFromWithOptions(report.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	if patched.Annotations == nil {
 		patched.Annotations = map[string]string{}
 	}
 	patched.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] = now.UTC().Format(time.RFC3339)
-	err := r.Patch(ctx, patched, patch)
+	err = r.Patch(ctx, patched, patch)
 	switch {
-	case err == nil, apierrors.IsConflict(err):
+	case err == nil:
 		report.Annotations = patched.Annotations
-		return err == nil, nil
+		return true, false, nil
+	case apierrors.IsConflict(err):
+		return false, true, nil
 	case apierrors.IsNotFound(err):
-		return false, nil
+		return false, false, nil
 	}
-	return false, fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
+	return false, false, fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
 }
 
 // sourceMatches reads the check a report names through reader and reports
