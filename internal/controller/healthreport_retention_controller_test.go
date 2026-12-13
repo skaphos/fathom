@@ -350,6 +350,28 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(ConsistOf("flip-fail"), "once published, the cap settles back to one per kind")
 	})
 
+	It("confirms a check's absence uncached before orphaning its reports", func() {
+		fresh := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: "fresh", Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+		recreated := &fathomv1.DNSCheck{ObjectMeta: metav1.ObjectMeta{Name: "recreated", Namespace: ns}, Spec: fathomv1.DNSCheckSpec{Targets: []fathomv1.DNSTarget{{Name: "kubernetes.default.svc.cluster.local"}}}}
+		create(fresh, recreated)
+		create(
+			newReport("fresh-1", "AddonCheck", "fresh", string(fresh.UID), now),
+			newReport("recreated-1", "DNSCheck", "recreated", string(recreated.UID), now),
+		)
+		// The cache has not caught up: it has not seen "fresh" at all, and still
+		// holds the predecessor of "recreated". The API server has both.
+		r.Client = staleCheckClient{Client: k8sClient, missing: "fresh", staleUID: "recreated"}
+		r.APIReader = k8sClient
+
+		reconcile()
+		Expect(deletedAt("fresh-1")).To(BeEmpty(), "a check the cache has not seen yet is not deleted")
+		Expect(deletedAt("recreated-1")).To(BeEmpty(), "nor is a recreated one the cache still holds with the old UID")
+
+		r.Window = 0
+		reconcile()
+		Expect(names()).To(ConsistOf("fresh-1", "recreated-1"), "a zero window deletes nothing a stale cache calls orphaned")
+	})
+
 	It("tolerates a report that vanished between the list and the delete", func() {
 		r.Window = 0
 		rep := newReport("racy", "AddonCheck", "gone", "gone-uid", now)
@@ -391,4 +413,25 @@ func (c refusingClient) Delete(ctx context.Context, obj client.Object, opts ...c
 		return apierrors.NewForbidden(schema.GroupResource{Group: "fathom.skaphos.io", Resource: "healthreports"}, c.name, errors.New("denied by policy"))
 	}
 	return c.Client.Delete(ctx, obj, opts...)
+}
+
+// staleCheckClient stands in for an informer cache that lags the API server:
+// it has not seen the check named missing yet, and still holds the deleted
+// predecessor (another UID) of the check named staleUID.
+type staleCheckClient struct {
+	client.Client
+	missing, staleUID string
+}
+
+func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if _, report := obj.(*fathomv1.HealthReport); !report && key.Name == c.missing {
+		return apierrors.NewNotFound(schema.GroupResource{Group: "fathom.skaphos.io"}, key.Name)
+	}
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if _, report := obj.(*fathomv1.HealthReport); !report && key.Name == c.staleUID {
+		obj.SetUID("predecessor-uid")
+	}
+	return nil
 }

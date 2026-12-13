@@ -68,6 +68,16 @@ const (
 // HealthReportRetentionReconciler prunes orphaned and surplus HealthReports.
 type HealthReportRetentionReconciler struct {
 	client.Client
+	// APIReader confirms, uncached, that a report's check is really gone (or
+	// really carries another UID) before the report is treated as orphaned. It
+	// MUST be an uncached reader: the manager's report and check informers
+	// advance independently, so after a failover or a fast create the cache
+	// can hold a report whose new or recreated check it has not seen yet, and
+	// a cached miss alone would stamp or, with a zero window, delete a live
+	// check's history. Listing and the common "check exists" answer stay on
+	// the cache; only a negative answer costs a GET. Nil falls back to Client,
+	// which is only appropriate in tests with an uncached client.
+	APIReader client.Reader
 	// Recorder emits one ReportsPruned Event per pass that deleted anything.
 	Recorder events.EventRecorder
 	// Window is how long a deleted check's reports are kept; zero prunes
@@ -365,8 +375,24 @@ func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fat
 // checkExists reports whether the check a report names still exists with the
 // same UID, and the report its status currently names so the cap can spare
 // it. A kind this operator does not write reports for is treated as alive, so
-// foreign reports are never pruned.
+// foreign reports are never pruned. A cached "gone" is only a hint: it is
+// confirmed through APIReader before the report is called an orphan.
 func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, namespace string, src reportSource) (bool, string, error) {
+	if !reportWritingKind(src.kind) {
+		return true, "", nil
+	}
+	live, latest, err := r.sourceMatches(ctx, r.Client, namespace, src)
+	if err != nil || live {
+		return live, latest, err
+	}
+	// Uncached on purpose — see APIReader. A lagging cache's "gone" is the
+	// answer that would cost history, so the API server has the last word.
+	return r.sourceMatches(ctx, r.apiReader(), namespace, src)
+}
+
+// sourceMatches reads the check a report names through reader and reports
+// whether it exists with the report's UID, and the report its status names.
+func (r *HealthReportRetentionReconciler) sourceMatches(ctx context.Context, reader client.Reader, namespace string, src reportSource) (bool, string, error) {
 	var obj client.Object
 	var latest func() string
 	switch src.kind {
@@ -385,7 +411,7 @@ func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, names
 	default:
 		return true, "", nil
 	}
-	err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: src.name}, obj)
+	err := reader.Get(ctx, types.NamespacedName{Namespace: namespace, Name: src.name}, obj)
 	switch {
 	case apierrors.IsNotFound(err):
 		return false, "", nil
@@ -398,6 +424,13 @@ func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, names
 		return false, "", nil
 	}
 	return true, latest(), nil
+}
+
+func (r *HealthReportRetentionReconciler) apiReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // reportWritingKinds are the check kinds this operator writes HealthReports
@@ -419,6 +452,9 @@ func (r *HealthReportRetentionReconciler) observeRetained(namespace string, reta
 // report's creation each enqueue their namespace; Reconcile's requeue keeps
 // every namespace that has reports on the periodic sweep.
 func (r *HealthReportRetentionReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.APIReader == nil {
+		r.APIReader = mgr.GetAPIReader()
+	}
 	toNamespace := handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
 		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: obj.GetNamespace()}}}
 	})

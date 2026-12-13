@@ -301,7 +301,10 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 			Recorder:            mgr.GetEventRecorder("fathom-dnscheck-controller"),
 		},
 		&controller.HealthReportRetentionReconciler{
-			Client:     mgr.GetClient(),
+			Client: mgr.GetClient(),
+			// A check's absence is confirmed uncached before its reports are
+			// treated as orphaned — see HealthReportRetentionReconciler.APIReader.
+			APIReader:  mgr.GetAPIReader(),
 			Recorder:   mgr.GetEventRecorder("fathom-healthreport-retention-controller"),
 			Window:     opts.Retention.ReportWindow,
 			CapPerKind: opts.Retention.ReportCapPerKind,
