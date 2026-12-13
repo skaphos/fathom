@@ -125,13 +125,17 @@ func runReports(cmd *cobra.Command, f *factory, opts *reportsOptions, args []str
 
 	// The change column compares against the next-older report, so it is
 	// computed over the full history before --since and --limit trim the view.
+	// It compares within one check instance only: after a check is recreated
+	// under the same name both histories are listed, but the new check's first
+	// report is its "first", not a transition from its predecessor's last
+	// verdict. Reports without a UID label group together, as they always did.
 	changes := make(map[string]string, len(reports))
-	for i, r := range reports {
-		var older *fathomv1.HealthReport
-		if i+1 < len(reports) {
-			older = reports[i+1]
-		}
-		changes[r.Name] = reportChange(r, older)
+	olderByUID := map[string]*fathomv1.HealthReport{}
+	for i := len(reports) - 1; i >= 0; i-- {
+		r := reports[i]
+		uid := r.Labels[fathomv1.LabelHealthReportSourceUID]
+		changes[r.Name] = reportChange(r, olderByUID[uid])
+		olderByUID[uid] = r
 	}
 
 	now := time.Now()

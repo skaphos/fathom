@@ -286,3 +286,40 @@ func TestReports_MarksRetainedReports(t *testing.T) {
 		}
 	}
 }
+
+// A recreated check's history is listed alongside its predecessor's, but its
+// first report is "first", not a transition from the predecessor's verdict.
+func TestReports_ChangeStaysWithinOneCheckInstance(t *testing.T) {
+	withUID := func(r *fathomv1.HealthReport, uid string) *fathomv1.HealthReport {
+		r.Labels[fathomv1.LabelHealthReportSourceUID] = uid
+		return r
+	}
+	pass := check("system_health", "coredns", "Pass", "available")
+	fail := check("system_health", "coredns", "Fail", "0 of 2 replicas available")
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"),
+		withUID(report("team-a", "coredns", "old-1", 4*time.Hour, "Pass", pass), "old-uid"),
+		withUID(report("team-a", "coredns", "old-2", 3*time.Hour, "Pass", pass), "old-uid"),
+		withUID(report("team-a", "coredns", "new-1", 2*time.Hour, "Fail", fail), "new-uid"),
+		withUID(report("team-a", "coredns", "new-2", time.Hour, "Pass", pass), "new-uid"),
+	)
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil {
+		t.Fatalf("reports: %v", err)
+	}
+	want := map[string]string{"new-2": "Fail→Pass", "new-1": "first", "old-2": "unchanged", "old-1": "first"}
+	seen := 0
+	for _, line := range strings.Split(out, "\n") {
+		name, _, _ := strings.Cut(line, " ")
+		change, ok := want[name]
+		if !ok {
+			continue
+		}
+		seen++
+		if !strings.Contains(line, change) || (change == "first" && strings.Contains(line, "→")) {
+			t.Errorf("row %s should say %q: %q", name, change, line)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("expected %d rows, saw %d:\n%s", len(want), seen, out)
+	}
+}
