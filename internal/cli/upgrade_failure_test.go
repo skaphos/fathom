@@ -223,3 +223,43 @@ func TestUpgradeRollbackOnFailureRefusedAfterAPartialMigration(t *testing.T) {
 		t.Errorf("refused upgrade wrote %v", w)
 	}
 }
+
+// Once CRDs are replaced, a later Helm error or Availability timeout ends
+// the upgrade without a structured result. The completed replacements must
+// still be reported: on stderr for -o json/yaml, so stdout stays valid (here
+// empty), and in the table output otherwise.
+func TestUpgradeFailureAfterAReplaceReportsTheCompletedReplacements(t *testing.T) {
+	const line = "replaced crd/" + addonCheckCRD + ": removed 1 objects"
+	failures := map[string]func(env *lifecycleEnv){
+		"helm error": func(env *lifecycleEnv) { env.rc.upgradeErr = errors.New("helm upgrade: injected failure") },
+		"timeout":    func(env *lifecycleEnv) { env.rc.operatorReady = false },
+	}
+	for name, fail := range failures {
+		for _, format := range []string{"table", "json", "yaml"} {
+			t.Run(name+"/"+format, func(t *testing.T) {
+				env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+				fail(env)
+				args := []string{"--accept-incompatible-crds", "--timeout", "30ms"}
+				if format != "table" {
+					args = append(args, "-o", format)
+				}
+				out, errOut, err := execVerb(env.f, "upgrade", args...)
+				if err == nil {
+					t.Fatal("upgrade succeeded despite the injected failure")
+				}
+				if format == "table" {
+					if !strings.Contains(out, line) {
+						t.Errorf("table output lacks the completed replacement:\n%s", out)
+					}
+					return
+				}
+				if !strings.Contains(errOut, line) {
+					t.Errorf("stderr lacks the completed replacement:\nstderr: %s\nerr: %v", errOut, err)
+				}
+				if strings.TrimSpace(out) != "" {
+					t.Errorf("stdout must stay valid structured output (nothing is emitted on failure), got:\n%s", out)
+				}
+			})
+		}
+	}
+}

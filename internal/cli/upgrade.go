@@ -451,7 +451,13 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		}
 		return err
 	}
-	if !f.opts.output.structured() {
+	// Report the replacements before Helm runs: a Helm error or a timed-out
+	// rollout ends the upgrade without a result document, and the deletions
+	// are irreversible either way. Structured output keeps stdout for that
+	// document, so the summary goes to stderr there.
+	if f.opts.output.structured() {
+		renderReplaced(cmd.ErrOrStderr(), plan.CRDs)
+	} else {
 		renderReplaced(out, plan.CRDs)
 	}
 	if _, err := env.rc.Upgrade(ctx, releaseRequest{
