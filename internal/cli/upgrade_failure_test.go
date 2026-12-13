@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -83,11 +84,11 @@ func TestUpgradeDetectsAStuckSurge(t *testing.T) {
 // A first install left failed has no revision to roll back to; the refusal
 // points at uninstall instead (adversarial review F6).
 func TestPendingRefusalForAFailedFirstInstall(t *testing.T) {
-	r := pendingRefusal(&install{Release: "fathom", Namespace: "fathom-system", Revision: 1, ReleaseStatus: "failed"})
+	r := pendingRefusal(&install{Release: "fathom", Namespace: "fathom-system", Revision: 1, ReleaseStatus: "failed"}, false)
 	if strings.Contains(r.Next, "rollback") || !strings.Contains(r.Next, "fathomctl uninstall -n fathom-system") {
 		t.Errorf("next = %q, want uninstall then reinstall", r.Next)
 	}
-	r = pendingRefusal(&install{Release: "fathom", Namespace: "fathom-system", Revision: 4, ReleaseStatus: "pending-upgrade"})
+	r = pendingRefusal(&install{Release: "fathom", Namespace: "fathom-system", Revision: 4, ReleaseStatus: "pending-upgrade"}, false)
 	if !strings.Contains(r.Next, "helm rollback fathom -n fathom-system") {
 		t.Errorf("next = %q, want a rollback for a later revision", r.Next)
 	}
@@ -160,5 +161,48 @@ func TestUpgradeRetryPastTheReplaceStillSuggestsHelmRollback(t *testing.T) {
 	_, _, err := execVerb(env.f, "upgrade", "--timeout", "30ms")
 	if err == nil || !strings.Contains(err.Error(), "helm rollback fathom -n fathom-system") {
 		t.Errorf("err = %v, want the helm rollback line", err)
+	}
+}
+
+// A Helm error after the replace leaves a failed 0.7.0 revision. The recovery
+// text recommends "retry: fathomctl upgrade"; that retry must not dead-end on
+// a pending refusal that recommends `helm rollback` to the pre-replace 0.6.0
+// operator, which cannot run against the v1 CRDs. It fixes forward instead.
+func TestUpgradeRetryAfterAHelmErrorFollowingAReplace(t *testing.T) {
+	env := replaceEnv(t, alphaAddonCheck("team-a", "coredns"))
+	env.rc.upgradeErr = errors.New("helm upgrade: timed out waiting for the condition")
+	_, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds")
+	if err == nil || strings.Contains(err.Error(), "helm rollback") || !strings.Contains(err.Error(), "retry:   fathomctl upgrade") {
+		t.Fatalf("first failure = %v, want the retry advice and no helm rollback", err)
+	}
+	if rel := env.rc.releases["fathom-system/fathom"]; rel.Status != releaseFailed {
+		t.Fatalf("release status = %s, want the failed revision Helm leaves", rel.Status)
+	}
+	env.rc.upgradeErr = nil
+	out, _, err := execVerb(env.f, "upgrade")
+	if err != nil {
+		if strings.Contains(err.Error(), "helm rollback") {
+			t.Fatalf("the recommended retry steers to helm rollback after a replace:\n%v", err)
+		}
+		t.Fatalf("the recommended retry failed: %v\n%s", err, out)
+	}
+	if rel := env.rc.releases["fathom-system/fathom"]; rel.Status != releaseDeployed || rel.AppVersion != "0.7.0" {
+		t.Errorf("release after the retry = %s %s, want deployed 0.7.0", rel.Status, rel.AppVersion)
+	}
+}
+
+// Any other pending state after a replace is still refused, but without the
+// helm rollback advice.
+func TestPendingRefusalAfterAReplaceDoesNotSuggestHelmRollback(t *testing.T) {
+	withVersion(t, "v0.7.0", true)
+	env := upgradeEnv(t, "0.7.0", "0.7.0", nil, nil)
+	env.rc.releases["fathom-system/fathom"].Status = "pending-upgrade"
+	env.rc.releases["fathom-system/fathom"].Revision = 3
+	_, _, err := execVerb(env.f, "upgrade")
+	if err == nil || !strings.Contains(err.Error(), reasonReleasePending) {
+		t.Fatalf("err = %v, want %s", err, reasonReleasePending)
+	}
+	if strings.Contains(err.Error(), "helm rollback") || !strings.Contains(err.Error(), "RELEASE.md") {
+		t.Errorf("pending refusal after a replace = %v, want RELEASE.md and no helm rollback", err)
 	}
 }

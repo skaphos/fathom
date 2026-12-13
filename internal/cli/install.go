@@ -179,7 +179,7 @@ func runInstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *lifec
 // version is a no-op; anything else points at the right command (FR-012).
 func installOverExisting(out io.Writer, in *install, version string) error {
 	if in.pending() {
-		return pendingRefusal(in)
+		return pendingRefusal(in, releaseRollbackUnsafe(in.Version))
 	}
 	installed, err := semver.NewVersion(in.Version)
 	if err != nil {

@@ -101,6 +101,9 @@ type fakeReleaseClient struct {
 	// while the old one keeps the Deployment Available.
 	surgeStuck bool
 	listErr    error
+	// upgradeErr makes Upgrade fail the way Helm does after it has recorded
+	// the new revision: that revision is left failed.
+	upgradeErr error
 	// onUninstall models the operator writing while it shuts down.
 	onUninstall func(ctx context.Context)
 }
@@ -182,6 +185,11 @@ func (r *fakeReleaseClient) Upgrade(ctx context.Context, req releaseRequest) (*h
 		cfg = mergeValues(rel.Config, req.Values)
 	}
 	rel.Revision++
+	if r.upgradeErr != nil {
+		rel.Status, rel.ChartVersion, rel.AppVersion = releaseFailed, req.Version, req.Version
+		return nil, r.upgradeErr
+	}
+	rel.Status = releaseDeployed
 	rel.ChartVersion, rel.AppVersion, rel.Config = req.Version, req.Version, cfg
 	return rel, r.writeManager(ctx, rel, r.operatorReady)
 }

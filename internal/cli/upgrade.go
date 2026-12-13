@@ -346,7 +346,16 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	command += " -n " + in.Namespace
 	if in.pending() {
-		return pendingRefusal(in)
+		// A failed latest revision after a replace is the state the Helm
+		// error path's "retry: fathomctl upgrade" leads to. Rolling back
+		// cannot recover it (the previous operator cannot run against the
+		// replaced CRDs), so the retry fixes forward: it upgrades the failed
+		// release again, as Helm itself allows. Any other pending state, or a
+		// failed release Helm can still roll back, is refused as before.
+		unsafe := releaseRollbackUnsafe(in.Version)
+		if !(in.ReleaseStatus == releaseFailed && in.Revision > 1 && unsafe) {
+			return pendingRefusal(in, unsafe)
+		}
 	}
 	// A dry run changes nothing, so a read-only identity may still see the plan.
 	if !opts.dryRun {
@@ -393,7 +402,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	// Same version and current CRDs is a no-op only when the user asked for no
 	// value changes; -f/--set at the same version still upgrades (FR-025).
-	if plan.From == plan.To && allUnchanged(plan) && len(env.userValues) == 0 {
+	if plan.From == plan.To && allUnchanged(plan) && len(env.userValues) == 0 && !in.pending() {
 		// The documented retry after a timed-out rollout lands here, so the
 		// operator must be Available before this reports success.
 		if err := waitManagerAvailable(ctx, f, env.c, in.Namespace, in.Release, opts.timeout); err != nil {
@@ -467,6 +476,27 @@ func rollbackHint(replaced bool, label, release, namespace string) string {
 		return "  roll back: no previous revision can run against the replaced CRDs; follow RELEASE.md \"v1 API migration\" (Rollback)\n"
 	}
 	return fmt.Sprintf("  %shelm rollback %s -n %s  # the operator only; CRDs stay\n", label, release, namespace)
+}
+
+// releaseRollbackUnsafe judges, before any plan, whether the revision
+// `helm rollback` would restore from a release at version may predate a
+// served-version replacement: the same declaration judgement as
+// swapSincePrevious, bounded by the oldest version that reaches version
+// directly. Anything it cannot read counts as unsafe.
+func releaseRollbackUnsafe(version string) bool {
+	raw, err := readUpgradePathFile()
+	if err != nil {
+		return true
+	}
+	decl, err := parseUpgradePath(raw)
+	if err != nil {
+		return true
+	}
+	v, err := semver.NewVersion(version)
+	if err != nil {
+		return true
+	}
+	return decl.versionSwapIn(previousRevisionFloor(decl, "", v), v)
 }
 
 // rollbackUnsafe reports whether `helm rollback` may restore an operator
