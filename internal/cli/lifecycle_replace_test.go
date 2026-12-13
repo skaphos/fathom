@@ -501,3 +501,47 @@ func TestUpgradeReplaceFailureReportsTheCompletedReplacements(t *testing.T) {
 		})
 	}
 }
+
+// A replace runs without --accept-incompatible-crds only because the plan
+// found no objects. If a writer creates one after the plan, the replace must
+// abort before deleting: the CRD and the object stay, and the operator is
+// not upgraded.
+func TestUpgradeReplaceAbortsWhenAnEmptyKindGainsAnObject(t *testing.T) {
+	env := replaceEnv(t)
+	env.afterAlphaList = func(kind string) {
+		if kind == "AddonCheckList" {
+			// A writer creates an alpha AddonCheck after the plan.
+			env.alpha["AddonCheckList"] = []unstructured.Unstructured{alphaAddonCheck("team-a", "late")}
+		}
+	}
+	_, _, err := execVerb(env.f, "upgrade")
+	if err == nil || !strings.Contains(err.Error(), "gained 1 object(s) since the plan found none") {
+		t.Fatalf("err = %v, want the replace to abort on a non-empty kind", err)
+	}
+	got := &apiextensionsv1.CustomResourceDefinition{}
+	if err := env.c.Get(context.Background(), client.ObjectKey{Name: addonCheckCRD}, got); err != nil {
+		t.Fatalf("the CRD was deleted: %v", err)
+	}
+	if got.Spec.Versions[0].Name != alphaVersion || len(env.alpha["AddonCheckList"]) != 1 {
+		t.Errorf("the CRD or its object changed: versions=%v objects=%d", got.Spec.Versions, len(env.alpha["AddonCheckList"]))
+	}
+	for _, e := range env.log.all() {
+		if strings.HasPrefix(e, "release:upgrade") || e == "delete CustomResourceDefinition /"+addonCheckCRD {
+			t.Errorf("aborted replace still wrote %q: %v", e, env.log.all())
+		}
+	}
+}
+
+// With --accept-incompatible-crds, consent covers whatever is there, so a
+// late object does not stop the replace.
+func TestUpgradeReplaceWithTheFlagIgnoresALateObject(t *testing.T) {
+	env := replaceEnv(t)
+	env.afterAlphaList = func(kind string) {
+		if kind == "AddonCheckList" {
+			env.alpha["AddonCheckList"] = []unstructured.Unstructured{alphaAddonCheck("team-a", "late")}
+		}
+	}
+	if out, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds"); err != nil {
+		t.Fatalf("upgrade --accept-incompatible-crds: %v\n%s", err, out)
+	}
+}

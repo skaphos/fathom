@@ -142,6 +142,24 @@ func replaceCRD(ctx context.Context, f *factory, c client.Client, p *crdPlan, ve
 		return fmt.Errorf("CRD %s has no recorded identity from the plan; refusing to delete it", p.Name)
 	}
 	uid := p.live.UID
+	if p.requireEmpty {
+		// The replace was allowed without --accept-incompatible-crds because
+		// the plan found no objects; consent never covered any. A writer may
+		// have created one since, and the UID precondition only binds the
+		// CRD, not its contents, so list the kind again right before the
+		// delete and abort if it is no longer empty. A window of
+		// milliseconds between this list and the delete remains: Kubernetes
+		// has no delete conditional on a kind being empty, and blocking
+		// writes would need an admission policy this CLI does not install.
+		// Narrowing the window to that is the fail-safe trade-off.
+		now, err := inventoryOf(ctx, c, p.live)
+		if err != nil {
+			return fmt.Errorf("CRD %s: could not confirm it is still empty before replacing it, so it was not deleted: %w; rerun fathomctl upgrade", p.Name, err)
+		}
+		if len(now) > 0 {
+			return fmt.Errorf("CRD %s gained %d object(s) since the plan found none, so it was not deleted; rerun fathomctl upgrade to see them (removing them needs --accept-incompatible-crds)", p.Name, len(now))
+		}
+	}
 	live := &apiextensionsv1.CustomResourceDefinition{}
 	live.Name = p.Name
 	err := c.Delete(ctx, live, client.Preconditions{UID: &uid})
