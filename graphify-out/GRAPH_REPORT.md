@@ -1,17 +1,17 @@
-# Graph Report - fathom-stack  (2026-12-13)
+# Graph Report - fathom-379  (2026-12-13)
 
 ## Corpus Check
-- 823 files · ~935,406 words
+- 823 files · ~939,559 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 14 file(s) not represented in the graph (top: (none) 9, .node-agent 1, .probe 1)
+- Unclassified: 15 file(s) not represented in the graph (top: (none) 10, .node-agent 1, .probe 1)
 
 ## Summary
-- 10323 nodes · 29012 edges · 592 communities (482 shown, 110 thin omitted)
-- Extraction: 85% EXTRACTED · 15% INFERRED · 0% AMBIGUOUS · INFERRED: 4350 edges (avg confidence: 0.84)
+- 10344 nodes · 29025 edges · 597 communities (487 shown, 110 thin omitted)
+- Extraction: 85% EXTRACTED · 15% INFERRED · 0% AMBIGUOUS · INFERRED: 4375 edges (avg confidence: 0.84)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `1d886f16`
+- Built from commit: `fa7a6e36`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -20,10 +20,10 @@
 - quorum-ratio-rollups/cmd/probe/main_test.go
 - NodeCertificateCheck
 - v1alpha1/deepcopy_test.go
-- ReportConfigMapName
+- cmd/node-agent/main.go
 - budget_test.go
-- CertResult
-- hostile_input_test.go
+- runUninstall
+- AddonDefinition
 - Fathom Documentation Index
 - fathom_check_result Gauge (one-hot current result)
 - NodeHealthCheck
@@ -32,12 +32,12 @@
 - deploymentInNamespace
 - fakeFactory
 - quorum-ratio-rollups/internal/adapter/certmanager/adapter_test.go
-- Result
+- Family
 - quorum-ratio-rollups/internal/adapter/declarative/engine_test.go
 - assertHasOutcome
 - NewRootCommand
 - .Run
-- CheckResult
+- sigs.k8s.io/controller-runtime/pkg/client.Client
 - quorum-ratio-rollups/internal/probe/pod_test.go
 - Init
 - Probe/Node-Agent Version Lockstep Gate
@@ -47,9 +47,9 @@
 - internal/adapter/certmanager/adapter_test.go
 - cmd/probe/main_test.go
 - DefaultOptions
-- AddonCheckRuntimeRunner
-- truncateChildren
-- HealthReportResult
+- AddonCheck
+- k8s.io/apimachinery/pkg/apis/meta/v1.Time
+- time.Duration
 - assertHasDetail
 - Execute
 - .Run
@@ -60,10 +60,10 @@
 - Tasks: fathomctl CLI
 - Outcome
 - deploymentInNamespace
-- AddonDefinitionBinding
+- .Evaluate
 - versions
 - quorum-ratio-rollups/test/utils/utils.go
-- main
+- quorum-ratio-rollups/cmd/node-agent/main.go
 - k8s.io/apimachinery/pkg/runtime.Object
 - common.sh
 - Implementation Plan: Pre-1.0 CRD Validation Hardening
@@ -71,7 +71,7 @@
 - newScheme
 - Implementation Plan: Quorum/Ratio Semantics for Managed-Resource Rollups
 - Adversarial Review Findings — v0.5.0 Release Gate (#217)
-- .rollup
+- nodeHealthEvaluation
 - Scan
 - Tasks: [FEATURE NAME]
 - .claude/skills/speckit-analyze/SKILL.md
@@ -79,9 +79,9 @@
 - github.com/spf13/cobra.Command
 - Quickstart Validation: Quorum/Ratio Rollups
 - Tasks: DNSCheck Completion
-- newRootCommand
-- nodeagent_metrics_test.go
-- time.Duration
+- exportFactory
+- test/e2e/healthreport_helpers_test.go
+- sigs.k8s.io/controller-runtime/pkg/client.Object
 - versions
 - .agents/skills/speckit-analyze/SKILL.md
 - join
@@ -100,24 +100,24 @@
 - drainFixtures
 - k8s.io/api/core/v1.Pod
 - assertFamily
-- status.go
+- clientVersion
 - PolicyRule
 - helmRelease
-- k8s.io/apimachinery/pkg/runtime.Scheme
+- AddonCheckReconciler
 - Feature Specification: DNSCheck Resource Contract
 - Implementation Plan: Cadence-Aware Staleness Semantics for ClusterHealth
-- printInstalled
-- cmd/node-agent/main.go
+- runInstall
+- HealthReportResult
 - properties
 - spec
 - runProjection
-- Guard
+- apiRoute
 - Core Principles
 - .Evaluate
 - 5. ClusterHealth staleness is the stalest child, and is a signal not a verdict
 - dnscheck_validation_test.go
 - Execution Steps
-- AddonCheck
+- HealthCheck
 - Contract: `ClusterHealth.Status`
 - Registry
 - testing.T
@@ -127,7 +127,7 @@
 - renderRuntimeChart
 - install
 - versions
-- newHealthCheckTargetRegistry
+- factory
 - runReports
 - quorum-ratio-rollups/internal/nodecert/paths.go
 - Tasks: DNSCheck Resource Contract
@@ -137,11 +137,11 @@
 - enabled
 - NewBudget
 - EnsureCompatible
-- github.com/go-logr/logr.Logger
+- HealthReport
 - NewMetricsServerEngine
 - newTestLeadership
 - .agents/skills/speckit-plan/SKILL.md
-- lifecycle_path.go
+- addondefinition/validation.go
 - Entity: `DNSCheck`
 - k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1.CustomResourceDefinition
 - .agents/skills/speckit-specify/SKILL.md
@@ -153,7 +153,7 @@
 - Tasks: fathomctl Lifecycle Verbs
 - .IsReadOnly
 - DefinitionLeaderEpoch
-- internal/nodecert/paths.go
+- sigs.k8s.io/controller-runtime/pkg/client.ObjectKey
 - Feature Specification: Node-agent metrics security
 - Tasks: Quorum/Ratio Semantics for Managed-Resource Rollups
 - Feature Specification: Adversarial Codebase Review for the v0.5.0 Release Gate
@@ -174,10 +174,10 @@
 - RBAC / Least-Privilege Review — Fathom operator (commit cb845dd)
 - Quickstart: Validating Cadence-Aware Staleness
 - newFakeClient
-- AddonDefinition
-- NodeHealthCheckItem
+- Validate
+- nodehealth/paths.go
 - Fathom Architecture
-- NewRootCommand
+- lifecycle_replace_test.go
 - Implementation Plan: [FEATURE]
 - Entities
 - Phase 0 Research: Adversarial Codebase Review for the v0.5.0 Release Gate
@@ -218,7 +218,7 @@
 - Deliverable Contracts: Findings Report, Refuted Record, Coverage Statement
 - Security review candidates — Fathom (commit cb845dd)
 - Specification Quality Checklist: DNSCheck Completion
-- .Get
+- CheckResult
 - Feature Specification: fathomctl CLI
 - Contract: HealthCheck Target Projection
 - versions
@@ -251,7 +251,7 @@
 - Network policies
 - spec
 - AddonCheckList
-- assertFamily
+- quorum-ratio-rollups/internal/adapter/declarative/istio_test.go
 - projectedLabels
 - Contract: DNSCheck Reconcile Loop
 - User Scenarios & Testing *(mandatory)*
@@ -265,7 +265,7 @@
 - post-install.sh
 - check-crd-compat.sh
 - spec
-- Family
+- aggregateWithRatioRollups
 - defaultControllers
 - spec
 - spec
@@ -273,8 +273,8 @@
 - github.com/skaphos/fathom
 - github.com/skaphos/fathom/tools
 - thresholds
-- newDrainFixture
-- Data Model: Stable `v1` API for the Established Check Kinds
+- requireCondition
+- 014-api-v1-promotion/spec.md
 - spec
 - spec
 - versions
@@ -289,14 +289,14 @@
 - versions
 - kedaHealthyObjects
 - .Register
-- CompileRuntime
+- kindDescriptor
 - Implementation Plan: DNSCheck Reconciler
 - addondefinition_payloads.go
 - Quickstart Validation: DNSCheck Reconciler
 - User Scenarios & Testing *(mandatory)*
-- PreferredServedVersion
+- .checkCRD
 - quorum-ratio-rollups/internal/nodecert/scan_test.go
-- NodeReportConfigMapName
+- BuiltInAdapters
 - Specification Quality Checklist: DNSCheck Reconciler
 - Rationale: in-process interface over gRPC/OCI/plugin loaders
 - versions
@@ -305,9 +305,9 @@
 - Implementation Strategy
 - spec
 - spec
-- .detectAndGateVersion
+- MustEngine
 - CLI-side types (`internal/cli`, unexported)
-- SAUsername
+- net/http.RoundTripper
 - Contract: fathomctl command surface
 - Data Model: fathomctl CLI
 - internal/adapter/rbacgen/rbacgen.go
@@ -320,7 +320,7 @@
 - Adversarial Review: fathomctl Lifecycle Verbs (spec 013)
 - internal/adapter/declarative/annotation_test.go
 - NewExternalDNSEngine
-- TestRuntimeAuthorityRejectsIdentityConfusion
+- DefinitionDNSLabel
 - Implementation Plan: fathomctl Lifecycle Verbs
 - Quickstart: Validating fathomctl Lifecycle Verbs
 - fathomctl-dist.sh
@@ -337,7 +337,7 @@
 - 010-node-agent-metrics-security/data-model.md
 - Proposed PR shape
 - check_crd_compat_test.go
-- k8s.io/apimachinery/pkg/types.NamespacedName
+- Scheduler
 - 0001-addondefinition-crd.md
 - Typed definition wire contract
 - Data Model: fathomctl Lifecycle Verbs
@@ -345,10 +345,10 @@
 - Design Entities
 - RFC execution evidence
 - Implementation Plan: Complete AddonDefinition Design RFC
-- quorum-ratio-rollups/internal/probe/sweeper_test.go
+- HealthReportCheck
 - TestHealthCheckReconcile_EmitsSpan
 - Runtime qualification evidence
-- sigs.k8s.io/controller-runtime.Result
+- AddonDefinitionBinding
 - context.Context
 - properties
 - Research: Complete AddonDefinition Design RFC
@@ -381,16 +381,16 @@
 - ClusterHealthList
 - spec
 - 0006-node-metrics-through-operator.md
-- loadOperatorClusterRole
+- operator_rbac_doc_test.go
 - vars
-- targetCRDs
+- DefinitionCheck
 - internal/nodecert/scan_test.go
 - ClusterHealthStatus
 - tasks
 - upgrade.go
 - internal/app/run_happy_test.go
 - AddonDefinitionBindingSpec
-- BuiltInAdapters
+- runArgoCD
 - Dependencies & Execution Order
 - CheckTargetRef
 - runtime_wiring_test.go
@@ -398,8 +398,8 @@
 - normalizeShell
 - spec
 - spec
-- quorum-ratio-rollups/internal/adapter/declarative/podprojection_test.go
-- NewCache
+- k8s.io/apimachinery/pkg/types.NamespacedName
+- Adapter
 - fathom_v1_healthcheck.yaml
 - check-ghcr-public.sh
 - DefinitionVersionSource
@@ -412,12 +412,12 @@
 - values
 - options.go
 - spec
-- Load
+- lifecycle_path_test.go
 - env
-- Budget
+- authorityFixture
 - spec
 - release
-- liveness
+- Pod
 - scheduler_test.go
 - Chart.yaml
 - jobs
@@ -426,13 +426,13 @@
 - validateAddonCheckPolicy
 - name
 - with
-- time.Time
+- .detectAndGateVersion
 - releases
 - shard
-- internal/adapter/declarative/versiondetect_test.go
+- runtime_compile.go
 - Implementation execution evidence
 - lifecycleFixture
-- Adversarial review — spec 014, api/v1 promotion
+- fakeLeadershipSession
 - env
 - fathom_v1_clusterhealth.yaml
 - quorum-ratio-rollups/internal/controller/tracing_test.go
@@ -443,14 +443,14 @@
 - sanctioned
 - clusterhealth.yaml
 - fathomctl-build
-- runtimeDispatchGate
-- cRecordingContext
+- Budget
+- sync.Mutex
 - build
 - role.yaml
 - env
 - plan
 - steps
-- operator_rbac_doc_test.go
+- k8s.io/apimachinery/pkg/apis/meta/v1.Duration
 - AddonCheck
 - HealthReportList
 - steps
@@ -470,14 +470,14 @@
 - HealthReportTargetRef
 - NodeCertificateCheckList
 - Runtime add-on definitions (qualification preview)
-- NodeHealthCheckSpec
+- NodeHealthCheckItem
 - bundle-build
 - config
 - pilot
-- fakeGHCRTokenEndpoint
+- requireAPIServer
 - TestMain
 - DefinitionTarget
-- runConfigMap
+- TestDescheduler_HealthyDeploymentMode
 - release.yml
 - bundle-push
 - catalog-build
@@ -495,7 +495,7 @@
 - gen:addon-rbac
 - generate
 - helm:sync
-- main
+- outputFormat
 - manifests
 - node-agent-build
 - node-agent-docker-build
@@ -520,12 +520,12 @@
 - dco
 - quality
 - version-lockstep
-- addoncheck_runtime_snapshot_test.go
-- lockedBuffer
+- test/e2e/nodecert_test.go
+- Data Model: Stable `v1` API for the Established Check Kinds
 - prometheus-rule/kustomization.yaml
 - readyzCheck
 - Implementation Strategy
-- LaunchError
+- sweeper.go
 - lint-fix
 - AddonDefinitionSpec
 - AddonDefinitionStatus
@@ -558,12 +558,17 @@
 - NodeCertificateCheck
 - NodeCertificateCheckSpec
 - NodeCertificateCheckStatus
+- msHealthyObjects
+- builder
+- run
+- TestCRD_AbsenceResolution
+- .Diagnostics
 
 ## God Nodes (most connected - your core abstractions)
 1. `assertHasOutcome()` - 142 edges
 2. `assertHasOutcome()` - 122 edges
 3. `CheckResult` - 109 edges
-4. `execVerb()` - 101 edges
+4. `execVerb()` - 107 edges
 5. `newRuntimeCheckFixture()` - 87 edges
 6. `newFakeClient()` - 80 edges
 7. `NodeHealthCheck` - 78 edges
@@ -574,14 +579,14 @@
 ## Surprising Connections (you probably didn't know these)
 - `EnsureCompatible()` --semantically_similar_to--> `CRD Maturity Ladder (alpha/beta/GA)`  [INFERRED] [semantically similar]
   pkg/adapter/version.go → docs/reference/api-versioning.md
+- `Testing Expectations` --references--> `Setupper`  [INFERRED]
+  .github/copilot-instructions.md → internal/app/run.go
 - `Admission behaviour added at `v1`` --references--> `AddonCheck`  [INFERRED]
   specs/014-api-v1-promotion/contracts/api-v1.md → api/v1/addoncheck_types.go
 - `3. Upgrade from the previous release` --references--> `ClusterHealth`  [INFERRED]
   specs/014-api-v1-promotion/quickstart.md → api/v1/clusterhealth_types.go
-- `Run it now` --references--> `DNSCheck`  [INFERRED]
-  docs/guides/dns-checks.md → api/v1/dnscheck_types.go
-- `Upgrade` --references--> `HealthReport`  [INFERRED]
-  docs/guides/fathomctl.md → api/v1/healthreport_types.go
+- `Stopping a check` --references--> `HealthReport`  [INFERRED]
+  docs/guides/dns-checks.md → api/v1/healthreport_types.go
 
 ## Import Cycles
 - 2-file cycle: `api/v1/dnscheck_validation_test.go -> api/v1/nodehealthcheck_validation_test.go -> api/v1/dnscheck_validation_test.go`
@@ -597,39 +602,39 @@
 - **Probe-pod lifecycle: build, launch, parse, sweep orphans** — internal_probe_pod_pod, internal_probe_launcher_launcher, internal_probe_sweeper_sweeper, docs_architecture_probe_pod_model [EXTRACTED 1.00]
 - **Speckit artifact pipeline for feature 001 (spec → plan → tasks → quickstart)** — specs_001_alerting_observability_spec_alerting_observability, specs_001_alerting_observability_plan_alerting_observability_plan, specs_001_alerting_observability_tasks_alerting_observability_tasks, specs_001_alerting_observability_quickstart_validation [EXTRACTED 1.00]
 
-## Communities (592 total, 110 thin omitted)
+## Communities (597 total, 110 thin omitted)
 
 ### Community 0 - "addoncheck_runtime_test.go"
 Cohesion: 0.04
-Nodes (92): runtimeCheckFixture, TestRunGeneratesInventoryAndSamples(), TestRunReportsInventoryWriteFailure(), TestRunReportsSampleWriteFailure(), runtimeDisposition(), builtinReconciler(), countRuntimeEvaluations(), runtimeCheckKey() (+84 more)
+Nodes (93): runtimeCheckFixture, TestRunGeneratesInventoryAndSamples(), TestRunReportsInventoryWriteFailure(), TestRunReportsSampleWriteFailure(), builtinReconciler(), countRuntimeEvaluations(), runtimeCheckKey(), runtimeWiredReconciler() (+85 more)
 
 ### Community 1 - "quorum-ratio-rollups/cmd/probe/main_test.go"
-Cohesion: 0.11
-Nodes (34): runDNS(), runHTTPGet(), runTCPConnect(), runTCPListen(), scanMetricFamilies(), splitComma(), captureResult(), claimAndReleasePort() (+26 more)
+Cohesion: 0.10
+Nodes (36): main(), run(), runDNS(), runHTTPGet(), runTCPConnect(), runTCPListen(), scanMetricFamilies(), splitComma() (+28 more)
 
 ### Community 2 - "NodeCertificateCheck"
-Cohesion: 0.04
-Nodes (75): NodeCertificateCheckReconciler, reportRejection, TestNodeCertCadenceHelpersClamp(), TestNodeDetailProjectionIncludesAcceptedPartialFleetAndExcludesDepartedNodes(), activeAgentReportNames(), clearNodeAgentAccess(), clearScopedReportAccess(), clearSharedAgentBindingAccess() (+67 more)
+Cohesion: 0.05
+Nodes (72): NodeCertificateCheckReconciler, nodeCertRollupDecision, reportRejection, copyStringMap(), TestNodeCertCadenceHelpersClamp(), TestNodeDetailMetricsWithdrawAtReconcileEntryWithoutAffectingSiblingCheck(), TestNodeDetailProjectionIncludesAcceptedPartialFleetAndExcludesDepartedNodes(), ensureScopedReportRBAC() (+64 more)
 
 ### Community 3 - "v1alpha1/deepcopy_test.go"
 Cohesion: 0.31
 Nodes (18): deepCopyContract(), fullyPopulatedAddonCheck(), fullyPopulatedClusterHealth(), fullyPopulatedHealthCheck(), fullyPopulatedHealthReport(), fullyPopulatedNodeCertificateCheck(), runtimeObjectContract(), TestDeepCopy_AddonCheck() (+10 more)
 
-### Community 4 - "ReportConfigMapName"
-Cohesion: 0.12
-Nodes (28): TestLivenessFollowsPublication(), TestOnceFailsWhenThePassDoesNotPublish(), TestParseConfigHealthMode(), TestRunFailsWhenMetricsPortIsTaken(), TestScanAndPublishHealth(), TestScanAndPublishHealthFailsOpenOnKubeletDown(), TestScanAndPublishHealthPersistsTimeoutFailures(), TestScanAndPublishHealthWithNoAgentItems() (+20 more)
+### Community 4 - "cmd/node-agent/main.go"
+Cohesion: 0.05
+Nodes (77): boundedContext(), certificatePass(), certificatePassWithClock(), TestHealthzReflectsProgress(), TestLivenessFollowsPublication(), TestMetricsEndpointIsNotServed(), TestOnceFailsWhenThePassDoesNotPublish(), TestParseConfigHealthMode() (+69 more)
 
 ### Community 5 - "budget_test.go"
 Cohesion: 0.09
-Nodes (45): helperDBudget(), helperDCacheRecompiles(), helperDChecks(), helperDContractRows(), helperDDrain(), helperDEnqueue(), helperDEvidence(), helperDGrants() (+37 more)
+Nodes (47): helperDBudget(), helperDCacheRecompiles(), helperDChecks(), helperDContractRows(), helperDDrain(), helperDEnqueue(), helperDEvidence(), helperDGrants() (+39 more)
 
-### Community 6 - "CertResult"
-Cohesion: 0.37
-Nodes (16): classify(), classifyAll(), daysFromDuration(), errorResult(), parsePEMCertificates(), Scan(), scanCertFile(), scanDir() (+8 more)
+### Community 6 - "runUninstall"
+Cohesion: 0.13
+Nodes (23): namespaceEntry, namespaceInventory, uninstallOptions, alphaServedKinds(), deleteAndWait(), deleteOperatorCreated(), fathomCRDs(), fathomOwned() (+15 more)
 
-### Community 7 - "hostile_input_test.go"
-Cohesion: 0.24
-Nodes (22): helperEClient(), helperEFailureReason(), helperEFieldCheck(), helperEGoroutineBaseline(), helperEGoroutinesSettle(), helperEGuard(), helperEHealthyDefinition(), helperEHostileDefinition() (+14 more)
+### Community 7 - "AddonDefinition"
+Cohesion: 0.10
+Nodes (46): AddonDefinition, TestRuntimeCollectionPayloadsFollowContinuation(), CompileRuntime(), CompileRuntimeScoped(), runtimeTestContext(), runtimeVersionDefinition(), TestRuntimeCompilationPreservesOrderAndSnapshot(), TestRuntimeCompilerRejectsUnsupportedAndCancelledInput() (+38 more)
 
 ### Community 8 - "Fathom Documentation Index"
 Cohesion: 0.29
@@ -641,51 +646,51 @@ Nodes (49): ClusterHealth External Contract (derived only from HealthCheck.statu
 
 ### Community 10 - "NodeHealthCheck"
 Cohesion: 0.05
-Nodes (72): TestDeepCopy_NodeHealthCheckTolerationsEmptyIsPreserved(), DefaultNodeHealthConditions(), NodeHealthCheckReconciler, TestNodeDetailMetricsWithdrawAtReconcileEntryWithoutAffectingSiblingCheck(), TestEnsureAgentRBACDrainsLegacyBindingsWithoutClusterRoleRequests(), nodeAgentSpecHash(), newProvisioningScheme(), consumeNodeHealthRunTrigger() (+64 more)
+Nodes (80): TestDeepCopy_NodeHealthCheckTolerationsEmptyIsPreserved(), DefaultNodeHealthConditions(), NodeHealthCheckReconciler, coverageGapSummary(), missingNodes(), nodeAgentRolledOut(), nodeAgentSpecHash(), nodeCertReportsComplete() (+72 more)
 
 ### Community 11 - "observeCheck"
-Cohesion: 0.11
-Nodes (27): ctrlRegistryGather(), gatherCheckSeries(), gatherOneHot(), TestDeleteCheckSeries(), TestObserveCheckFlipsResult(), TestObserveCheckOneHotInvariant(), TestObserveCheckSentinels(), checkGaugeValue() (+19 more)
+Cohesion: 0.08
+Nodes (32): TestWorstResult(), WorstResult(), ctrlRegistryGather(), gatherCheckSeries(), gatherOneHot(), TestDeleteCheckSeries(), TestObserveCheckFlipsResult(), TestObserveCheckOneHotInvariant() (+24 more)
 
 ### Community 12 - "addondefinition_lifecycle_test.go"
-Cohesion: 0.22
-Nodes (48): TestBuiltInChecksStillRunInlineWhileRuntimeIsWired(), lifecycleBinding(), lifecycleBindingNamed(), lifecycleDefinition(), lifecycleDefinitionNamed(), lifecycleServiceAccount(), lifecycleServiceAccountNamed(), newLifecycleFixture() (+40 more)
+Cohesion: 0.21
+Nodes (46): TestBuiltInChecksStillRunInlineWhileRuntimeIsWired(), TestFinalFenceUsesTheValidatedBindingServiceAccount(), lifecycleBinding(), lifecycleBindingNamed(), lifecycleDefinition(), lifecycleDefinitionNamed(), lifecycleServiceAccount(), lifecycleServiceAccountNamed() (+38 more)
 
 ### Community 13 - "deploymentInNamespace"
 Cohesion: 0.14
 Nodes (38): assertNoOutcome(), NewArgoCDEngine(), argoApp(), argocdHealthyObjects(), runArgoCD(), TestArgoCD_AbsentClusterFails(), TestArgoCD_ApplicationStateRollup(), TestArgoCD_HealthyWithSyncedApplication() (+30 more)
 
 ### Community 14 - "fakeFactory"
-Cohesion: 0.08
-Nodes (49): TestDefinitionBindReviewedUIDs(), squash(), TestDescribe_NeverRunAndNotFound(), TestDescribe_PerKind(), TestDescribe_StructuredIsUnmodified(), lsFixtures(), TestLs_AllNamespacesAndNeverRun(), TestLs_EmptyMessages() (+41 more)
+Cohesion: 0.06
+Nodes (67): TestNewScheme(), TestDefinitionBindReviewedUIDs(), squash(), TestDescribe_NeverRunAndNotFound(), TestDescribe_PerKind(), TestDescribe_StructuredIsUnmodified(), kindByName(), TestKindTable_Items() (+59 more)
 
 ### Community 15 - "quorum-ratio-rollups/internal/adapter/certmanager/adapter_test.go"
-Cohesion: 0.10
-Nodes (76): adapterWithLauncher(), assertNoKind(), assertNoTarget(), certManagerResource(), daemonSetWithStatus(), dnsEndpointSlice(), dnsEndpointSliceNamed(), dnsService() (+68 more)
+Cohesion: 0.09
+Nodes (79): adapterWithLauncher(), assertFamily(), assertNoKind(), assertNoTarget(), certManagerResource(), daemonSetWithStatus(), dnsEndpointSlice(), dnsEndpointSliceNamed() (+71 more)
 
-### Community 16 - "Result"
+### Community 16 - "Family"
 Cohesion: 0.04
-Nodes (25): endAdapterRunSpan(), ThresholdAdvertiser, healthReportCount(), gateAdapter, absentReportingAdapter, fakeAddonAdapter, legacyRatioAdapter, lifecycleStubAdapter (+17 more)
+Nodes (36): ThresholdAdvertiser, healthReportCount(), gateAdapter, absentReportingAdapter, countingStatusClient, fakeAddonAdapter, fakeAdvertisingAdapter, legacyAdvertisingAdapter (+28 more)
 
 ### Community 17 - "quorum-ratio-rollups/internal/adapter/declarative/engine_test.go"
 Cohesion: 0.27
 Nodes (21): NewCiliumEngine(), assertFamily(), assertHasDetail(), assertHasOutcome(), assertNoKind(), assertNoOutcome(), ciliumCRDNames(), daemonSetInNamespace() (+13 more)
 
 ### Community 18 - "assertHasOutcome"
-Cohesion: 0.17
-Nodes (31): assertHasOutcome(), runManaged(), TestCondition_ClusterScopedListsWithoutNamespace(), TestCondition_ConditionStatus(), TestCondition_InvalidAPIVersionErrors(), TestCondition_InvalidSelectorErrors(), TestCondition_ListErrorDescribesNamespaceScope(), TestCondition_ListNameFallsBackToKind() (+23 more)
+Cohesion: 0.14
+Nodes (39): assertHasOutcome(), runManaged(), TestCondition_ClusterScopedListsWithoutNamespace(), TestCondition_ConditionStatus(), TestCondition_InvalidAPIVersionErrors(), TestCondition_InvalidSelectorErrors(), TestCondition_ListErrorDescribesNamespaceScope(), TestCondition_ListNameFallsBackToKind() (+31 more)
 
 ### Community 19 - "NewRootCommand"
 Cohesion: 0.23
 Nodes (11): NewRootCommand(), signalContext(), TestSignalContext_PropagatesParentCancellation(), TestSignalContext_SIGINTCancels(), TestSignalContext_SIGTERMCancels(), TestSignalContext_StopReleasesContext(), TestNewRootCommand_BasicWiring(), TestNewRootCommand_HelpDoesNotErrorWithoutKubeconfig() (+3 more)
 
 ### Community 20 - ".Run"
-Cohesion: 0.05
-Nodes (72): TestCountAbsent(), TestFamilyOutcome(), TestOutcomeValid(), TestRun_EmitsSpan(), daemonSetWithAnnotations(), lockCheck(), lockJSON(), nodeRebootCheck() (+64 more)
+Cohesion: 0.06
+Nodes (59): TestCountAbsent(), TestFamilyOutcome(), TestOutcomeValid(), TestRun_EmitsSpan(), daemonSetWithAnnotations(), lockCheck(), lockJSON(), nodeRebootCheck() (+51 more)
 
-### Community 21 - "CheckResult"
-Cohesion: 0.07
-Nodes (30): boundedNodeList(), check(), listIssuerObjects(), TestBoundedNodeListCapsAtMax(), Adapter, Adapter, dnsProbeLauncher, check() (+22 more)
+### Community 21 - "sigs.k8s.io/controller-runtime/pkg/client.Client"
+Cohesion: 0.09
+Nodes (16): TestListSelectedHealthChecks_ErrorNamesScope(), failingHealthCheckListClient, fakeClientFactory, Adapter, dnsProbeLauncher, noMatchListClient, factory, adapterOutcome() (+8 more)
 
 ### Community 22 - "quorum-ratio-rollups/internal/probe/pod_test.go"
 Cohesion: 0.25
@@ -709,7 +714,7 @@ Nodes (3): runLockstep(), TestVersionLockstepDetectsDrift(), TestVersionLockstep
 
 ### Community 51 - "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured.Unstructured"
 Cohesion: 0.06
-Nodes (54): certificateCheck(), certificateDetails(), certManagerComponents(), conditionDetails(), conditionStatus(), conditionType(), daysRemaining(), daysThreshold() (+46 more)
+Nodes (56): certificateCheck(), certificateDetails(), certManagerComponents(), check(), conditionDetails(), conditionStatus(), conditionType(), daysRemaining() (+48 more)
 
 ### Community 52 - "internal/adapter/certmanager/adapter_test.go"
 Cohesion: 0.10
@@ -720,35 +725,35 @@ Cohesion: 0.08
 Nodes (60): absoluteDNSName(), result, join(), lookupCNAME(), lookupIPs(), lookupSRV(), main(), missingAnswers() (+52 more)
 
 ### Community 54 - "DefaultOptions"
+Cohesion: 0.17
+Nodes (20): appFakeAdapter, DefaultOptions(), TestValidate_Retention(), BuildManagerOptions(), NewScheme(), TestBuildManagerOptions_CertWatchers(), TestBuildManagerOptions_DefaultsHaveNoCertWatchers(), TestBuildManagerOptions_InsecureMetricsHasNoFilter() (+12 more)
+
+### Community 55 - "AddonCheck"
 Cohesion: 0.12
-Nodes (26): appFakeAdapter, DefaultOptions(), TestValidate_Retention(), BuildAdapterRegistry(), BuildManagerOptions(), NewScheme(), TestBuildAdapterRegistry_RegistersBuiltInAdapters(), TestBuildAdapterRegistry_WrapsRegistrationErrors() (+18 more)
+Nodes (30): AddonCheckRuntimeRunner, publicationCandidate, publicationRank, RuntimeAttempt, RuntimeFence, RuntimeRunClients, addonCheckInterval(), addonCheckTargetRef() (+22 more)
 
-### Community 55 - "AddonCheckRuntimeRunner"
-Cohesion: 0.14
-Nodes (22): AddonCheckRuntimeRunner, publicationCandidate, publicationRank, RuntimeAttempt, RuntimeDispatchResolver, RuntimeFence, RuntimeRunClients, RuntimeRunFactory (+14 more)
+### Community 56 - "k8s.io/apimachinery/pkg/apis/meta/v1.Time"
+Cohesion: 0.17
+Nodes (11): truncateChildren(), childAt(), TestTruncateChildrenCapsAtTheLimit(), TestTruncateChildrenIsDeterministic(), TestTruncateChildrenKeepsTheFailingAndFrozenChildren(), TestTruncateChildrenKeepsTheNeverReconciledChild(), TestTruncateChildrenLeavesSmallAggregatesAlone(), addonCheckMirroredObservation() (+3 more)
 
-### Community 56 - "truncateChildren"
-Cohesion: 0.29
-Nodes (9): rankSeverity(), truncateChildren(), childAt(), TestRankSeverityCoercesEmptyToUnknown(), TestTruncateChildrenCapsAtTheLimit(), TestTruncateChildrenIsDeterministic(), TestTruncateChildrenKeepsTheFailingAndFrozenChildren(), TestTruncateChildrenKeepsTheNeverReconciledChild() (+1 more)
-
-### Community 57 - "HealthReportResult"
-Cohesion: 0.06
-Nodes (44): TestWorstResult(), WorstResult(), TestHealthReportResultSeverity_EmptyAndUnrecognizedReturnZero(), Project Structure & Module Organization, DNSCheckReconciler, dnsPairOutcome, dnsProbeRunner, report() (+36 more)
+### Community 57 - "time.Duration"
+Cohesion: 0.04
+Nodes (55): fakeClock, Project Structure & Module Organization, reportsOptions, DNSCheckReconciler, dnsPairOutcome, dnsProbeRunner, An explicit resolver is unreachable, Answers exist but the expectation fails (+47 more)
 
 ### Community 58 - "assertHasDetail"
-Cohesion: 0.15
-Nodes (33): assertHasDetail(), NewAzureWorkloadIdentityEngine(), healthyAzureWIObjects(), TestAzureWorkloadIdentity_AbsentWebhookFails(), TestAzureWorkloadIdentity_Capabilities(), TestAzureWorkloadIdentity_HealthyClusterAllPass(), TestAzureWorkloadIdentity_NoOptedInPodsProjectionSkipped(), TestAzureWorkloadIdentity_UnpopulatedCABundleFails() (+25 more)
+Cohesion: 0.16
+Nodes (32): assertHasDetail(), NewAzureWorkloadIdentityEngine(), healthyAzureWIObjects(), TestAzureWorkloadIdentity_AbsentWebhookFails(), TestAzureWorkloadIdentity_Capabilities(), TestAzureWorkloadIdentity_HealthyClusterAllPass(), TestAzureWorkloadIdentity_NoOptedInPodsProjectionSkipped(), TestAzureWorkloadIdentity_UnpopulatedCABundleFails() (+24 more)
 
 ### Community 59 - "Execute"
-Cohesion: 0.15
-Nodes (24): FailureSummary(), Budget, SealResult(), checkResult(), resultBudget(), TestCompletedVerdictsAreEvidenceButEmptyRunIsNot(), TestEvidenceStringBudgetRejectsBeforeMarshal(), TestResultBoundaries() (+16 more)
+Cohesion: 0.12
+Nodes (33): NewCache(), revision(), TestCacheCanceledCompilationIsNotCachedOrPinned(), TestCacheIdleLRUAndActiveBounds(), TestCachePinsSurviveIdleEvictionAndCompileOutsideLock(), TestCacheRejectsIncompleteRevisionKey(), TestCacheRevisionIsolationAndPanicCleanup(), FailureSummary() (+25 more)
 
 ### Community 60 - ".Run"
 Cohesion: 0.16
 Nodes (47): assertCheck(), findCheck(), ksmService(), passingLauncher(), readyPod(), runRequest(), TestRun_AllFamiliesDisabledEmitsSentinelSkip(), TestRun_HealthyDeploymentAndEndpointsPass() (+39 more)
 
 ### Community 61 - "newFakeClient"
-Cohesion: 0.12
+Cohesion: 0.14
 Nodes (27): clientObject, NewCiliumEngine(), TestCondition_ResolveVersion(), assertNoKind(), ciliumCRDNames(), daemonSetInNamespace(), establishedCRD(), healthyObjects() (+19 more)
 
 ### Community 62 - "assertHasDetail"
@@ -768,32 +773,32 @@ Cohesion: 0.08
 Nodes (23): CLI: `run` and `--wait` (#263, contracts/cli-commands.md), Dependencies & Execution Order, Engine: generalise the trigger (#264, contracts/run-trigger.md), Format: `[ID] [P?] [Story] Description`, Implementation Strategy, Incremental Delivery (recommended PR sequence), MVP First (US1 only), Notes (+15 more)
 
 ### Community 66 - "Outcome"
-Cohesion: 0.06
-Nodes (26): programmableAdapter, AddonDefinition, Evaluator, FamilyDefinition, Posture, runtimeStep, WorkloadKind, adapterOutcome() (+18 more)
+Cohesion: 0.08
+Nodes (22): AddonDefinition, Evaluator, FamilyDefinition, Posture, runtimeStep, VersionSource, WorkloadKind, AnnotationStalenessCheck (+14 more)
 
 ### Community 67 - "deploymentInNamespace"
-Cohesion: 0.13
-Nodes (36): TestArgoCD_PolicyOverridesWorkloadNames(), TestArgoCD_UnavailableRepoServerFails(), NewDeschedulerEngine(), TestDescheduler_AbsentClusterAllSkipped(), TestDescheduler_HealthyCronJobMode(), TestDescheduler_HealthyDeploymentMode(), TestDescheduler_InvalidPolicyFails(), assertNoOutcome() (+28 more)
+Cohesion: 0.17
+Nodes (32): TestArgoCD_PolicyOverridesWorkloadNames(), TestArgoCD_UnavailableRepoServerFails(), TestDescheduler_InvalidPolicyFails(), assertNoOutcome(), deploymentInNamespace(), podInNamespace(), TestExternalDNS_DeploymentNameThresholdOverride(), absenceEngine() (+24 more)
 
-### Community 68 - "AddonDefinitionBinding"
-Cohesion: 0.14
-Nodes (9): ADR 0009: The check kinds ship a stable `v1` as their only served version, Alternatives considered, Consequences, Decision, R1. Package layout: `api/v1` owns the seven kinds and their helpers, Edge Cases, AddonDefinition, AddonDefinitionBinding (+1 more)
+### Community 68 - ".Evaluate"
+Cohesion: 0.15
+Nodes (13): conditionStatus(), policySelector(), resourceAbsent(), ConditionCheck, FieldCheck, defaultOutcome(), conditionStatus(), ConditionCheck (+5 more)
 
 ### Community 69 - "versions"
 Cohesion: 0.05
 Nodes (37): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVersion, kind, metadata, annotations (+29 more)
 
 ### Community 70 - "quorum-ratio-rollups/test/utils/utils.go"
-Cohesion: 0.11
-Nodes (27): TestE2EShardPlannerKnowsEveryOptInAddon(), TestE2E(), AddonSelection, CoreAddons(), GetNonEmptyLines(), GetProjectDir(), InstallPrometheusOperator(), IsPrometheusCRDsInstalled() (+19 more)
+Cohesion: 0.12
+Nodes (23): TestE2EShardPlannerKnowsEveryOptInAddon(), TestE2E(), AddonSelection, CoreAddons(), GetNonEmptyLines(), GetProjectDir(), InstallPrometheusOperator(), IsPrometheusCRDsInstalled() (+15 more)
 
-### Community 71 - "main"
-Cohesion: 0.13
-Nodes (21): main(), metricsMux(), parseConfig(), publishGauges(), run(), sanitizeLabelValue(), scanAndPublish(), splitCSV() (+13 more)
+### Community 71 - "quorum-ratio-rollups/cmd/node-agent/main.go"
+Cohesion: 0.15
+Nodes (19): metricsMux(), parseConfig(), publishGauges(), sanitizeLabelValue(), scanAndPublish(), splitCSV(), TestParseConfig(), TestSanitizeLabelValue() (+11 more)
 
 ### Community 73 - "k8s.io/apimachinery/pkg/runtime.Object"
 Cohesion: 0.08
-Nodes (12): TestSchemeBuilderRegisterReturnsSelf(), AddonDefinitionList, TestSchemeBuilderRegisterReturnsSelf(), AddonCheckList, ClusterHealthList, DNSCheckList, HealthCheckList, HealthReportList (+4 more)
+Nodes (12): TestDeepCopyIntoExercise(), AddonDefinitionList, collectionPageClient, AddonCheckList, ClusterHealthList, DNSCheckList, HealthCheckList, HealthReportList (+4 more)
 
 ### Community 74 - "common.sh"
 Cohesion: 0.13
@@ -804,12 +809,12 @@ Cohesion: 0.07
 Nodes (27): Content Quality, Feature Readiness, Notes, Requirement Completeness, Specification Quality Checklist: Pre-1.0 CRD Validation Hardening, Complexity Tracking, Constitution Check, Documentation (this feature) (+19 more)
 
 ### Community 76 - "observeCheck"
-Cohesion: 0.08
-Nodes (40): healthCheckTargetSnapshot, conditionsOf(), blockedBy(), AddonCheckEvidenceAged(), addonCheckEvidenceEligibility(), AddonCheckEvidenceWindow(), addonCheckFreshness(), TestEvidenceEligibilityByAttemptReason() (+32 more)
+Cohesion: 0.21
+Nodes (16): conditionsOf(), blockedBy(), acceptedCondition(), TestObserveCheckEmitsCadenceClampedOncePerEpisode(), checkGaugeValue(), drainEvents(), readyCondition(), testCheckObject() (+8 more)
 
 ### Community 77 - "newScheme"
-Cohesion: 0.06
-Nodes (32): addonSA(), TestAdapterClient(), TestRunAddonCheckFailsClosedWhenNamespaceEmptyInCluster(), TestRunAddonCheckFailsClosedWithoutScopedClient(), SAUsername(), TestClientForSetsImpersonationAndMemoizes(), TestSAUsername(), TestAddToScheme() (+24 more)
+Cohesion: 0.05
+Nodes (43): addonSA(), TestAdapterClient(), TestRunAddonCheckFailsClosedWhenNamespaceEmptyInCluster(), TestRunAddonCheckFailsClosedWithoutScopedClient(), SAUsername(), TestClientForSetsImpersonationAndMemoizes(), TestSAUsername(), TestAddToScheme() (+35 more)
 
 ### Community 78 - "Implementation Plan: Quorum/Ratio Semantics for Managed-Resource Rollups"
 Cohesion: 0.07
@@ -819,9 +824,9 @@ Nodes (25): Content Quality, Feature Readiness, Notes, Requirement Completeness,
 Cohesion: 0.07
 Nodes (24): Coverage Statement — v0.5.0 Release Gate (#217), Intentionally excluded, Perspective results (SC-001), Post-anchor deltas, Reviewed, Scope notes, Adversarial Review Findings — v0.5.0 Release Gate (#217), API-1: HealthCheck status.summary MaxLength=1024 wedges mirroring on long condition messages (high) (+16 more)
 
-### Community 80 - ".rollup"
-Cohesion: 0.09
-Nodes (33): nodeCertRollupDecision, nodeHealthEvaluation, decideNodeCertRollup(), healthReportForNodeCert(), nodeOutcomeToResult(), putIfNotEmpty(), TestDecideNodeCertRollup(), writeNodeHealthReport() (+25 more)
+### Community 80 - "nodeHealthEvaluation"
+Cohesion: 0.18
+Nodes (18): nodeHealthEvaluation, healthReportForNodeCert(), nodeOutcomeToResult(), putIfNotEmpty(), aggregateNodeHealth(), healthReportForNodeHealth(), mergeNodeHealthEvaluation(), nodeHealthCheckLabel() (+10 more)
 
 ### Community 81 - "Scan"
 Cohesion: 0.14
@@ -836,12 +841,12 @@ Cohesion: 0.08
 Nodes (25): 1. Initialize Analysis Context, 2. Load Artifacts (Progressive Disclosure), 3. Build Semantic Models, 4. Detection Passes (Token-Efficient Analysis), 5. Severity Assignment, 6. Produce Compact Analysis Report, 7. Provide Next Actions, 8. Offer Remediation (+17 more)
 
 ### Community 84 - ".Run"
-Cohesion: 0.05
-Nodes (88): exitRecorder, fakeDNSLauncher, clientObject, fakeLauncher, New(), adapterWithLauncher(), assertHasDetail(), assertHasOutcome() (+80 more)
+Cohesion: 0.06
+Nodes (87): fakeDNSLauncher, clientObject, fakeLauncher, dnsProbePodName(), New(), adapterWithLauncher(), assertHasDetail(), assertHasOutcome() (+79 more)
 
 ### Community 85 - "github.com/spf13/cobra.Command"
-Cohesion: 0.10
-Nodes (21): exportOptions, lsOptions, newDefinitionBindCommand(), newDefinitionCollisionsCommand(), newDefinitionDrainCommand(), newDefinitionCommand(), newDefinitionRenderCommand(), readDefinition() (+13 more)
+Cohesion: 0.08
+Nodes (29): exportOptions, statusReport, newFactory(), newScheme(), newDefinitionBindCommand(), newDefinitionCollisionsCommand(), newDefinitionDrainCommand(), newDefinitionCommand() (+21 more)
 
 ### Community 86 - "Quickstart Validation: Quorum/Ratio Rollups"
 Cohesion: 0.08
@@ -851,17 +856,17 @@ Nodes (22): Configuration surface (AddonCheck), Contract: Ratio Rollup Threshold
 Cohesion: 0.07
 Nodes (27): Dependencies and Execution Order, Documentation for User Story 4, Format: `[ID] [P?] [Story] Description`, Implementation for User Story 1, Implementation for User Story 2, Implementation for User Story 3, Implementation Strategy, Incremental Delivery (+19 more)
 
-### Community 88 - "newRootCommand"
-Cohesion: 0.06
-Nodes (48): globalOptions, main(), runMain(), TestMain_BadFlagExitsNonZero(), TestMain_HelpExitsZero(), TestMain_RunsAsMainOnDemand(), defaultClientConfig(), newFactory() (+40 more)
+### Community 88 - "exportFactory"
+Cohesion: 0.42
+Nodes (11): alphaCRD(), alphaObject(), documents(), execExport(), exportFactory(), TestExportGivesASpeclessObjectAnEmptySpec(), TestExportNamespaceFilterKeepsClusterScopedKinds(), TestExportRefusesWhenNothingServesAlpha() (+3 more)
 
-### Community 89 - "nodeagent_metrics_test.go"
+### Community 89 - "test/e2e/healthreport_helpers_test.go"
+Cohesion: 0.22
+Nodes (10): checkResult, eventList, healthReport, healthReportList, addonCheckLastResult(), addonCheckReadyTrue(), dumpAddonCheckDiagnostics(), latestHealthReport() (+2 more)
+
+### Community 90 - "sigs.k8s.io/controller-runtime/pkg/client.Object"
 Cohesion: 0.07
-Nodes (32): agentEndpoint, checkResult, eventList, healthReport, healthReportList, nodeHealthStatusView, addonCheckLastResult(), addonCheckReadyTrue() (+24 more)
-
-### Community 90 - "time.Duration"
-Cohesion: 0.04
-Nodes (71): duration(), fakeClock, kindDescriptor, lsRow, runOptions, runOutcome, runTarget, snapshot (+63 more)
+Nodes (31): snapshot, drainFixture, failingReportCreateClient, refusingClient, cadence(), TestCadenceRendering(), addonCheckSnapshot(), addonCheckTimeout() (+23 more)
 
 ### Community 91 - "versions"
 Cohesion: 0.05
@@ -872,16 +877,16 @@ Cohesion: 0.08
 Nodes (25): 1. Initialize Analysis Context, 2. Load Artifacts (Progressive Disclosure), 3. Build Semantic Models, 4. Detection Passes (Token-Efficient Analysis), 5. Severity Assignment, 6. Produce Compact Analysis Report, 7. Provide Next Actions, 8. Offer Remediation (+17 more)
 
 ### Community 93 - "join"
-Cohesion: 0.11
-Nodes (28): serviceAccountToken(), join(), runMain(), TestMain_BadFlagExitsNonZero(), TestMain_ExitsNonZeroOnWriteError(), TestMain_HelpExitsZero(), TestMain_RunsAsMainOnDemand(), TestMain_WritesArtifacts() (+20 more)
+Cohesion: 0.10
+Nodes (32): serviceAccountToken(), join(), runMain(), TestMain_BadFlagExitsNonZero(), TestMain_ExitsNonZeroOnWriteError(), TestMain_HelpExitsZero(), TestMain_RunsAsMainOnDemand(), TestMain_WritesArtifacts() (+24 more)
 
 ### Community 94 - "fathomctl_lifecycle_test.go"
 Cohesion: 0.09
 Nodes (36): lifecycleCLI, TestE2EShardPlannerIncludesTheLifecycleShard(), TestE2EShardPlannerKnowsEveryOptInAddon(), TestE2E(), agentDaemonSets(), applySampleChecks(), buildLifecycleCLI(), checksPresent() (+28 more)
 
 ### Community 95 - "FamilyPolicy"
-Cohesion: 0.07
-Nodes (51): adapterOutcome(), csvThreshold(), deploymentAvailable(), dnsProbePodName(), dnsTargets(), endpointTarget(), familyForTarget(), int32Threshold() (+43 more)
+Cohesion: 0.08
+Nodes (42): adapterOutcome(), csvThreshold(), deploymentAvailable(), dnsProbePodName(), dnsTargets(), endAdapterRunSpan(), endpointTarget(), familyForTarget() (+34 more)
 
 ### Community 96 - "Tasks: Adversarial Codebase Review for the v0.5.0 Release Gate"
 Cohesion: 0.09
@@ -896,24 +901,24 @@ Cohesion: 0.10
 Nodes (20): Assumptions, Clarifications, D1 — Staleness is a signal, never a verdict change, D2 — Cadence is published for self-scheduling kinds; the aggregate is fixed at its derivation, D3 — "Staleness" is the canonical term; "freshness" is not used, Dependencies and Constraints, Edge Cases, Feature Specification: Cadence-Aware Staleness Semantics for ClusterHealth (+12 more)
 
 ### Community 100 - "RuntimeLeadership"
-Cohesion: 0.09
-Nodes (4): RuntimeLeadership, sessionEnded(), sessionStarted(), TestRuntimeWorkerPoolRunsOnlyInsideAnAdmissibleSession()
+Cohesion: 0.12
+Nodes (5): runtimeDispatchGate, runtimeGateFixture, RuntimeLeadership, sessionEnded(), sessionStarted()
 
 ### Community 101 - "Execution Steps"
 Cohesion: 0.12
 Nodes (15): 1. Initialize Convergence Context, 2. Load Artifacts (Progressive Disclosure), 3. Build the Intent Inventory, 4. Assess the Codebase and Classify Findings, 5. Assign Severity, 6. Present the In-Session Findings Summary, 7. Append Convergence Tasks (or report converged), 8. Provide Next Actions (Handoff) (+7 more)
 
 ### Community 102 - "ObserveCheck"
-Cohesion: 0.11
-Nodes (27): ctrlRegistryGather(), gatherCheckSeries(), gatherOneHot(), TestCheckIntervalSeries(), TestCheckIntervalWithdrawnWhenUnresolvable(), TestDeleteCheckSeries(), TestObserveCheckFlipsResult(), TestObserveCheckOneHotInvariant() (+19 more)
+Cohesion: 0.15
+Nodes (23): gatherCheckSeries(), gatherOneHot(), TestCheckIntervalSeries(), TestCheckIntervalWithdrawnWhenUnresolvable(), TestDeleteCheckSeries(), TestObserveCheckFlipsResult(), TestObserveCheckOneHotInvariant(), TestObserveCheckSentinels() (+15 more)
 
 ### Community 103 - "app/run.go"
-Cohesion: 0.09
-Nodes (5): newNodeCertReconciler(), ensureNode(), healthyNodeConditions(), nodeHealthPrivilegeSummary(), TestNodeHealthPrivilegeSummary()
+Cohesion: 0.08
+Nodes (9): newNodeCertReconciler(), setNodeAgentDaemonSetStatus(), ensureNode(), healthyNodeConditions(), nodeHealthPrivilegeSummary(), TestNodeHealthPrivilegeSummary(), init(), newCheckGauges() (+1 more)
 
 ### Community 104 - "execVerb"
-Cohesion: 0.05
-Nodes (113): lifecycleEnv, seedRelease(), TestInstallDevelopmentBuildPinsByTag(), TestInstallFreshCluster(), TestInstallOntoCompatibleLeftoverCRDsKeepsResources(), TestInstallRefusals(), TestInstallRefusalsWriteNothing(), TestInstallRolloutTimeout() (+105 more)
+Cohesion: 0.07
+Nodes (85): lifecycleEnv, seedRelease(), TestImageRepositoriesMatchTheChart(), TestInstallDevelopmentBuildPinsByTag(), TestInstallFreshCluster(), TestInstallOntoCompatibleLeftoverCRDsKeepsResources(), TestInstallRefusals(), TestInstallRefusalsWriteNothing() (+77 more)
 
 ### Community 105 - "properties"
 Cohesion: 0.14
@@ -924,32 +929,32 @@ Cohesion: 0.18
 Nodes (23): Load(), TestLoad_RetentionPrecedence(), newTestFlags(), TestDefaultOptions_MatchFlagDefaults(), TestLoad_ConfigOverridesDefault(), TestLoad_DNSCheckMaxConcurrentProbesPrecedence(), TestLoad_EnvOverridesConfig(), TestLoad_FlagOverridesEverything() (+15 more)
 
 ### Community 107 - "drainFixtures"
-Cohesion: 0.12
-Nodes (24): writeRecorder, ExitCode(), TestDefinitionCollisions(), leaseEpoch(), sameEpoch(), drainCommandFactory(), drainFixtures(), fieldValue() (+16 more)
+Cohesion: 0.11
+Nodes (26): writeRecorder, main(), runMain(), TestMain_BadFlagExitsNonZero(), TestMain_HelpExitsZero(), TestMain_RunsAsMainOnDemand(), ExitCode(), TestDefinitionCollisions() (+18 more)
 
 ### Community 108 - "k8s.io/api/core/v1.Pod"
-Cohesion: 0.09
-Nodes (21): maxRestartCount(), podReady(), deploymentAvailable(), int32Threshold(), maxRestartCount(), podReady(), podTarget(), checkPods() (+13 more)
+Cohesion: 0.11
+Nodes (24): boundedNodeList(), maxRestartCount(), podReady(), podTarget(), TestBoundedNodeListCapsAtMax(), maxRestartCount(), podReady(), podTarget() (+16 more)
 
 ### Community 109 - "assertFamily"
 Cohesion: 0.26
 Nodes (14): assertFamily(), NewIstioEngine(), istioAmbientObjects(), istioCRDObjects(), istiodControlPlane(), istioHealthyObjects(), istioInjectorConfig(), istioValidatorConfig() (+6 more)
 
-### Community 110 - "status.go"
-Cohesion: 0.15
-Nodes (15): commandError, crdStatus, statusReport, NormalizeVersion(), releaseInfo(), cliChartVersion(), normalizeChartVersion(), buildStatus() (+7 more)
+### Community 110 - "clientVersion"
+Cohesion: 0.13
+Nodes (14): commandError, operatorVersion, versionInfo, releaseInfo(), discoverNamespacedKinds(), hasVerbs(), TestDiscoverNamespacedKindsFailsClosedOnPartialDiscovery(), buildSetting() (+6 more)
 
 ### Community 111 - "PolicyRule"
-Cohesion: 0.21
+Cohesion: 0.19
 Nodes (13): hasResource(), hasVerb(), TestRBACRulesDeclaresDryRunException(), hasResource(), hasVerb(), TestRBACRulesDeclaresProbeException(), hasResource(), hasVerb() (+5 more)
 
 ### Community 112 - "helmRelease"
-Cohesion: 0.09
-Nodes (14): eventLog, fakeReleaseClient, helmRelease, helmReleaseClient, recordingLister, releaseClient, releaseRequest, valueFlags (+6 more)
-
-### Community 113 - "k8s.io/apimachinery/pkg/runtime.Scheme"
 Cohesion: 0.08
-Nodes (19): AddonCheckReconciler, ClusterHealthReconciler, HealthCheckReconciler, HealthReportRetentionReconciler, reportSource, newScheme(), clearClusterHealthAggregateStatus(), TestHealthCheckEventHandler() (+11 more)
+Nodes (17): eventLog, fakeReleaseClient, helmRelease, helmReleaseClient, recordingLister, releaseClient, releaseRequest, valueFlags (+9 more)
+
+### Community 113 - "AddonCheckReconciler"
+Cohesion: 0.09
+Nodes (18): AddonCheckReconciler, ClusterHealthReconciler, HealthCheckReconciler, clearClusterHealthAggregateStatus(), clusterHealthCoversNamespace(), clusterHealthSelectsHealthCheck(), namespaceScope(), selectorFromSpec() (+10 more)
 
 ### Community 114 - "Feature Specification: DNSCheck Resource Contract"
 Cohesion: 0.11
@@ -959,13 +964,13 @@ Nodes (18): Assumptions, Clarifications, Dependencies, Edge Cases, Feature Speci
 Cohesion: 0.13
 Nodes (15): Complexity Tracking, Constitution Check, Documentation (this feature), Implementation Phases, Implementation Plan: Cadence-Aware Staleness Semantics for ClusterHealth, Phase A — Staleness derivation (the reported defect), Phase B — Cadence publication, Phase C — Shipped alerting rules (+7 more)
 
-### Community 116 - "printInstalled"
-Cohesion: 0.17
-Nodes (17): imagePinning, installResult, usageError, imageReferences(), imageValues(), lookupValue(), pinning(), rejectImageOverrides() (+9 more)
+### Community 116 - "runInstall"
+Cohesion: 0.11
+Nodes (26): imagePinning, installResult, lifecycleClients, lifecycleOptions, refusalList, usageError, imageReferences(), imageValues() (+18 more)
 
-### Community 117 - "cmd/node-agent/main.go"
-Cohesion: 0.27
-Nodes (20): boundedContext(), certificatePass(), certificatePassWithClock(), TestProbeHealthz(), healthPass(), healthPassWithClock(), main(), parseConfig() (+12 more)
+### Community 117 - "HealthReportResult"
+Cohesion: 0.12
+Nodes (26): TestHealthReportResultSeverity_EmptyAndUnrecognizedReturnZero(), healthCheckTargetSnapshot, TestVerdictPasses(), verdictPasses(), rankSeverity(), TestRankSeverityCoercesEmptyToUnknown(), describeDNSFailure(), firstOutcomeWithResult() (+18 more)
 
 ### Community 118 - "properties"
 Cohesion: 0.12
@@ -979,33 +984,33 @@ Nodes (41): alm-examples, capabilities, apiVersion, owned, base64data, mediatype
 Cohesion: 0.38
 Nodes (11): capNames(), optedInPod(), runProjection(), TestPodProjection_AllInjectedPasses(), TestPodProjection_CapNames(), TestPodProjection_InactivePodsSkipped(), TestPodProjection_MissingEnvOnlyFails(), TestPodProjection_MissingVolumeFails() (+3 more)
 
-### Community 121 - "Guard"
-Cohesion: 0.07
-Nodes (18): RuntimeEvaluatorFactory, injectedHeaders, runtimeIdentityTransport, RuntimeAuthority, hasFailureReason(), ResolveRuntimeAuthority(), helperDGuard(), Guard (+10 more)
+### Community 121 - "apiRoute"
+Cohesion: 0.12
+Nodes (8): injectedHeaders, runtimeIdentityTransport, urlQuery(), apiVersionToken(), apiRoute, guardedTransport, observedRead, permissionObservations
 
 ### Community 122 - "Core Principles"
 Cohesion: 0.12
 Nodes (16): Core Principles, Development Workflow & Quality Gates, Engineering Constraints, Fathom Constitution, Fathom-Specific Constraints, Governance, I. Explicit State Over Implicit Behavior, II. Git Is the Durable Desired-State Boundary (+8 more)
 
 ### Community 123 - ".Evaluate"
-Cohesion: 0.10
-Nodes (21): policyNamespaces(), TestPolicyNamespaces_EmptyMeansAllNamespaces(), TestPolicyNamespaceResolution(), FieldCheck, PodProjectionCheck, namespaceScope(), defaultOutcome(), TestPolicyNamespaceResolution() (+13 more)
+Cohesion: 0.20
+Nodes (10): PodProjectionCheck, containerHasEnv(), formatSelector(), PodProjectionCheck, hasProjectedTokenVolume(), capNames(), containerHasEnv(), formatSelector() (+2 more)
 
 ### Community 124 - "5. ClusterHealth staleness is the stalest child, and is a signal not a verdict"
 Cohesion: 0.15
 Nodes (13): 5. ClusterHealth staleness is the stalest child, and is a signal not a verdict, Accepted tradeoff: detection latency in mixed aggregates, Alternative rejected: add a parallel field, Consequences, Context and Problem Statement, Decision, Rationale, References (+5 more)
 
 ### Community 125 - "dnscheck_validation_test.go"
-Cohesion: 0.25
-Nodes (9): newToken(), TestNewToken_Format(), gatherGaugeValue(), lastRunGaugeValue(), newDNSNamespace(), dnsNameserverAddress(), TestDNSNameserverAddress(), boolPtr() (+1 more)
+Cohesion: 0.24
+Nodes (9): gatherGaugeValue(), lastRunGaugeValue(), newDNSCheckReconciler(), newDNSNamespace(), dnsNameserverAddress(), dur(), TestDNSNameserverAddress(), boolPtr() (+1 more)
 
 ### Community 126 - "Execution Steps"
 Cohesion: 0.12
 Nodes (15): 1. Initialize Convergence Context, 2. Load Artifacts (Progressive Disclosure), 3. Build the Intent Inventory, 4. Assess the Codebase and Classify Findings, 5. Assign Severity, 6. Present the In-Session Findings Summary, 7. Append Convergence Tasks (or report converged), 8. Provide Next Actions (Handoff) (+7 more)
 
-### Community 127 - "AddonCheck"
-Cohesion: 0.02
-Nodes (115): TestDeepCopyIntoExercise(), Engineering Guardrails, What Fathom Is, checkRef, Context, ADR 0010: HealthReports outlive their check for a bounded window, Alternatives considered, Consequences (+107 more)
+### Community 127 - "HealthCheck"
+Cohesion: 0.03
+Nodes (84): Engineering Guardrails, What Fathom Is, checkRef, healthCheckTargetHandler, healthCheckTargetIdentity, healthCheckTargetReader, healthCheckTargetRegistry, ADR 0009: The check kinds ship a stable `v1` as their only served version (+76 more)
 
 ### Community 128 - "Contract: `ClusterHealth.Status`"
 Cohesion: 0.14
@@ -1013,43 +1018,43 @@ Nodes (12): Contract: `ClusterHealth.Status`, New guarantees, `status.children[]
 
 ### Community 129 - "Registry"
 Cohesion: 0.10
-Nodes (17): addonAdapterLookup, buildRuntimeSnapshot(), DispatchBarrier, Registry, Resolution, RuntimeEntry, RuntimeProvenance, RuntimeRevision (+9 more)
+Nodes (15): RuntimeDispatchResolver, buildRuntimeSnapshot(), DispatchBarrier, Registry, Resolution, RuntimeEntry, RuntimeProvenance, RuntimeRevision (+7 more)
 
 ### Community 130 - "testing.T"
 Cohesion: 0.03
-Nodes (121): requireAPIServer(), TestDNSCheckAdmission(), TestDNSCheckDefaults(), TestDNSCheckHasNoPauseField(), validDNSCheck(), TestAddToScheme(), TestGroupVersion(), TestHealthReportResultSeverity_OrderingAcrossEnumValues() (+113 more)
+Nodes (108): TestAddToScheme(), TestGroupVersion(), TestSchemeBuilderRegisterReturnsSelf(), TestHealthReportResultSeverity_OrderingAcrossEnumValues(), TestHealthReportResultSeverity_PassIsLowestNonZero(), TestNodeHealthNodeResultsCapMatchesSchema(), specValidationRules(), TestEveryGeneratedCRDIsCategorised() (+100 more)
 
 ### Community 131 - "quorum-ratio-rollups/internal/controller/nodecertificatecheck_helpers.go"
-Cohesion: 0.11
-Nodes (13): TestWorstResult(), WorstResult(), TestHealthReportResultSeverity_EmptyAndUnrecognizedReturnZero(), TestHealthReportResultSeverity_OrderingAcrossEnumValues(), TestHealthReportResultSeverity_PassIsLowestNonZero(), aggregateNodeReports(), controlPlaneTolerations(), healthReportForNodeCert() (+5 more)
+Cohesion: 0.17
+Nodes (9): aggregateNodeReports(), controlPlaneTolerations(), healthReportForNodeCert(), joinPaths(), nodeOutcomeToResult(), pruneNodeCertHealthReports(), putIfNotEmpty(), resolveTolerations() (+1 more)
 
 ### Community 132 - "Tasks: Pre-1.0 CRD Validation Hardening"
 Cohesion: 0.12
 Nodes (16): Dependencies & Execution Order, Format: `[ID] [P?] [Story] Description`, Implementation for User Story 1, Implementation for User Story 2, Implementation for User Story 3, Parallel Example: User Story 1, Parallel Opportunities, Phase 1: Setup (+8 more)
 
 ### Community 133 - "lifecycle.go"
-Cohesion: 0.15
-Nodes (22): operatorVersion, permissionScope, refusalList, versionInfo, deploymentAvailable(), deploymentAvailable(), deploymentAvailable(), describeManager() (+14 more)
+Cohesion: 0.11
+Nodes (34): permission, permissionScope, deploymentAvailable(), deploymentAvailable(), deploymentAvailable(), cliChartVersion(), deploymentAvailable(), describeManager() (+26 more)
 
 ### Community 134 - "renderRuntimeChart"
 Cohesion: 0.12
 Nodes (36): chartAppVersion(), managerImages(), TestHelmDigestsReplaceTags(), TestHelmImagesDefaultToTheAppVersionTag(), TestHelmRejectsMalformedDigests(), helmAnnotations(), helmObjectNamed(), TestHelmDynatracePresetExplicitInsecureSkipVerify() (+28 more)
 
 ### Community 135 - "install"
-Cohesion: 0.06
-Nodes (45): install, managedBy, Air-gapped clusters, Check again, right now, fathomctl, Install, Install, upgrade and remove Fathom, Mixing fathomctl and Helm (+37 more)
+Cohesion: 0.05
+Nodes (49): install, managedBy, Air-gapped clusters, Check again, right now, fathomctl, Install, Install, upgrade and remove Fathom, Mixing fathomctl and Helm (+41 more)
 
 ### Community 136 - "versions"
 Cohesion: 0.05
 Nodes (36): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVersion, kind, metadata, annotations (+28 more)
 
-### Community 137 - "newHealthCheckTargetRegistry"
-Cohesion: 0.13
-Nodes (21): healthCheckTargetHandler, healthCheckTargetIdentity, healthCheckTargetReader, healthCheckTargetRegistry, newHealthCheckTargetRegistry(), normalizeHealthCheckTarget(), TestAddonCheckTargetHandlerBoundsSummary(), TestAddonCheckTargetHandlerCompatibility() (+13 more)
+### Community 137 - "factory"
+Cohesion: 0.14
+Nodes (20): factory, runOptions, runOutcome, runTarget, waitResult, reportSource(), confirm(), describeGetError() (+12 more)
 
 ### Community 138 - "runReports"
-Cohesion: 0.08
-Nodes (34): describer, objectList, outputFormat, reportsOptions, table, formatMap(), newDescribeCommand(), runDescribe() (+26 more)
+Cohesion: 0.11
+Nodes (28): describer, objectList, table, formatMap(), int32PtrString(), runDescribe(), timestamp(), parseTarget() (+20 more)
 
 ### Community 139 - "quorum-ratio-rollups/internal/nodecert/paths.go"
 Cohesion: 0.19
@@ -1076,40 +1081,40 @@ Cohesion: 0.18
 Nodes (11): properties, type, type, type, config, data, enabled, runtimeLoading (+3 more)
 
 ### Community 145 - "NewBudget"
-Cohesion: 0.14
-Nodes (50): NewBudget(), NewControlGuard(), controlTargets(), serviceAccountControlTargets(), TestControlAndDelegatedRequestsShareBudget(), TestControlAndDelegatedRequestsShareResponseBytes(), TestControlGuardAllowsOnlyTheResolvedServiceAccount(), TestControlGuardClampsRequestToMaxRequestDuration() (+42 more)
+Cohesion: 0.10
+Nodes (60): NewRuntimeControlReader(), newRuntimeControlReader(), TestRuntimeControlReaderRequiresExplicitBoundary(), TestRuntimeControlReaderSharesBudgetWithoutSharingIdentity(), TestRuntimeDiagnosticsSurviveWithMetricsOff(), NewBudget(), NewControlGuard(), controlTargets() (+52 more)
 
 ### Community 146 - "EnsureCompatible"
-Cohesion: 0.23
-Nodes (12): version, CRD API Versioning Standard, CRD Maturity Ladder (alpha/beta/GA), ContractVersion Constant, contractVersionAtLeast(), EnsureCompatible(), ensureCompatible(), parseVersion() (+4 more)
+Cohesion: 0.19
+Nodes (14): version, CRD API Versioning Standard, CRD Maturity Ladder (alpha/beta/GA), SupportsRatioThresholds(), TestSupportsRatioThresholds(), ContractVersion Constant, contractVersionAtLeast(), EnsureCompatible() (+6 more)
 
-### Community 147 - "github.com/go-logr/logr.Logger"
-Cohesion: 0.07
-Nodes (46): familyRatioRollup, check(), addonCheckPolicy(), aggregateHealthReportResult(), aggregateWithRatioRollups(), copyStringMap(), healthReportChecks(), healthReportForAddonCheck() (+38 more)
+### Community 147 - "HealthReport"
+Cohesion: 0.05
+Nodes (54): HealthReportRetentionReconciler, reportSource, ADR 0010: HealthReports outlive their check for a bounded window, Alternatives considered, Consequences, Context, Decision, A minimal check (+46 more)
 
 ### Community 148 - "NewMetricsServerEngine"
 Cohesion: 0.32
 Nodes (8): NewMetricsServerEngine(), apiService(), msHealthyObjects(), TestMetricsServer_AdapterMetadata(), TestMetricsServer_HealthyPassesAllFamilies(), TestMetricsServer_MissingAPIServiceFails(), TestMetricsServer_MissingDeploymentFails(), TestMetricsServer_UnavailableAPIServiceFails()
 
 ### Community 149 - "newTestLeadership"
-Cohesion: 0.17
-Nodes (24): beginSyncedSession(), epochOf(), heldLease(), newFakeClock(), newTestLeadership(), TestAdmissionClosesAsSoonAsTheSessionContextIsCancelled(), TestAdoptLeaseRefusesOutsideALiveSession(), TestDrainAcknowledgementRequiresRevokedAdmissionAndZeroActiveRuns() (+16 more)
+Cohesion: 0.12
+Nodes (30): beginSyncedSession(), epochOf(), heldLease(), newFakeClock(), newTestLeadership(), TestAdmissionClosesAsSoonAsTheSessionContextIsCancelled(), TestAdoptLeaseRefusesOutsideALiveSession(), TestDrainAcknowledgementRequiresRevokedAdmissionAndZeroActiveRuns() (+22 more)
 
 ### Community 150 - ".agents/skills/speckit-plan/SKILL.md"
 Cohesion: 0.18
 Nodes (10): Completion Report, Done When, Key rules, Mandatory Post-Execution Hooks, Outline, Phase 0: Outline & Research, Phase 1: Design & Contracts, Phases (+2 more)
 
-### Community 151 - "lifecycle_path.go"
-Cohesion: 0.16
-Nodes (13): pathReleaseEntry, pathResult, sanctionedChange, upgradePathDecl, parseUpgradePath(), prefixV(), mustParsePath(), TestEmbeddedUpgradePathParses() (+5 more)
+### Community 151 - "addondefinition/validation.go"
+Cohesion: 0.15
+Nodes (17): TestBindingTypedSpecCannotReachSixteenKiB(), EvalContext, Guard, ValidateBindingScope(), apiVersion(), boundedSpec(), boundedString(), discoveryPath() (+9 more)
 
 ### Community 152 - "Entity: `DNSCheck`"
 Cohesion: 0.14
 Nodes (14): Changes to existing types, `cmd/probe` — dns mode flags, `DNSCheckSpec`, `DNSCheckStatus`, `DNSResolver`, `DNSTarget`, `DNSTargetResult`, Entity: `DNSCheck` (+6 more)
 
 ### Community 153 - "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1.CustomResourceDefinition"
-Cohesion: 0.10
-Nodes (24): crdFinding, objectRef, Established(), crd(), crdWithServed(), TestEstablished(), TestPreferredServedVersion(), TestPreferredServedVersion_IgnoresUnservedEntries() (+16 more)
+Cohesion: 0.07
+Nodes (46): crdFinding, crdPlan, crdStatus, objectRef, crd(), renderExported(), addLegacyProperty(), unboundClusterHealthChildren() (+38 more)
 
 ### Community 154 - ".agents/skills/speckit-specify/SKILL.md"
 Cohesion: 0.18
@@ -1140,16 +1145,16 @@ Cohesion: 0.07
 Nodes (27): Chart digests and embedding, CRD comparison and application, Format: `[ID] [P?] [Story] Description`, Implementation for User Story 1, Implementation for User Story 2, Implementation for User Story 3, Implementation for User Story 4, Implementation Strategy (+19 more)
 
 ### Community 162 - ".IsReadOnly"
-Cohesion: 0.15
-Nodes (15): allowedWrites(), repoRoot(), TestCommittedAddonRolesAreReadOnly(), TestModelGrantsAreJustified(), TestUnjustifiedGrantsCatchesViolations(), AddonServiceAccountName(), IsReadVerb(), hasResource() (+7 more)
+Cohesion: 0.14
+Nodes (16): RBACDeclarer, allowedWrites(), repoRoot(), TestCommittedAddonRolesAreReadOnly(), TestModelGrantsAreJustified(), TestUnjustifiedGrantsCatchesViolations(), AddonServiceAccountName(), IsReadVerb() (+8 more)
 
 ### Community 163 - "DefinitionLeaderEpoch"
-Cohesion: 0.07
-Nodes (8): DrainAcknowledgement, drainSession, DrainEvidence, fakeLeadershipSession, fakeRuntimeSession, RuntimeExecutionSession, sameLeaderEpoch(), DefinitionLeaderEpoch
+Cohesion: 0.12
+Nodes (4): DrainAcknowledgement, fakeRuntimeSession, RuntimeExecutionSession, DefinitionLeaderEpoch
 
-### Community 164 - "internal/nodecert/paths.go"
-Cohesion: 0.18
-Nodes (16): resolveCertPaths(), TestResolveCertPathsFiltersDisallowed(), AllowedPathPrefixes(), DefaultCertPaths(), FilterAllowedPaths(), isCertFile(), isKubeconfigFile(), MinimalMountDirs() (+8 more)
+### Community 164 - "sigs.k8s.io/controller-runtime/pkg/client.ObjectKey"
+Cohesion: 0.11
+Nodes (9): recordingClient, selectiveStartupReader, deniedReadClient, failingHealthCheckTargetClient, staleCheckClient, transientAddonCheckGetClient, helperAReadCounter, oversizedEvidenceClient (+1 more)
 
 ### Community 165 - "Feature Specification: Node-agent metrics security"
 Cohesion: 0.18
@@ -1176,7 +1181,7 @@ Cohesion: 0.18
 Nodes (10): Checklist Format (REQUIRED), Completion Report, Done When, Mandatory Post-Execution Hooks, Outline, Phase Structure, Pre-Execution Checks, Task Generation Rules (+2 more)
 
 ### Community 171 - "registry/runtime_test.go"
-Cohesion: 0.13
+Cohesion: 0.14
 Nodes (40): New(), newFake(), TestBuiltinClaimsIsIndependentOfDispatchAndStartupClaimState(), TestCapabilities(), TestConcurrentAccess(), TestLookup(), TestRegister(), TestRegister_DuplicateAddonType() (+32 more)
 
 ### Community 172 - "SetRunningInClusterForTest"
@@ -1231,21 +1236,21 @@ Nodes (9): Documentation checks, Full gate, Prerequisites, Quickstart: Validatin
 Cohesion: 0.16
 Nodes (29): dnsRequest(), newFakeClient(), simulateKubelet(), TestLauncherRun_ConcurrentRunsAreIndependent(), TestLauncherRun_DeletesPodAfterRun(), TestLauncherRun_EmptyTerminationMessageIsError(), TestLauncherRun_FailedPhasePropagatesProbeJSON(), TestLauncherRun_InvalidRequestReturnsError() (+21 more)
 
-### Community 185 - "AddonDefinition"
-Cohesion: 0.06
-Nodes (54): GrantPlan, RenderOptions, ScopedGrant, TestDefinitionCanonicalByteCapAfterAdmissionDefaults(), AddonDefinition, runtimeAdapter, compileRuntime(), CompileRuntimeScoped() (+46 more)
-
-### Community 186 - "NodeHealthCheckItem"
+### Community 185 - "Validate"
 Cohesion: 0.11
-Nodes (20): newNHC(), nodeHealthEffectiveSocket(), rejectedNodeHealthItems(), TestRejectedItemsIncludeSocketCollisions(), TestNodeHealthInvertedThresholdsAreRejected(), AllowedPathPrefixes(), AllowedSocketDirs(), AllowedSocketFiles() (+12 more)
+Nodes (28): GrantPlan, RenderOptions, ScopedGrant, TestRuntimePayloadWireMappings(), TestRuntimeResolvedPolicyIsRevalidated(), TestCanonicalDefinitionByteBoundary(), TestDefinitionStringBytesAndUTF8(), TestPodProjectionSelectorUsesKubernetesLabelValueLimit() (+20 more)
+
+### Community 186 - "nodehealth/paths.go"
+Cohesion: 0.18
+Nodes (13): AllowedPathPrefixes(), AllowedSocketDirs(), AllowedSocketFiles(), Canonical(), MountDirs(), PathAllowed(), SocketPathAllowed(), TestAllowlistsMirrorCRDRules() (+5 more)
 
 ### Community 187 - "Fathom Architecture"
 Cohesion: 0.26
 Nodes (14): ADR-0001 In-process Adapter Contract, ADR-0002 HealthReport as First-class CRD, ADR-0003 Probe-pod Model, Rationale: representative network topology without a DaemonSet, ADR-0004 HealthCheck as Thin Wrapper, Rationale: uniform wrapper preserves aggregator contract, Aggregation / Status-Mirror Chain, ClusterHealth-from-HealthCheck.status-only Invariant (+6 more)
 
-### Community 188 - "NewRootCommand"
-Cohesion: 0.14
-Nodes (16): main(), runMain(), TestMain_BadFlagExitsNonZero(), TestMain_HelpExitsZero(), TestMain_RunsAsMainOnDemand(), NewRootCommand(), signalContext(), TestSignalContext_PropagatesParentCancellation() (+8 more)
+### Community 188 - "lifecycle_replace_test.go"
+Cohesion: 0.19
+Nodes (20): alphaAddonCheck(), replaceEnv(), TestPlanDetectsAStoredVersionReplacement(), TestStatusNamesTheUpgradeRequiredForAlphaCRDs(), TestUpgradeAtTheSameVersionStillSanctionsTheReplace(), TestUpgradeReplaceAbortsWhenTheCRDWasReplacedConcurrently(), TestUpgradeReplaceDryRunPrintsTheInventoryAndChangesNothing(), TestUpgradeReplaceOverAnUnlistedInventoryReportsAnUnknownCount() (+12 more)
 
 ### Community 189 - "Implementation Plan: [FEATURE]"
 Cohesion: 0.22
@@ -1288,8 +1293,8 @@ Cohesion: 0.25
 Nodes (7): Anti-Examples: What NOT To Do, Checklist Purpose: "Unit Tests for English", Example Checklist Types & Sample Items, Execution Steps, Post-Execution Checks, Pre-Execution Checks, User Input
 
 ### Community 199 - ".Update"
-Cohesion: 0.13
-Nodes (12): createAddonCheckWithStatusForObservability(), conflictOnceStatusClient, conflictOnceStatusWriter, countingStatusClient, countingStatusWriter, nodeCertHealthReportCount(), setNodeAgentDaemonSetStatus(), setNodeAgentDaemonSetStatusFull() (+4 more)
+Cohesion: 0.14
+Nodes (11): createAddonCheckWithStatusForObservability(), conflictOnceStatusClient, conflictOnceStatusWriter, countingStatusWriter, nodeCertHealthReportCount(), setNodeAgentDaemonSetStatus(), setNodeAgentDaemonSetStatusFull(), writeNodeReport() (+3 more)
 
 ### Community 200 - "versions"
 Cohesion: 0.05
@@ -1340,8 +1345,8 @@ Cohesion: 0.29
 Nodes (6): Completion Report, Done When, Mandatory Post-Execution Hooks, Outline, Pre-Execution Checks, User Input
 
 ### Community 212 - "MustEngine"
-Cohesion: 0.10
-Nodes (20): Engine, TestMustEngine_PanicsOnInvalid(), crdAbsenceEngine(), TestCRD_AbsenceResolution(), cronJob(), runCronJob(), TestCronJobCheck(), TestCronJobCheck_AbsentInheritsOptional() (+12 more)
+Cohesion: 0.09
+Nodes (27): Engine, TestMustEngine_PanicsOnInvalid(), cronJob(), runCronJob(), TestCronJobCheck(), TestCronJobCheck_AbsentInheritsOptional(), TestCronJobCheck_PerpetualFailurePastWindowWarns(), TestCronJobCheck_SuccessMaxAgeThresholdOverride() (+19 more)
 
 ### Community 213 - "Phase 1 Data Model: DNSCheck Reconciler"
 Cohesion: 0.15
@@ -1356,20 +1361,20 @@ Cohesion: 0.15
 Nodes (13): Complexity Tracking, Constitution Check, Documentation (this feature), Implementation Plan: fathomctl CLI, Implementation Strategy, Phase 0: Research Outcome, Phase 1: Design Outcome, Project Structure (+5 more)
 
 ### Community 216 - "deepCopyContract"
-Cohesion: 0.10
-Nodes (27): deepCopyContract(), fullyPopulatedAddonCheck(), fullyPopulatedClusterHealth(), fullyPopulatedDNSCheck(), fullyPopulatedHealthCheck(), fullyPopulatedHealthReport(), fullyPopulatedNodeCertificateCheck(), fullyPopulatedNodeHealthCheck() (+19 more)
+Cohesion: 0.17
+Nodes (24): deepCopyContract(), fullyPopulatedAddonCheck(), fullyPopulatedClusterHealth(), fullyPopulatedDNSCheck(), fullyPopulatedHealthCheck(), fullyPopulatedHealthReport(), fullyPopulatedNodeCertificateCheck(), fullyPopulatedNodeHealthCheck() (+16 more)
 
 ### Community 217 - "Specification Quality Checklist: Cadence-Aware Staleness Semantics for ClusterHealth"
 Cohesion: 0.29
 Nodes (6): Content Quality, Feature Readiness, Notes, Requirement Completeness, Specification Quality Checklist: Cadence-Aware Staleness Semantics for ClusterHealth, Validation Notes
 
 ### Community 218 - "payloads.go"
-Cohesion: 0.15
-Nodes (39): EvalContext, firstError(), labelName(), requiredName(), resourceType(), selectorLabels(), validateAnnotation(), validateCheck() (+31 more)
+Cohesion: 0.31
+Nodes (23): firstError(), labelName(), requiredName(), resourceType(), selectorLabels(), validateAnnotation(), validateCheck(), validateCondition() (+15 more)
 
 ### Community 219 - "sigs.k8s.io/controller-runtime.Manager"
-Cohesion: 0.23
-Nodes (4): runtimeWiring, setupperFunc, newUncachedProbeClient(), setupWithContext()
+Cohesion: 0.15
+Nodes (7): runtimeWiring, setupperFunc, RuntimeRunFactory, ClientFactory, New(), newUncachedProbeClient(), setupWithContext()
 
 ### Community 221 - "Specification Quality Checklist: Adversarial Codebase Review for the v0.5.0 Release Gate"
 Cohesion: 0.29
@@ -1407,9 +1412,9 @@ Nodes (5): SEC-1: Report-authenticity ValidatingAdmissionPolicy exempts every no
 Cohesion: 0.29
 Nodes (5): Content Quality, Decision Depth, Notes, Requirement Completeness, Specification Quality Checklist: DNSCheck Completion
 
-### Community 231 - ".Get"
-Cohesion: 0.10
-Nodes (33): firstNamespace(), conditionStatus(), policySelector(), resourceAbsent(), containsString(), ConditionCheck, ConfigMapCheck, CRDCheck (+25 more)
+### Community 231 - "CheckResult"
+Cohesion: 0.08
+Nodes (45): firstNamespace(), containsString(), AnnotationStalenessCheck, ConfigMapCheck, CRDCheck, CronJobCheck, WebhookCheck, WorkloadCheck (+37 more)
 
 ### Community 232 - "Feature Specification: fathomctl CLI"
 Cohesion: 0.15
@@ -1492,16 +1497,16 @@ Cohesion: 0.14
 Nodes (14): Analysis remediation 2026-10-11, Assumptions, Clarifications, Decisions and Tradeoffs, Feature Specification: fathomctl Lifecycle Verbs, Functional Requirements, Key Entities, Measurable Outcomes (+6 more)
 
 ### Community 255 - "definitionE2EAPIFixture"
-Cohesion: 0.12
-Nodes (9): definitionE2EAPIFixture, definitionE2EHeldRead, TestDefinitionE2EFirstIPv4(), definitionE2EAPICertificate(), definitionE2EAPIDefinition(), definitionE2EAPIReaderGrant(), definitionE2EFirstIPv4(), definitionE2EHostGateway() (+1 more)
+Cohesion: 0.11
+Nodes (10): definitionE2EAPIFixture, definitionE2EHeldRead, TestDefinitionE2EFirstIPv4(), definitionE2EAPICertificate(), definitionE2EAPIDefinition(), definitionE2EAPIReaderGrant(), definitionE2EFirstIPv4(), definitionE2EHostGateway() (+2 more)
 
 ### Community 256 - "Implementation Plan: Runtime Addon Definitions"
 Cohesion: 0.09
 Nodes (22): Acceptance Criteria, Assumptions and Unknowns, Complexity Tracking, Constitution Check, Delivery shape (2026-09-22), Done When, Goal, Implementation Plan: Runtime Addon Definitions (+14 more)
 
 ### Community 258 - "recordingManager"
-Cohesion: 0.15
-Nodes (4): recordingCache, recordingIndexer, recordingManager, runtimeRunnables()
+Cohesion: 0.14
+Nodes (5): recordingCache, recordingIndexer, recordingManager, runtimeRunnables(), RegisterAddonDefinitionIndexes()
 
 ### Community 259 - "versions"
 Cohesion: 0.05
@@ -1527,9 +1532,9 @@ Nodes (5): Network policies, Node-agent DaemonSet (runtime-managed, always on), 
 Cohesion: 0.07
 Nodes (29): apiVersion, family, observedAt, result, summary, targetRef, kind, app.kubernetes.io/managed-by (+21 more)
 
-### Community 266 - "assertFamily"
-Cohesion: 0.30
-Nodes (13): assertFamily(), NewIstioEngine(), istioAmbientObjects(), istioCRDObjects(), istiodControlPlane(), istioHealthyObjects(), istioInjectorConfig(), istioValidatorConfig() (+5 more)
+### Community 266 - "quorum-ratio-rollups/internal/adapter/declarative/istio_test.go"
+Cohesion: 0.32
+Nodes (12): NewIstioEngine(), istioAmbientObjects(), istioCRDObjects(), istiodControlPlane(), istioHealthyObjects(), istioInjectorConfig(), istioValidatorConfig(), TestIstio_AmbientDataPlanePasses() (+4 more)
 
 ### Community 267 - "projectedLabels"
 Cohesion: 0.17
@@ -1575,9 +1580,9 @@ Nodes (5): A naive fix is wrong, Four sources currently disagree, Problem, The c
 Cohesion: 0.07
 Nodes (26): apiVersion, enabled, thresholds, kind, app.kubernetes.io/managed-by, app.kubernetes.io/name, metadata, labels (+18 more)
 
-### Community 280 - "Family"
-Cohesion: 0.11
-Nodes (19): fakeAdvertisingAdapter, legacyAdvertisingAdapter, VersionSource, TestAggregateWithRatioRollups(), Family, FamilyRatioVerdict(), RatioPercent, RatioRollup (+11 more)
+### Community 280 - "aggregateWithRatioRollups"
+Cohesion: 0.09
+Nodes (35): TestWorstResult(), WorstResult(), familyRatioRollup, aggregateHealthReportResult(), aggregateWithRatioRollups(), healthReportChecks(), healthReportForAddonCheck(), healthReportResult() (+27 more)
 
 ### Community 284 - "defaultControllers"
 Cohesion: 0.24
@@ -1599,13 +1604,13 @@ Nodes (36): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVers
 Cohesion: 0.08
 Nodes (25): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/name, metadata, labels, name, enabled (+17 more)
 
-### Community 293 - "newDrainFixture"
-Cohesion: 0.23
-Nodes (26): conditionByType(), drainDisabledBinding(), drainEpoch(), drainLeaseObject(), newDrainFixture(), newFakeSession(), requireDrainClaimMatchesTheCLI(), requireEpoch() (+18 more)
+### Community 293 - "requireCondition"
+Cohesion: 0.24
+Nodes (28): conditionByType(), requireCondition(), drainDisabledBinding(), drainEpoch(), drainLeaseObject(), newDrainFixture(), newFakeSession(), requireDrainClaimMatchesTheCLI() (+20 more)
 
-### Community 294 - "Data Model: Stable `v1` API for the Established Check Kinds"
-Cohesion: 0.09
-Nodes (19): Baseline: toolchain and gates before implementation, Gate results at the base, Notes, Content Quality, Feature Readiness, Notes, Requirement Completeness, Specification Quality Checklist: Stable `v1` API for the Established Check Kinds (+11 more)
+### Community 294 - "014-api-v1-promotion/spec.md"
+Cohesion: 0.16
+Nodes (8): Baseline: toolchain and gates before implementation, Gate results at the base, Notes, Content Quality, Feature Readiness, Notes, Requirement Completeness, Specification Quality Checklist: Stable `v1` API for the Established Check Kinds
 
 ### Community 295 - "spec"
 Cohesion: 0.09
@@ -1624,8 +1629,8 @@ Cohesion: 0.08
 Nodes (23): apiVersion, kind, metadata, name, kind, listKind, plural, singular (+15 more)
 
 ### Community 299 - "Tasks: Stable `v1` API for the Established Check Kinds"
-Cohesion: 0.08
-Nodes (23): Dependencies & Execution Order, Format: `[ID] [P?] [Story] Description`, Implementation for User Story 3 (pause removal, ships in PR 2), Implementation for User Story 4, Implementation Strategy, MVP first, Parallel Example: User Story 3 retention, Parallel opportunities (+15 more)
+Cohesion: 0.06
+Nodes (32): fathomResources(), refuseUnknownKinds(), TestRefuseUnknownKindsReportsTheServedVersion(), RecordReportsPruned(), R10. CLI version handling after promotion, Dependencies & Execution Order, Format: `[ID] [P?] [Story] Description`, Implementation for User Story 3 (pause removal, ships in PR 2) (+24 more)
 
 ### Community 300 - "spec"
 Cohesion: 0.09
@@ -1649,7 +1654,7 @@ Nodes (21): apiVersion, kind, metadata, name, kind, listKind, plural, singular (
 
 ### Community 306 - "DNSCheckSpec"
 Cohesion: 0.16
-Nodes (17): targets(), dnsPair, dnsVantagePoint, dnsProbePodName(), dnsVantagePoints(), expandDNSPairs(), implicitDNSVantagePoint(), namedDNSVantagePoint() (+9 more)
+Nodes (15): dnsPair, dnsVantagePoint, dnsVantagePoints(), expandDNSPairs(), implicitDNSVantagePoint(), namedDNSVantagePoint(), pairKey(), pairKeys() (+7 more)
 
 ### Community 307 - "versions"
 Cohesion: 0.05
@@ -1660,20 +1665,20 @@ Cohesion: 0.13
 Nodes (14): kedaDeployment(), NewKedaEngine(), conditionCR(), kedaHealthyObjects(), TestKeda_AbsentClusterAllSkipped(), TestKeda_HealthyWithReadyScaledObject(), TestKeda_PausedScaledObjectWarns(), TestKeda_UnreadyScaledObjectFails() (+6 more)
 
 ### Community 309 - ".Register"
-Cohesion: 0.23
-Nodes (10): newFake(), TestCapabilities(), TestConcurrentAccess(), TestLookup(), TestRegister(), TestRegister_DuplicateAddonType(), TestRegister_PartialFailureLeavesRegistryUnchanged(), TestRegister_SameAdapterTwiceLogsNotice() (+2 more)
+Cohesion: 0.47
+Nodes (8): newFake(), TestCapabilities(), TestConcurrentAccess(), TestLookup(), TestRegister(), TestRegister_DuplicateAddonType(), TestRegister_PartialFailureLeavesRegistryUnchanged(), TestRegister_SameAdapterTwiceLogsNotice()
 
-### Community 310 - "CompileRuntime"
-Cohesion: 0.12
-Nodes (21): ExecutionBudget, executionBudgetKey, runtimePageClient, CompileRuntime(), runtimeTestContext(), runtimeVersionDefinition(), TestRuntimeCompilationPreservesOrderAndSnapshot(), TestRuntimeCompilerRejectsUnsupportedAndCancelledInput() (+13 more)
+### Community 310 - "kindDescriptor"
+Cohesion: 0.16
+Nodes (17): kindDescriptor, lsOptions, lsRow, sourceResolution, executableKinds(), kindNamesForHelp(), parseKind(), TestKindTable_Invariants() (+9 more)
 
 ### Community 312 - "Implementation Plan: DNSCheck Reconciler"
 Cohesion: 0.25
 Nodes (8): Complexity Tracking, Constitution Check, Documentation (this feature), Implementation Plan: DNSCheck Reconciler, Project Structure, Source Code (repository root), Summary, Technical Context
 
 ### Community 313 - "addondefinition_payloads.go"
-Cohesion: 0.12
-Nodes (33): DefinitionAnnotationStaleness, DefinitionCondition, DefinitionConfigMap, DefinitionCRD, DefinitionCronJob, DefinitionField, DefinitionPodProjection, DefinitionReadRule (+25 more)
+Cohesion: 0.27
+Nodes (24): TestDefinitionCanonicalByteCapAfterAdmissionDefaults(), DefinitionAnnotationStaleness, DefinitionCondition, DefinitionConfigMap, DefinitionCRD, DefinitionCronJob, DefinitionField, DefinitionPodProjection (+16 more)
 
 ### Community 315 - "Quickstart Validation: DNSCheck Reconciler"
 Cohesion: 0.29
@@ -1683,17 +1688,17 @@ Nodes (7): Level 1 — unit, no cluster, Level 2 — envtest, real API server, f
 Cohesion: 0.33
 Nodes (6): Edge Cases, User Scenarios & Testing *(mandatory)*, User Story 1 - A declared check produces a verdict on its cadence (Priority: P1), User Story 2 - An operator sees which name failed, not just that the check failed (Priority: P2), User Story 3 - Result history is recorded without noise (Priority: P3), User Story 4 - Evaluation workloads never outlive their check (Priority: P3)
 
-### Community 317 - "PreferredServedVersion"
-Cohesion: 0.33
-Nodes (7): Established(), PreferredServedVersion(), crd(), crdWithServed(), TestEstablished(), TestPreferredServedVersion(), TestPreferredServedVersion_IgnoresUnservedEntries()
+### Community 317 - ".checkCRD"
+Cohesion: 0.17
+Nodes (13): Established(), PreferredServedVersion(), crd(), crdWithServed(), TestEstablished(), TestPreferredServedVersion(), TestPreferredServedVersion_IgnoresUnservedEntries(), Established() (+5 more)
 
 ### Community 318 - "quorum-ratio-rollups/internal/nodecert/scan_test.go"
 Cohesion: 0.16
 Nodes (26): minimalKubeconfig, classify(), classifyAll(), daysFromDuration(), errorResult(), parsePEMCertificates(), Scan(), scanCertFile() (+18 more)
 
-### Community 319 - "NodeReportConfigMapName"
-Cohesion: 0.18
-Nodes (16): TestCertificatePassRescansWhenPendingReportExpires(), TestCertificatePassRetriesPublishWithoutRescanning(), TestParseConfig(), TestSanitizeLabelValue(), TestScanAndPublishCreatesAndUpdatesConfigMap(), TestSplitCSV(), writeCert(), TestParseConfigReadsRunTrigger() (+8 more)
+### Community 319 - "BuiltInAdapters"
+Cohesion: 0.13
+Nodes (13): New(), esoDeployment(), NewExternalSecretsEngine(), esoHealthyObjects(), TestExternalSecrets_HealthyAndEmptySyncSkipped(), TestExternalSecrets_MissingDeploymentFails(), BuildAdapterRegistry(), BuiltInAdapters() (+5 more)
 
 ### Community 321 - "Specification Quality Checklist: DNSCheck Reconciler"
 Cohesion: 0.40
@@ -1723,17 +1728,17 @@ Nodes (19): enabled, apiVersion, kind, app.kubernetes.io/managed-by, app.kuberne
 Cohesion: 0.11
 Nodes (18): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/name, metadata, labels, name, sync_health (+10 more)
 
-### Community 329 - ".detectAndGateVersion"
-Cohesion: 0.21
-Nodes (15): Engine, detectAddonVersion(), imageTag(), pickImage(), deploymentWithImage(), deploymentWithMetaVersion(), deploymentWithTemplateVersion(), TestDetectAddonVersion() (+7 more)
+### Community 329 - "MustEngine"
+Cohesion: 0.11
+Nodes (26): TestMustEngine_PanicsOnInvalid(), crdAbsenceEngine(), TestCRD_AbsenceResolution(), endRunSpan(), MustEngine(), NewEngine(), TestNewEngine_Validation(), validVersionSource() (+18 more)
 
 ### Community 330 - "CLI-side types (`internal/cli`, unexported)"
 Cohesion: 0.22
 Nodes (9): checkRef, CLI-side types (`internal/cli`, unexported), GlobalOptions, kindDescriptor, reportRow, runTarget and runOutcome, snapshot, trigger token (+1 more)
 
-### Community 331 - "SAUsername"
-Cohesion: 0.38
-Nodes (5): ClientFactory, New(), SAUsername(), TestClientForSetsImpersonationAndMemoizes(), TestSAUsername()
+### Community 331 - "net/http.RoundTripper"
+Cohesion: 0.18
+Nodes (8): fakeEvaluatorFactory, RuntimeEvaluatorFactory, RuntimeControlReader, SAUsername(), TestClientForSetsImpersonationAndMemoizes(), TestSAUsername(), RuntimeAuthority, hasFailureReason()
 
 ### Community 332 - "Contract: fathomctl command surface"
 Cohesion: 0.25
@@ -1744,8 +1749,8 @@ Cohesion: 0.25
 Nodes (7): API changes (`api/v1alpha1`), CLI wait loop, Data Model: fathomctl CLI, Executable checks (all three kinds), Operator state transitions, Release artifacts, Wire contract change (`internal/nodecert`)
 
 ### Community 334 - "internal/adapter/rbacgen/rbacgen.go"
-Cohesion: 0.10
-Nodes (33): RBACDeclarer, TestFilesRejectsIncompleteRule(), allowedWrites(), repoRoot(), TestCommittedAddonRolesAreReadOnly(), TestModelGrantsAreJustified(), TestUnjustifiedGrantsCatchesViolations(), clusterRules() (+25 more)
+Cohesion: 0.13
+Nodes (28): TestFilesRejectsIncompleteRule(), allowedWrites(), repoRoot(), TestCommittedAddonRolesAreReadOnly(), TestModelGrantsAreJustified(), TestUnjustifiedGrantsCatchesViolations(), clusterRules(), Collect() (+20 more)
 
 ### Community 335 - "Specification Quality Checklist: fathomctl CLI"
 Cohesion: 0.29
@@ -1776,16 +1781,16 @@ Cohesion: 0.25
 Nodes (7): Adversarial Review: fathomctl Lifecycle Verbs (spec 013), Base and scope, Findings and dispositions, Limitations, Re-review history, Reviewer independence, Verification
 
 ### Community 342 - "internal/adapter/declarative/annotation_test.go"
-Cohesion: 0.21
-Nodes (13): daemonSetWithAnnotations(), lockCheck(), lockJSON(), nodeRebootCheck(), nodeWithAnnotations(), runAnnotation(), TestAnnotationStaleness_NamedLock(), TestAnnotationStaleness_NodeList() (+5 more)
+Cohesion: 0.40
+Nodes (8): daemonSetWithAnnotations(), lockCheck(), lockJSON(), nodeRebootCheck(), nodeWithAnnotations(), runAnnotation(), TestAnnotationStaleness_NamedLock(), TestAnnotationStaleness_NodeList()
 
 ### Community 343 - "NewExternalDNSEngine"
 Cohesion: 0.33
 Nodes (6): NewExternalDNSEngine(), extdnsHealthyObjects(), TestExternalDNS_AdapterMetadata(), TestExternalDNS_HealthyPassesAllFamilies(), TestExternalDNS_MissingCRDSkippedOptional(), TestExternalDNS_MissingDeploymentFails()
 
-### Community 344 - "TestRuntimeAuthorityRejectsIdentityConfusion"
-Cohesion: 0.24
-Nodes (9): TestRuntimeAuthorityRejectsIdentityConfusion(), runtimeSampleChecks(), TestRuntimeInventoryMatchesOperator(), TestRuntimeSamplesMatchGenerated(), WriteRuntimeInventory(), WriteRuntimeSamples(), main(), run() (+1 more)
+### Community 344 - "DefinitionDNSLabel"
+Cohesion: 0.15
+Nodes (17): AddonDefinitionSpec, DefinitionFamily, DefinitionVersionSource, ResolveRuntimeAuthority(), helperBUnrelatedBindings(), TestRuntimeAuthorityInventoryStaysInsideRunBudget(), TestRuntimeAuthorityRejectsIdentityConfusion(), runtimeSampleChecks() (+9 more)
 
 ### Community 345 - "Implementation Plan: fathomctl Lifecycle Verbs"
 Cohesion: 0.25
@@ -1800,8 +1805,8 @@ Cohesion: 0.05
 Nodes (36): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVersion, kind, metadata, annotations (+28 more)
 
 ### Community 349 - "AddonCheckEvidence"
-Cohesion: 0.17
-Nodes (10): addonCheckCompletedVerdict(), addonCheckEvaluatedNothing(), addonCheckEvidenceOutcome(), R2. The one cross-version type: `DefinitionLeaderEpoch`, AddonCheckEvidence, AddonCheckEvidenceAuthority, AddonCheckEvidenceCoverage, AddonCheckEvidenceRevision (+2 more)
+Cohesion: 0.10
+Nodes (19): addonCheckCompletedVerdict(), createAddonCheckWithStatusForObservability(), R2. The one cross-version type: `DefinitionLeaderEpoch`, definitionE2EAttributedTo(), definitionE2ECheckStatus(), definitionE2EDefinition(), definitionE2EFrozenEvidence(), definitionE2EGetJSON() (+11 more)
 
 ### Community 351 - "with"
 Cohesion: 0.06
@@ -1840,12 +1845,12 @@ Cohesion: 0.29
 Nodes (7): Delivery preparation, Milestone 1 description, Milestone 2 description, Milestone 3 description, Milestone 4 description, Proposed PR shape, Validation and release dependencies
 
 ### Community 361 - "check_crd_compat_test.go"
-Cohesion: 0.21
-Nodes (25): absPath(), fixtureAllowlist(), runCompatGate(), runCompatGateDirs(), TestCompatGatePassesWhenEverySwapIsSanctioned(), TestCompatGateReadsServedVersionsAtAnyIndent(), TestCompatGateRefusesACRDWhoseVersionsItCannotRead(), TestCompatGateRefusesAnUnrecognisedServedValue() (+17 more)
+Cohesion: 0.20
+Nodes (27): absPath(), fixtureAllowlist(), runCompatGate(), runCompatGateDirs(), TestCompatGatePassesWhenEverySwapIsSanctioned(), TestCompatGateReadsServedVersionsAtAnyIndent(), TestCompatGateRefusesACRDWhoseVersionsItCannotRead(), TestCompatGateRefusesAnUnrecognisedServedValue() (+19 more)
 
-### Community 362 - "k8s.io/apimachinery/pkg/types.NamespacedName"
-Cohesion: 0.12
-Nodes (13): runtimeWorkerPool, fakeRuntimeQueue, RuntimeWorkQueue, Scheduler, Scheduler, healthReportCount(), nodeCertHealthReportCount(), nodeHealthHealthReportCount() (+5 more)
+### Community 362 - "Scheduler"
+Cohesion: 0.14
+Nodes (11): runtimeWorkerPool, RuntimeWorkQueue, Scheduler, Scheduler, runtimeDisposition(), TestRunRuntimeWorkPacesUnpublishedOutcomes(), Admission, definitionQueue (+3 more)
 
 ### Community 363 - "0001-addondefinition-crd.md"
 Cohesion: 0.18
@@ -1875,9 +1880,9 @@ Nodes (12): Acceptance — 2026-09-20, Additional Copilot contract clarification
 Cohesion: 0.17
 Nodes (12): Complexity Tracking, Constitution Check, Documentation (this feature), Execution Sequence After Planning, Implementation Plan: Complete AddonDefinition Design RFC, Phase 0: Research, Phase 1: Design Artifacts, Project Structure (+4 more)
 
-### Community 370 - "quorum-ratio-rollups/internal/probe/sweeper_test.go"
-Cohesion: 0.32
-Nodes (11): probeLabels(), probeShape(), sweepPod(), terminatedAt(), TestSweeper_LabelledPodNotMatchingProbeShapeIsSpared(), TestSweeper_LongRunningProbeIsNotReapedOnCreationAge(), TestSweeper_ReapsPodTerminatedLongerThanMinAge(), TestSweeper_StartSweepsImmediatelyAndStopsOnCancel() (+3 more)
+### Community 370 - "HealthReportCheck"
+Cohesion: 0.14
+Nodes (13): changedCheckCount(), checkKey(), reportChange(), check(), report(), TestChangedCheckCountKeysPerItem(), TestReportChange(), aggregateNodeReports() (+5 more)
 
 ### Community 371 - "TestHealthCheckReconcile_EmitsSpan"
 Cohesion: 0.27
@@ -1887,13 +1892,13 @@ Nodes (7): TestListSelectedHealthChecks_ErrorNamesScope(), attrValue(), installI
 Cohesion: 0.33
 Nodes (6): Current qualification state, Focused security review, Functional requirements, Lifecycle contract rows, Numeric contract rows, Runtime qualification evidence
 
-### Community 373 - "sigs.k8s.io/controller-runtime.Result"
-Cohesion: 0.09
-Nodes (22): AddonDefinitionStatus, DefinitionStatusCondition, authorityFailure, bindingAuthority, conditionSpec, builtinCollisionCondition(), AddonDefinitionReconciler, identityShippedAsBuiltin() (+14 more)
+### Community 373 - "AddonDefinitionBinding"
+Cohesion: 0.07
+Nodes (27): AddonDefinitionStatus, DefinitionStatusCondition, drainReader, authorityFailure, bindingAuthority, conditionSpec, helperBPagedReader, builtinCollisionCondition() (+19 more)
 
 ### Community 374 - "context.Context"
-Cohesion: 0.03
-Nodes (88): recordingClient, selectiveStartupReader, drainReader, factory, lifecycleClients, lifecycleOptions, namespaceEntry, namespaceInventory (+80 more)
+Cohesion: 0.06
+Nodes (34): AddonDefinitionBindingReconciler, healthReportBlindClient, ExecutionBudget, executionBudgetKey, failingListClient, missingRuntimeAPI, runtimePageClient, workClient (+26 more)
 
 ### Community 375 - "properties"
 Cohesion: 0.06
@@ -1956,8 +1961,8 @@ Cohesion: 0.05
 Nodes (36): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVersion, kind, metadata, annotations (+28 more)
 
 ### Community 390 - "go_pkg_time"
-Cohesion: 0.08
-Nodes (47): dnsCheckPod, dnsCheckPodList, dsRollout, fathomctlRunOutcome, nodeCertStatusView, rbacRoleBinding, rbacSubject, definitionE2EApply() (+39 more)
+Cohesion: 0.06
+Nodes (57): agentEndpoint, dnsCheckPod, dnsCheckPodList, fathomctlRunOutcome, nodeHealthStatusView, rbacRoleBinding, rbacSubject, ctrlRegistryGather() (+49 more)
 
 ### Community 391 - "Runtime acceptance contract"
 Cohesion: 0.25
@@ -1996,8 +2001,8 @@ Cohesion: 0.06
 Nodes (35): jsonPath, name, type, controller-gen.kubebuilder.io/version, apiVersion, kind, metadata, annotations (+27 more)
 
 ### Community 400 - ".Name"
-Cohesion: 0.09
-Nodes (25): TestAdapterMetadata(), fakePolicyAdapter, TestEngine_Metadata(), NewEnvoyGatewayEngine(), egHealthyObjects(), gatewayObject(), TestEnvoyGateway_AdapterMetadata(), TestEnvoyGateway_GatewayConditionScoring() (+17 more)
+Cohesion: 0.10
+Nodes (23): TestAdapterMetadata(), fakePolicyAdapter, TestEngine_Metadata(), NewEnvoyGatewayEngine(), egHealthyObjects(), gatewayObject(), TestEnvoyGateway_AdapterMetadata(), TestEnvoyGateway_GatewayConditionScoring() (+15 more)
 
 ### Community 401 - "versions"
 Cohesion: 0.06
@@ -2015,29 +2020,29 @@ Nodes (16): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/na
 Cohesion: 0.13
 Nodes (11): 6. Serve node metrics through the authenticated operator endpoint, Consequences, Considered Options, Context and Problem Statement, Decision Outcome, Links, Access, Lifecycle and migration (+3 more)
 
-### Community 406 - "loadOperatorClusterRole"
-Cohesion: 0.23
-Nodes (8): loadOperatorClusterRole(), contains(), TestOperatorCannotManageClusterRoles(), TestPrimaryCRDGrantsAreReadOnly(), TestHelmManagerRulesMatchGeneratedClusterRole(), TestRuntimeDefinitionsAddNoForbiddenOperatorGrants(), TestRuntimeDefinitionsAreReadable(), TestRuntimeLeaseAccessStaysInNamespacedElectionRole()
+### Community 406 - "operator_rbac_doc_test.go"
+Cohesion: 0.16
+Nodes (16): docRow, equalStrings(), loadJustificationRows(), loadOperatorClusterRole(), normalizeSet(), ruleKey(), splitList(), splitTableRow() (+8 more)
 
 ### Community 407 - "vars"
 Cohesion: 0.07
 Nodes (31): vars, sh, vars, BUNDLE_IMG, CATALOG_IMG, CONTROLLER_GEN, CRD_REF_DOCS, E2E_ADDONS (+23 more)
 
-### Community 408 - "targetCRDs"
-Cohesion: 0.24
-Nodes (14): addLegacyProperty(), unboundClusterHealthChildren(), targetCRDs(), crdByName(), TestApplyCRDsReplacesForeignOwnedCRDsExactly(), TestApplyCRDsTimesOutWaitingForEstablished(), TestCompareCRD(), TestCompareCRDFlagsNewRequiredField() (+6 more)
+### Community 408 - "DefinitionCheck"
+Cohesion: 0.15
+Nodes (8): DefinitionCheck, resolveRuntimeCheck(), resolveRuntimeName(), resolveRuntimePolicy(), runtimeOverride(), runtimeTarget(), TestRangeAndSelectorBoundaries(), ValidateSelector()
 
 ### Community 409 - "internal/nodecert/scan_test.go"
-Cohesion: 0.13
-Nodes (16): IsUnreadable(), makeCertPEM(), TestDaysFromDuration(), TestEncodeDecodeReportRoundTrip(), TestIsUnreadable(), TestNodeReportConfigMapNameDeterministicAndSafe(), TestScanBundleEmitsPerCert(), TestScanDefaultsWhenNoPaths() (+8 more)
+Cohesion: 0.07
+Nodes (46): resolveCertPaths(), TestResolveCertPathsFiltersDisallowed(), AllowedPathPrefixes(), DefaultCertPaths(), FilterAllowedPaths(), isCertFile(), isKubeconfigFile(), MinimalMountDirs() (+38 more)
 
 ### Community 411 - "tasks"
 Cohesion: 0.08
 Nodes (23): cmds, desc, cmds, desc, cmds, desc, cmds, desc (+15 more)
 
 ### Community 412 - "upgrade.go"
-Cohesion: 0.15
-Nodes (26): crdPlan, operatorChange, planRequest, refusal, upgradeOptions, upgradePlan, notHelmRefusal(), inventoryAckLine() (+18 more)
+Cohesion: 0.10
+Nodes (32): operatorChange, pathReleaseEntry, pathResult, planRequest, refusal, sanctionedChange, upgradeOptions, upgradePathDecl (+24 more)
 
 ### Community 413 - "internal/app/run_happy_test.go"
 Cohesion: 0.22
@@ -2047,17 +2052,17 @@ Nodes (9): adapterName(), disableHTTP2(), firstEnvtestBinaryDir(), TestAdapterNa
 Cohesion: 0.24
 Nodes (4): AddonDefinitionBindingSpec, DefinitionBindingScope, DefinitionObjectReference, DefinitionReference
 
-### Community 415 - "BuiltInAdapters"
-Cohesion: 0.22
-Nodes (10): argocdDeployment(), NewArgoCDEngine(), argoApp(), argocdHealthyObjects(), runArgoCD(), TestArgoCD_AbsentClusterFails(), TestArgoCD_ApplicationStateRollup(), TestArgoCD_HealthyWithSyncedApplication() (+2 more)
+### Community 415 - "runArgoCD"
+Cohesion: 0.24
+Nodes (9): argocdDeployment(), NewArgoCDEngine(), argoApp(), argocdHealthyObjects(), runArgoCD(), TestArgoCD_AbsentClusterFails(), TestArgoCD_ApplicationStateRollup(), TestArgoCD_HealthyWithSyncedApplication() (+1 more)
 
 ### Community 416 - "Dependencies & Execution Order"
 Cohesion: 0.40
 Nodes (5): Dependencies & Execution Order, Parallel Opportunities, Phase Dependencies, User Story Dependencies, Within Each User Story
 
 ### Community 418 - "runtime_wiring_test.go"
-Cohesion: 0.12
-Nodes (12): RuntimeLeadershipSession, managerServiceAccountName(), serviceAccountFromToken(), TestServiceAccountFromToken(), TestDrainPollPacesAtMostOnePerSecond(), waitDrainPoll(), addonCheckDueForRun(), knownRuntimeFailureReason() (+4 more)
+Cohesion: 0.11
+Nodes (15): envTestAssetsAvailable(), firstEnvTestBinaryDir(), TestMain(), RuntimeLeadershipSession, managerServiceAccountName(), serviceAccountFromToken(), TestServiceAccountFromToken(), TestDrainPollPacesAtMostOnePerSecond() (+7 more)
 
 ### Community 420 - "normalizeShell"
 Cohesion: 0.83
@@ -2071,13 +2076,13 @@ Nodes (14): apiVersion, criticalPercentFree, path, type, warnPercentFree, kind, 
 Cohesion: 0.13
 Nodes (14): apiVersion, criticalPercentFree, path, type, warnPercentFree, kind, metadata, name (+6 more)
 
-### Community 423 - "quorum-ratio-rollups/internal/adapter/declarative/podprojection_test.go"
-Cohesion: 0.22
-Nodes (17): endRunSpan(), NewEngine(), TestNewEngine_Validation(), validVersionSource(), validWorkloadKind(), optedInPod(), runProjection(), TestNewEngine_PodProjectionValidation() (+9 more)
+### Community 423 - "k8s.io/apimachinery/pkg/types.NamespacedName"
+Cohesion: 0.16
+Nodes (4): fakeRuntimeQueue, healthReportCount(), nodeCertHealthReportCount(), nodeHealthHealthReportCount()
 
-### Community 424 - "NewCache"
+### Community 424 - "Adapter"
 Cohesion: 0.23
-Nodes (12): NewCache(), revision(), TestCacheCanceledCompilationIsNotCachedOrPinned(), TestCacheIdleLRUAndActiveBounds(), TestCachePinsSurviveIdleEvictionAndCompileOutsideLock(), TestCacheRejectsIncompleteRevisionKey(), TestCacheRevisionIsolationAndPanicCleanup(), successfulCompiler() (+4 more)
+Nodes (10): addonAdapterLookup, builtinAdapterFor(), resolveAddonAdapter(), compileRuntimeDefinition(), Adapter, Cache, cachedRevision, helperDAdapter (+2 more)
 
 ### Community 425 - "fathom_v1_healthcheck.yaml"
 Cohesion: 0.14
@@ -2100,8 +2105,8 @@ Cohesion: 0.29
 Nodes (7): maximum, minimum, type, port, service, properties, type
 
 ### Community 431 - "quorum-ratio-rollups/internal/adapter/rbacgen/rbacgen.go"
-Cohesion: 0.29
-Nodes (12): TestFilesRejectsIncompleteRule(), clusterRules(), Files(), groupsCell(), marshalDocs(), renderAddon(), renderDocs(), renderHelmData() (+4 more)
+Cohesion: 0.27
+Nodes (13): TestFilesRejectsIncompleteRule(), clusterRules(), Collect(), Files(), groupsCell(), marshalDocs(), renderAddon(), renderDocs() (+5 more)
 
 ### Community 432 - "healthcheck.yaml"
 Cohesion: 0.14
@@ -2116,24 +2121,24 @@ Cohesion: 0.10
 Nodes (20): enabled, replicas, enabled, mode, enabled, replicas, name, values (+12 more)
 
 ### Community 435 - "options.go"
-Cohesion: 0.11
-Nodes (23): DNSCheckOptions, flagBinding, MetricsOptions, Options, RetentionOptions, RuntimeLoadingOptions, TracingOptions, WebhookOptions (+15 more)
+Cohesion: 0.12
+Nodes (21): DNSCheckOptions, flagBinding, MetricsOptions, Options, RetentionOptions, RuntimeLoadingOptions, TracingOptions, WebhookOptions (+13 more)
 
 ### Community 436 - "spec"
 Cohesion: 0.14
 Nodes (13): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/name, metadata, labels, name, spec (+5 more)
 
-### Community 437 - "Load"
-Cohesion: 0.19
-Nodes (11): bufferedFiles(), Files(), helmIgnoreRules(), Load(), ReadFile(), TestLoadAcceptsGitDescribeVersions(), TestLoadAppliesHelmIgnore(), TestLoadCarriesAllNineCRDs() (+3 more)
+### Community 437 - "lifecycle_path_test.go"
+Cohesion: 0.11
+Nodes (23): bufferedFiles(), Files(), helmIgnoreRules(), Load(), NormalizeVersion(), ReadFile(), TestLoadAcceptsGitDescribeVersions(), TestLoadAppliesHelmIgnore() (+15 more)
 
 ### Community 438 - "env"
 Cohesion: 0.11
 Nodes (18): BUNDLE_IMG, BUNDLE_REF, CATALOG_IMG, CATALOG_REF, CHART_REF, COSIGN_YES, FATHOM_NODE_AGENT_DIGEST, FATHOM_OPERATOR_DIGEST (+10 more)
 
-### Community 439 - "Budget"
-Cohesion: 0.07
-Nodes (23): stubClientConfig, fakeEvaluatorFactory, helperBUrequest, RuntimeControlReader, RuntimeFactory, NewRuntimeControlReader(), newRuntimeControlReader(), TestRuntimeControlReaderRequiresExplicitBoundary() (+15 more)
+### Community 439 - "authorityFixture"
+Cohesion: 0.11
+Nodes (19): stubClientConfig, helperBUrequest, RuntimeFactory, NewRuntimeFactory(), authorityFixture(), helperBUdelegatedServer(), TestRuntimeClientConstructionFailsClosed(), TestRuntimeClientRefusesOutOfScopeDefinition() (+11 more)
 
 ### Community 440 - "spec"
 Cohesion: 0.15
@@ -2143,9 +2148,9 @@ Nodes (12): apiVersion, kind, metadata, name, namespace, spec, criticalDays, inc
 Cohesion: 0.22
 Nodes (10): release, permissions, attestations, contents, id-token, packages, name, permissions (+2 more)
 
-### Community 442 - "liveness"
-Cohesion: 0.26
-Nodes (7): TestHealthzReflectsProgress(), TestMetricsEndpointIsNotServed(), metricsMux(), newLiveness(), runPassLoop(), TestRunPassLoopRetriesPromptlyThenUsesNormalCadence(), liveness
+### Community 442 - "Pod"
+Cohesion: 0.21
+Nodes (16): antiAffinity(), copyStringMap(), Pod(), assertArgs(), TestPodBuildsDNSAssertionArgs(), TestPodBuildsHardenedDNSProbe(), TestPodBuildsHTTPGetArgs(), TestPodLeavesDNSPolicyAloneByDefault() (+8 more)
 
 ### Community 443 - "scheduler_test.go"
 Cohesion: 0.47
@@ -2168,8 +2173,8 @@ Cohesion: 0.14
 Nodes (14): resources, resources, resources, resources, cpu, memory, requests, resources (+6 more)
 
 ### Community 448 - "validateAddonCheckPolicy"
-Cohesion: 0.27
-Nodes (10): unknownThresholdKeys(), validateAddonCheckPolicy(), badSelector(), checkWithPolicy(), TestValidateAddonCheckPolicy(), TestValidateAddonCheckPolicy_DeterministicOrder(), TestValidateAddonCheckPolicy_RatioThresholds(), TestValidateAddonCheckPolicy_ThresholdKeys() (+2 more)
+Cohesion: 0.16
+Nodes (13): addonCheckPolicy(), thresholdStringMap(), unknownThresholdKeys(), validateAddonCheckPolicy(), badSelector(), checkWithPolicy(), TestValidateAddonCheckPolicy(), TestValidateAddonCheckPolicy_DeterministicOrder() (+5 more)
 
 ### Community 449 - "name"
 Cohesion: 0.24
@@ -2179,9 +2184,9 @@ Nodes (13): steps, steps, lint, name, permissions, runs-on, steps, if (+5 more)
 Cohesion: 0.17
 Nodes (12): with, cluster_name, config, fetch-depth, go-version-file, if-no-files-found, kubectl_version, name (+4 more)
 
-### Community 451 - "time.Time"
-Cohesion: 0.12
-Nodes (10): AnnotationStalenessCheck, durationThreshold(), isFutureTimestamp(), AnnotationStalenessCheck, durationThreshold(), isFutureTimestamp(), ptrTime(), samePtrTime() (+2 more)
+### Community 451 - ".detectAndGateVersion"
+Cohesion: 0.10
+Nodes (11): versionAddress, durationThreshold(), isFutureTimestamp(), namespaceScope(), resolveFamily(), resolveFamily(), detectAddonVersion(), Engine (+3 more)
 
 ### Community 452 - "releases"
 Cohesion: 0.17
@@ -2191,21 +2196,21 @@ Nodes (12): addon, tier, releases, chart, createNamespace, labels, name, namespa
 Cohesion: 0.18
 Nodes (11): E2E_ADDONS, shard, shard, env, if, name, needs, runs-on (+3 more)
 
-### Community 455 - "internal/adapter/declarative/versiondetect_test.go"
+### Community 455 - "runtime_compile.go"
 Cohesion: 0.21
-Nodes (14): versionAddress, detectAddonVersion(), imageTag(), pickImage(), deploymentWithImage(), deploymentWithMetaVersion(), deploymentWithTemplateVersion(), TestDetectAddonVersion() (+6 more)
+Nodes (11): runtimeAdapter, compileRuntime(), firstRuntimeNamespace(), lowerCheck(), lowerRuntime(), runtimeDuration(), runtimeLabel(), runtimeNamespaces() (+3 more)
 
 ### Community 456 - "Implementation execution evidence"
 Cohesion: 0.18
 Nodes (11): Adversarial review and integration progress, Baseline verification, Foundation progress, Implementation execution evidence, Lifecycle cases, Numeric boundaries, Payload field coverage, Requirement coverage ledger (+3 more)
 
 ### Community 457 - "lifecycleFixture"
-Cohesion: 0.20
-Nodes (3): lifecycleFixture, requireBuiltinCollisionIsEnforced(), requireCollisionBarsDispatch()
+Cohesion: 0.22
+Nodes (3): lifecycleFixture, requireBuiltinCollisionIsEnforced(), TestBindingRevocationRemovesEligibility()
 
-### Community 458 - "Adversarial review — spec 014, api/v1 promotion"
-Cohesion: 0.17
-Nodes (11): Adversarial review — spec 014, api/v1 promotion, Base evidence, Commits merge-base..HEAD, Fingerprints of dirty tracked and untracked files (sha256), Fingerprints of dirty tracked and untracked files (sha256), Limitations, Re-review, Re-review history (+3 more)
+### Community 458 - "fakeLeadershipSession"
+Cohesion: 0.13
+Nodes (3): drainSession, DrainEvidence, fakeLeadershipSession
 
 ### Community 459 - "env"
 Cohesion: 0.20
@@ -2216,8 +2221,8 @@ Cohesion: 0.20
 Nodes (9): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/name, metadata, labels, name, spec (+1 more)
 
 ### Community 461 - "quorum-ratio-rollups/internal/controller/tracing_test.go"
-Cohesion: 0.36
-Nodes (8): TestListSelectedHealthChecks_ErrorNamesScope(), failingHealthCheckListClient, attrValue(), installInMemoryTracer(), newControllerScheme(), spanByName(), TestClusterHealthReconcile_EmitsSpan(), TestHealthCheckReconcile_EmitsSpan()
+Cohesion: 0.62
+Nodes (6): attrValue(), installInMemoryTracer(), newControllerScheme(), spanByName(), TestClusterHealthReconcile_EmitsSpan(), TestHealthCheckReconcile_EmitsSpan()
 
 ### Community 462 - "e2e"
 Cohesion: 0.22
@@ -2247,9 +2252,9 @@ Nodes (9): apiVersion, kind, app.kubernetes.io/managed-by, app.kubernetes.io/nam
 Cohesion: 0.25
 Nodes (8): cmds, desc, vars, sh, sh, fathomctl-build, FATHOMCTL_REVISION, FATHOMCTL_VERSION
 
-### Community 469 - "runtimeDispatchGate"
-Cohesion: 0.28
-Nodes (3): runtimeDispatchGate, runtimeGateFixture, refreshStartupClaims()
+### Community 470 - "sync.Mutex"
+Cohesion: 0.14
+Nodes (5): exitRecorder, lockedBuffer, checkID, projection, cRecordingContext
 
 ### Community 471 - "build"
 Cohesion: 0.33
@@ -2271,9 +2276,9 @@ Nodes (6): plan, shards, name, outputs, permissions, runs-on
 Cohesion: 0.47
 Nodes (6): steps, id, name, run, uses, steps
 
-### Community 476 - "operator_rbac_doc_test.go"
-Cohesion: 0.47
-Nodes (8): docRow, equalStrings(), loadJustificationRows(), normalizeSet(), ruleKey(), splitList(), splitTableRow(), TestOperatorClusterRoleRulesAreJustifiedInDoc()
+### Community 476 - "k8s.io/apimachinery/pkg/apis/meta/v1.Duration"
+Cohesion: 0.15
+Nodes (11): descriptorFor(), dur(), ptrTime(), samePtrTime(), sameTime(), TestSnapshot_PerKind(), durp(), findCondition() (+3 more)
 
 ### Community 479 - "steps"
 Cohesion: 0.40
@@ -2323,9 +2328,9 @@ Nodes (4): repositories, name, oci, url
 Cohesion: 0.50
 Nodes (4): Changes, drain and rollback, Runtime add-on definitions (qualification preview), Stage 1: review and install prerequisites, Stage 2: capture live identity and opt in
 
-### Community 496 - "NodeHealthCheckSpec"
-Cohesion: 0.31
-Nodes (4): controlPlaneTolerations(), resolveTolerations(), NodeCertificateCheckSpec, NodeHealthCheckSpec
+### Community 496 - "NodeHealthCheckItem"
+Cohesion: 0.19
+Nodes (7): controlPlaneTolerations(), resolveTolerations(), newNHC(), NodeCertificateCheckSpec, NodeHealthCheckItem, NodeHealthCheckSpec, NodeHealthCheckType
 
 ### Community 497 - "bundle-build"
 Cohesion: 0.50
@@ -2339,17 +2344,17 @@ Nodes (4): dnsDomain, dnsServer, localDns, config
 Cohesion: 0.50
 Nodes (4): autoscaleEnabled, replicaCount, resources, pilot
 
-### Community 500 - "fakeGHCRTokenEndpoint"
-Cohesion: 0.54
-Nodes (6): fakeGHCRTokenEndpoint(), runGHCRPublicCheck(), TestGHCRPublicCheckFailsForPrivatePackage(), TestGHCRPublicCheckPassesForPublicPackages(), TestGHCRPublicCheckRejectsIncompleteSuccess(), TestGHCRPublicCheckRequiresPackages()
+### Community 500 - "requireAPIServer"
+Cohesion: 0.21
+Nodes (13): duration(), requireAPIServer(), targets(), TestDNSCheckAdmission(), TestDNSCheckDefaults(), TestDNSCheckHasNoPauseField(), validDNSCheck(), items() (+5 more)
 
 ### Community 501 - "TestMain"
-Cohesion: 0.38
-Nodes (6): envTestAssetsAvailable(), firstEnvTestBinaryDir(), TestMain(), envTestAssetsAvailable(), firstEnvTestBinaryDir(), TestMain()
+Cohesion: 0.67
+Nodes (3): envTestAssetsAvailable(), firstEnvTestBinaryDir(), TestMain()
 
-### Community 503 - "runConfigMap"
-Cohesion: 0.48
-Nodes (5): configMap(), runConfigMap(), TestConfigMapCheck(), TestConfigMapCheck_AbsentInheritsOptional(), TestConfigMapCheck_NoAPIVersionAssertionPassesAnyYAML()
+### Community 503 - "TestDescheduler_HealthyDeploymentMode"
+Cohesion: 0.22
+Nodes (9): configMap(), runConfigMap(), TestConfigMapCheck(), TestConfigMapCheck_AbsentInheritsOptional(), TestConfigMapCheck_NoAPIVersionAssertionPassesAnyYAML(), NewDeschedulerEngine(), TestDescheduler_AbsentClusterAllSkipped(), TestDescheduler_HealthyCronJobMode() (+1 more)
 
 ### Community 504 - "release.yml"
 Cohesion: 0.20
@@ -2419,9 +2424,9 @@ Nodes (3): cmds, desc, generate
 Cohesion: 0.67
 Nodes (3): cmds, desc, helm:sync
 
-### Community 521 - "main"
-Cohesion: 0.38
-Nodes (5): main(), runMain(), TestMain_ExitsNonZeroOnWriteError(), TestMain_RunsAsMainOnDemand(), TestMain_WritesArtifacts()
+### Community 521 - "outputFormat"
+Cohesion: 0.17
+Nodes (6): globalOptions, outputFormat, defaultClientConfig(), TestDefaultClientConfig_RealKubeconfig(), registerGlobalFlags(), TestGlobalOptions_Validate()
 
 ### Community 522 - "manifests"
 Cohesion: 0.67
@@ -2511,9 +2516,13 @@ Nodes (5): quality, name, permissions, runs-on, steps
 Cohesion: 0.40
 Nodes (5): version-lockstep, name, permissions, runs-on, steps
 
-### Community 546 - "addoncheck_runtime_snapshot_test.go"
-Cohesion: 0.60
-Nodes (4): publishRuntimeDefinition(), runtimeRevisionForDefinition(), TestFinalFenceUsesTheValidatedBindingServiceAccount(), TestPreRunFenceRejectsASnapshotThatDoesNotMatchTheLiveDefinition()
+### Community 546 - "test/e2e/nodecert_test.go"
+Cohesion: 0.24
+Nodes (8): dsRollout, nodeCertStatusView, daemonSetRollout(), dumpNodeCertDiagnostics(), nodeCertStatus(), daemonSetRollout(), dumpNodeCertDiagnostics(), nodeCertStatus()
+
+### Community 547 - "Data Model: Stable `v1` API for the Established Check Kinds"
+Cohesion: 0.18
+Nodes (11): CLI CRD plan actions, Data Model: Stable `v1` API for the Established Check Kinds, Export verb output, Group versions after this feature, HealthReport identity and retention metadata, Report lifecycle, Retention configuration, Retention reconciler (+3 more)
 
 ### Community 548 - "prometheus-rule/kustomization.yaml"
 Cohesion: 0.50
@@ -2523,29 +2532,45 @@ Nodes (3): apiVersion, kind, resources
 Cohesion: 0.50
 Nodes (4): If the #149 deadline gets tight, Implementation Strategy, Incremental Delivery, MVP — User Story 1 only (T001–T016)
 
+### Community 551 - "sweeper.go"
+Cohesion: 0.31
+Nodes (5): orphanSince(), probePodSelector(), probeShaped(), terminalPhase(), Sweeper
+
 ### Community 552 - "lint-fix"
 Cohesion: 0.67
 Nodes (3): cmds, desc, lint-fix
 
+### Community 592 - "msHealthyObjects"
+Cohesion: 0.47
+Nodes (7): NewMetricsServerEngine(), apiService(), msHealthyObjects(), TestMetricsServer_HealthyPassesAllFamilies(), TestMetricsServer_MissingAPIServiceFails(), TestMetricsServer_MissingDeploymentFails(), TestMetricsServer_UnavailableAPIServiceFails()
+
+### Community 594 - "run"
+Cohesion: 0.40
+Nodes (5): Bulk confirmation and --dry-run, Output, Propagation from HealthCheck and ClusterHealth, run, --wait
+
+### Community 596 - ".Diagnostics"
+Cohesion: 0.50
+Nodes (3): Guard, unresolvedReads(), PermissionDiagnostic
+
 ## Knowledge Gaps
-- **54 isolated node(s):** `github.com/skaphos/fathom`, `github.com/skaphos/fathom/tools`, `Guard`, `Engine`, `ConfigMapCheck` (+49 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 3375 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **54 isolated node(s):** `Engine`, `Guard`, `ConfigMapCheck`, `CRDCheck`, `CronJobCheck` (+49 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 3377 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **110 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Fathom Documentation Index` connect `Fathom Documentation Index` to `Authoring an Adapter Guide`, `7. Load typed addon definitions under explicit administrator authority`, `0008-fathomctl-lifecycle-via-helm-library.md`, `Network policies`, `0001-addondefinition-crd.md`, `EnsureCompatible`, `0006-node-metrics-through-operator.md`, `Fathom Architecture`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _High betweenness centrality (0.050) - this node is a cross-community bridge._
 - **Are the 108 inferred relationships involving `assertHasOutcome()` (e.g. with `TestAnnotationStaleness_NamedLock()` and `TestAnnotationStaleness_NodeList()`) actually correct?**
   _`assertHasOutcome()` has 108 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `github.com/skaphos/fathom`, `github.com/skaphos/fathom/tools`, `Guard` to the rest of the system?**
+- **What connects `Engine`, `Guard`, `ConfigMapCheck` to the rest of the system?**
   _54 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `addoncheck_runtime_test.go` be split into smaller, more focused modules?**
-  _Cohesion score 0.042631917631917635 - nodes in this community are weakly interconnected._
-- **Why does `Fathom Architecture` connect `Fathom Architecture` to `NodeCertificateCheck`, `testing.T`, `Fathom Documentation Index`, `k8s.io/apimachinery/pkg/runtime.Scheme`, `EnsureCompatible`, `DefaultOptions`, `BuiltInAdapters`?**
-  _High betweenness centrality (0.027) - this node is a cross-community bridge._
+  _Cohesion score 0.041647597254004576 - nodes in this community are weakly interconnected._
+- **Why does `Fathom Architecture` connect `Fathom Architecture` to `NodeCertificateCheck`, `Fathom Documentation Index`, `AddonCheckReconciler`, `EnsureCompatible`, `DefaultOptions`, `Pod`, `BuiltInAdapters`?**
+  _High betweenness centrality (0.034) - this node is a cross-community bridge._
 - **Should `quorum-ratio-rollups/cmd/probe/main_test.go` be split into smaller, more focused modules?**
-  _Cohesion score 0.1126984126984127 - nodes in this community are weakly interconnected._
-- **Why does `Tasks: Stable `v1` API for the Established Check Kinds` connect `Tasks: Stable `v1` API for the Established Check Kinds` to `newHealthCheckTargetRegistry`, `context.Context`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
+  _Cohesion score 0.10384615384615385 - nodes in this community are weakly interconnected._
+- **Why does `join()` connect `join` to `quorum-ratio-rollups/cmd/probe/main_test.go`, `quorum-ratio-rollups/internal/controller/nodecertificatecheck_helpers.go`, `quorum-ratio-rollups/internal/nodecert/paths.go`, `.Name`, `quorum-ratio-rollups/internal/probe/pod_test.go`, `quorum-ratio-rollups/internal/controller/healthreport_idempotency.go`, `.IsReadOnly`, `normalizeShell`, `quorum-ratio-rollups/internal/controller/policy_validation_test.go`, `quorum-ratio-rollups/internal/adapter/rbacgen/rbacgen.go`, `.Run`, `.checkCRD`, `quorum-ratio-rollups/internal/nodecert/scan_test.go`, `.Evaluate`, `quorum-ratio-rollups/test/utils/utils.go`, `quorum-ratio-rollups/cmd/node-agent/main.go`, `newScheme`, `FamilyPolicy`, `CheckResult`, `k8s.io/api/core/v1.Pod`, `.Evaluate`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
