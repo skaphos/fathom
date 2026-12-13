@@ -244,3 +244,82 @@ func TestChangedCheckCountKeysPerItem(t *testing.T) {
 		t.Fatalf("identical reports = %d changes, want 0", got)
 	}
 }
+
+// A report whose check was deleted stays listable under the check's name and
+// is marked as retained with the deletion time; the full view prints the
+// source UID (spec 014, contracts/retention.md).
+func TestReports_MarksRetainedReports(t *testing.T) {
+	retained := report("team-a", "coredns", "coredns-old", 3*time.Hour, fathomv1.HealthReportResultPass)
+	retained.Labels[fathomv1.LabelHealthReportSourceUID] = "old-uid"
+	retained.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)}
+	live := report("team-a", "coredns", "coredns-new", time.Hour, fathomv1.HealthReportResultPass)
+	live.Labels[fathomv1.LabelHealthReportSourceUID] = "new-uid"
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"), retained, live)
+
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil {
+		t.Fatalf("reports: %v", err)
+	}
+	if !strings.Contains(out, "RETENTION") {
+		t.Fatalf("table lacks the retention column:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(line, "coredns-old"):
+			if !strings.Contains(line, "retained (check deleted") {
+				t.Errorf("retained report not marked: %q", line)
+			}
+		case strings.HasPrefix(line, "coredns-new"):
+			if strings.Contains(line, "retained") {
+				t.Errorf("live report marked as retained: %q", line)
+			}
+		}
+	}
+
+	out, _, err = execVerb(f, "reports", "addoncheck/coredns", "--report", "coredns-old")
+	if err != nil {
+		t.Fatalf("reports --report: %v", err)
+	}
+	for _, want := range []string{"Source UID", "old-uid", "Retention", "retained (check deleted"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("full view lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A recreated check's history is listed alongside its predecessor's, but its
+// first report is "first", not a transition from the predecessor's verdict.
+func TestReports_ChangeStaysWithinOneCheckInstance(t *testing.T) {
+	withUID := func(r *fathomv1.HealthReport, uid string) *fathomv1.HealthReport {
+		r.Labels[fathomv1.LabelHealthReportSourceUID] = uid
+		return r
+	}
+	pass := check("system_health", "coredns", "Pass", "available")
+	fail := check("system_health", "coredns", "Fail", "0 of 2 replicas available")
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"),
+		withUID(report("team-a", "coredns", "old-1", 4*time.Hour, "Pass", pass), "old-uid"),
+		withUID(report("team-a", "coredns", "old-2", 3*time.Hour, "Pass", pass), "old-uid"),
+		withUID(report("team-a", "coredns", "new-1", 2*time.Hour, "Fail", fail), "new-uid"),
+		withUID(report("team-a", "coredns", "new-2", time.Hour, "Pass", pass), "new-uid"),
+	)
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil {
+		t.Fatalf("reports: %v", err)
+	}
+	want := map[string]string{"new-2": "Fail→Pass", "new-1": "first", "old-2": "unchanged", "old-1": "first"}
+	seen := 0
+	for _, line := range strings.Split(out, "\n") {
+		name, _, _ := strings.Cut(line, " ")
+		change, ok := want[name]
+		if !ok {
+			continue
+		}
+		seen++
+		if !strings.Contains(line, change) || (change == "first" && strings.Contains(line, "→")) {
+			t.Errorf("row %s should say %q: %q", name, change, line)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("expected %d rows, saw %d:\n%s", len(want), seen, out)
+	}
+}
