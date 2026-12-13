@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -95,6 +96,48 @@ type HealthReportRetentionReconciler struct {
 	CapPerKind int
 	// Clock is the time source; nil means time.Now. Tests inject it.
 	Clock func() time.Time
+
+	// resume holds, per namespace, the report at which the last pass ran out
+	// of read budget while confirming checks gone; the next pass starts there.
+	// Without it every pass would spend the budget on the same leading
+	// reports, and a check gone behind more than a budget's worth of
+	// unconfirmable (or still live) ones would never be confirmed.
+	resumeMu sync.Mutex
+	resume   map[string]string
+}
+
+// resumeFrom returns the report name the namespace's next pass starts at.
+func (r *HealthReportRetentionReconciler) resumeFrom(namespace string) string {
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
+	return r.resume[namespace]
+}
+
+// setResume records where the next pass starts; "" starts from the top.
+func (r *HealthReportRetentionReconciler) setResume(namespace, name string) {
+	r.resumeMu.Lock()
+	defer r.resumeMu.Unlock()
+	if name == "" {
+		delete(r.resume, namespace)
+		return
+	}
+	if r.resume == nil {
+		r.resume = map[string]string{}
+	}
+	r.resume[namespace] = name
+}
+
+// rotatedOrder lists the reports by name, starting at the first whose name is
+// not before start and wrapping around, so the read budget reaches every
+// report over successive passes, deterministically.
+func rotatedOrder(items []fathomv1.HealthReport, start string) []int {
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return items[order[a]].Name < items[order[b]].Name })
+	at := sort.Search(len(order), func(i int) bool { return items[order[i]].Name >= start })
+	return append(order[at:], order[:at]...)
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=get;list;watch;patch;delete
@@ -173,7 +216,8 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	protected := map[string]bool{}                        // a live check's latest report; the cap spares it
 	newest := map[reportSource][]*fathomv1.HealthReport{} // ties kept together
 	var orphans []*fathomv1.HealthReport
-	for i := range list.Items {
+	resumeAt := "" // where this pass ran out of reads, if it did
+	for _, i := range rotatedOrder(list.Items, r.resumeFrom(namespace)) {
 		report := &list.Items[i]
 		src := sourceOf(report)
 		if src.kind == "" || src.name == "" {
@@ -191,8 +235,12 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		if !known {
 			var latest string
 			var err error
+			wasShort := reads.short
 			if live, latest, err = r.checkExists(ctx, namespace, src, reads); err != nil {
 				return ctrl.Result{}, err
+			}
+			if !wasShort && reads.short {
+				resumeAt = report.Name
 			}
 			alive[src] = live
 			if live && latest != "" {
@@ -210,6 +258,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			newest[src] = append(cur, report)
 		}
 	}
+	r.setResume(namespace, resumeAt)
 	// A live check's newest report is spared too, not only the one its status
 	// names: a writer creates the report first and publishes
 	// status.lastReportName after, and this sweep (triggered by that very

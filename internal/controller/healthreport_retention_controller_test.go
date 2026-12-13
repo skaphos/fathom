@@ -407,6 +407,32 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(reads).To(BeZero(), "a stamp already records the confirmation")
 	})
 
+	It("reaches a gone check behind more than a budget's worth of unconfirmed ones", func() {
+		r.Window = 0
+		var objs []client.Object
+		for i := range retentionReadBudget {
+			check := &fathomv1.AddonCheck{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("a-%03d", i), Namespace: ns}, Spec: fathomv1.AddonCheckSpec{AddonType: "cert-manager"}}
+			create(check)
+			objs = append(objs, newReport(check.Name+"-r", "AddonCheck", check.Name, string(check.UID), now))
+		}
+		// Sorts after every live check's report.
+		objs = append(objs, newReport("z-gone", "AddonCheck", "zz", "zz-uid", now))
+		create(objs...)
+		// The cache has seen none of the live checks, so each costs an uncached
+		// confirmation that finds it alive: the budget is gone before "z-gone".
+		r.Client = staleCheckClient{Client: k8sClient, missingPrefix: "a-"}
+		r.APIReader = k8sClient
+
+		res := reconcile()
+		Expect(res.RequeueAfter).To(Equal(retentionContinueAfter))
+		Expect(names()).To(ContainElement("z-gone"), "the first pass ran out of reads before it")
+		for range 2 {
+			reconcile()
+		}
+		Expect(names()).NotTo(ContainElement("z-gone"), "a later pass starts where the last one stopped")
+		Expect(names()).To(HaveLen(retentionReadBudget), "and no live check's report went")
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
@@ -618,11 +644,12 @@ func (c refusingClient) Delete(ctx context.Context, obj client.Object, opts ...c
 type staleCheckClient struct {
 	client.Client
 	missing, staleUID        string
+	missingPrefix            string
 	staleStatus, staleLatest string
 }
 
 func (c staleCheckClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	if _, report := obj.(*fathomv1.HealthReport); !report && key.Name == c.missing {
+	if _, report := obj.(*fathomv1.HealthReport); !report && (key.Name == c.missing || (c.missingPrefix != "" && strings.HasPrefix(key.Name, c.missingPrefix))) {
 		return apierrors.NewNotFound(schema.GroupResource{Group: "fathom.skaphos.io"}, key.Name)
 	}
 	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
