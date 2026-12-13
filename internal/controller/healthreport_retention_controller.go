@@ -65,6 +65,11 @@ const (
 	// spent its delete budget: a fixed short delay instead of the rate-limited
 	// immediate requeue, so a large backlog drains at a steady, bounded rate.
 	retentionContinueAfter = time.Second
+	// retentionStalledAfter is the pause instead when a pass ran out of budget
+	// without making progress (no deletion, stamp or successful uncached read
+	// — every write met a report already gone or changed, say): retrying a
+	// second later would spin on the same stale view.
+	retentionStalledAfter = time.Minute
 
 	eventReasonReportsPruned = "ReportsPruned"
 	eventActionRetain        = "Retain"
@@ -154,6 +159,7 @@ func (r *HealthReportRetentionReconciler) now() time.Time {
 type readBudget struct {
 	left  int
 	short bool
+	done  bool // at least one read succeeded: progress for this pass
 }
 
 func (b *readBudget) take() bool {
@@ -389,6 +395,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			confirmed[src] = false
 			return false
 		}
+		reads.done = true
 		if latest != "" {
 			protected[latest] = true
 		}
@@ -433,6 +440,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 
 	// Stamp: record the first observation of each orphan the cap left behind,
 	// with whatever budget the deletions did not spend.
+	stamped := false
 	for _, report := range unstamped {
 		if budget == 0 {
 			break
@@ -441,10 +449,12 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			continue // capped away this pass; nothing left to stamp
 		}
 		budget--
-		if err := r.stamp(ctx, report, now); err != nil {
+		ok, err := r.stamp(ctx, report, now)
+		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
+		stamped = stamped || ok
 		// Stamped now, or (on a Conflict) by someone no later than now: either
 		// way it expires no later than one window from now.
 		nextExpiry = soonerExpiry(nextExpiry, r.Window)
@@ -479,7 +489,15 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{}, fmt.Errorf("%d retention write(s) in %s failed: %w", len(failures), namespace, errors.Join(failures...))
 	}
 	if budget == 0 || reads.short {
-		return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
+		// Unfinished work continues shortly, but only after a pass that moved
+		// something; one that only met reports already gone or changed waits
+		// longer rather than spin on the same stale view. Failed writes and
+		// reads never get here: they return an error, and controller-runtime's
+		// rate limiter backs off.
+		if total > 0 || stamped || reads.done {
+			return ctrl.Result{RequeueAfter: retentionContinueAfter}, nil
+		}
+		return ctrl.Result{RequeueAfter: retentionStalledAfter}, nil
 	}
 	return ctrl.Result{RequeueAfter: nextPass(nextExpiry)}, nil
 }
@@ -534,16 +552,22 @@ func orphanedAt(report *fathomv1.HealthReport) (time.Time, bool) {
 // extend retention. A Conflict means the report changed since it was read
 // (most likely: it is already stamped), so this pass leaves it to the next
 // one, which reads it fresh; it is not a failure.
-func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) error {
+//
+// It reports whether this call wrote the stamp.
+func (r *HealthReportRetentionReconciler) stamp(ctx context.Context, report *fathomv1.HealthReport, now time.Time) (bool, error) {
 	patch := client.MergeFromWithOptions(report.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	if report.Annotations == nil {
 		report.Annotations = map[string]string{}
 	}
 	report.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] = now.UTC().Format(time.RFC3339)
-	if err := r.Patch(ctx, report, patch); err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
-		return fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
+	err := r.Patch(ctx, report, patch)
+	switch {
+	case err == nil:
+		return true, nil
+	case apierrors.IsNotFound(err), apierrors.IsConflict(err):
+		return false, nil
 	}
-	return nil
+	return false, fmt.Errorf("stamp HealthReport %s/%s: %w", report.Namespace, report.Name, err)
 }
 
 // checkExists reports whether the check a report names still exists with the
@@ -566,7 +590,11 @@ func (r *HealthReportRetentionReconciler) checkExists(ctx context.Context, names
 	}
 	// Uncached on purpose — see APIReader. A lagging cache's "gone" is the
 	// answer that would cost history, so the API server has the last word.
-	return r.sourceMatches(ctx, r.apiReader(), namespace, src)
+	live, latest, err = r.sourceMatches(ctx, r.apiReader(), namespace, src)
+	if err == nil {
+		reads.done = true
+	}
+	return live, latest, err
 }
 
 // sourceMatches reads the check a report names through reader and reports

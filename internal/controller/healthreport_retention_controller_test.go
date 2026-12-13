@@ -433,6 +433,27 @@ var _ = Describe("HealthReport retention", func() {
 		Expect(names()).To(HaveLen(retentionReadBudget), "and no live check's report went")
 	})
 
+	It("backs off instead of spinning when a spent pass made no progress", func() {
+		// A stale view: the cache still lists expired, stamped orphans that are
+		// already gone, so every delete of the pass meets NotFound.
+		var objs []client.Object
+		for i := range retentionWriteBudget + 5 {
+			report := newReport(fmt.Sprintf("x-%03d", i), "AddonCheck", "gone", "gone-uid", now)
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+			objs = append(objs, report)
+		}
+		create(objs...)
+		stale := &snapshotClient{Client: k8sClient}
+		Expect(stale.List(ctx, &fathomv1.HealthReportList{}, client.InNamespace(ns))).To(Succeed())
+		for _, o := range objs {
+			Expect(k8sClient.Delete(ctx, o)).To(Succeed())
+		}
+		r.Client = stale
+		res := reconcile()
+		Expect(res.RequeueAfter).To(Equal(retentionStalledAfter), "the budget went on reports already gone: no reason to retry within a second")
+		Expect(testutil.ToFloat64(metrics.HealthReportsPrunedTotal.WithLabelValues(ns, "AddonCheck", "window"))).To(BeZero())
+	})
+
 	It("spends the budget on refused writes too", func() {
 		calls := 0
 		r.Client = refusingClient{Client: k8sClient, all: true, calls: &calls}
