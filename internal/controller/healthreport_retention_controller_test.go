@@ -166,15 +166,26 @@ var _ = Describe("HealthReport retention", func() {
 			delete(report.Labels, fathomv1.LabelHealthReportSourceName)
 			return report
 		}
+		// Stamped long ago, by whoever: a stamp never makes a foreign report
+		// an orphan, so no window expires it either.
+		stampedLongAgo := func(report *fathomv1.HealthReport) *fathomv1.HealthReport {
+			report.Annotations = map[string]string{fathomv1.AnnotationHealthReportSourceDeletedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}
+			return report
+		}
 		create(foreign,
 			otherKind("other-old", now.Add(-2*time.Hour)), otherKind("other-new", now.Add(-time.Hour)),
 			nameless("nameless-old", now.Add(-2*time.Hour)), nameless("nameless-new", now.Add(-time.Hour)),
+			stampedLongAgo(otherKind("other-stamped", now.Add(-3*time.Hour))),
+			stampedLongAgo(nameless("nameless-stamped", now.Add(-3*time.Hour))),
 		)
-		r.Window = 0
+		all := []string{"foreign", "other-old", "other-new", "nameless-old", "nameless-new", "other-stamped", "nameless-stamped"}
 		r.CapPerKind = 1
 		reconcile()
-		Expect(names()).To(ConsistOf("foreign", "other-old", "other-new", "nameless-old", "nameless-new"),
-			"neither an unknown kind nor a nameless report is counted against, or removed by, the cap")
+		Expect(names()).To(ConsistOf(all), "an expired window does not reach a foreign report")
+		r.Window = 0
+		reconcile()
+		Expect(names()).To(ConsistOf(all),
+			"neither an unknown kind nor a nameless report is pruned by the window or counted against, or removed by, the cap")
 	})
 
 	It("deletes at most the budget per pass and continues shortly after", func() {

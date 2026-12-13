@@ -209,11 +209,12 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	// costs no read at all: the window's expiries need no GET, and the read
 	// budget goes to checks not yet confirmed. A report without a UID label
 	// follows the name alone, which a new check can take again, so it is
-	// always checked.
+	// always checked. Only the operator's own kinds qualify: anyone can stamp
+	// a foreign report, and a foreign report is never this sweep's to prune.
 	alive := map[reportSource]bool{}
 	for i := range list.Items {
 		report := &list.Items[i]
-		if src := sourceOf(report); src.uid != "" {
+		if src := sourceOf(report); src.uid != "" && src.name != "" && reportWritingKind(src.kind) {
 			if _, stamped := orphanedAt(report); stamped {
 				alive[src] = false
 			}
@@ -226,8 +227,10 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 	for _, i := range rotatedOrder(list.Items, r.resumeFrom(namespace)) {
 		report := &list.Items[i]
 		src := sourceOf(report)
-		if src.kind == "" || src.name == "" {
-			continue // not a report this operator wrote; never touched
+		if src.name == "" || !reportWritingKind(src.kind) {
+			// Not a report this operator wrote: never an orphan, so neither
+			// the window nor a stamp ever reaches it (and the cap skips it too).
+			continue
 		}
 		if report.DeletionTimestamp != nil {
 			// Already being deleted (a finalizer holds it): it is on its way
