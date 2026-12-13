@@ -306,3 +306,33 @@ func TestUpgradeRefusesCRDsRecordedByANewerRelease(t *testing.T) {
 		t.Errorf("refused upgrade changed the cluster: %v", w)
 	}
 }
+
+// The same-version window counts 0.7.0's own "*" sanctions, but those cover
+// the alpha-to-v1 swap only. Re-applying 0.7.0 over a v1 DNSCheck CRD whose
+// targets limit was relaxed would tighten that limit; it must be refused as
+// unsanctioned, not licensed by the swap entry.
+func TestUpgradeAtTheSameVersionDoesNotSanctionAPropertyWithTheSwapEntry(t *testing.T) {
+	withVersion(t, "v0.7.0", true)
+	env := upgradeEnv(t, "0.7.0", "0.7.0", func(c *apiextensionsv1.CustomResourceDefinition) {
+		if c.Name != dnsCRD {
+			return
+		}
+		spec := crdSchema(c).Properties["spec"]
+		targets := spec.Properties["targets"]
+		relaxed := int64(64)
+		targets.MaxItems = &relaxed
+		spec.Properties["targets"] = targets
+		crdSchema(c).Properties["spec"] = spec
+	}, nil)
+	before := len(env.log.all())
+	_, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds")
+	if err == nil || !strings.Contains(err.Error(), reasonUnsanctioned) {
+		t.Fatalf("err = %v, want %s", err, reasonUnsanctioned)
+	}
+	if !strings.Contains(err.Error(), "^.spec.targets") {
+		t.Errorf("refusal should name the property:\n%v", err)
+	}
+	if w := env.log.all()[before:]; len(w) != 0 {
+		t.Errorf("refused upgrade changed the cluster: %v", w)
+	}
+}
