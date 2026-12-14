@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.0](https://github.com/skaphos/fathom/compare/v0.6.0...v0.7.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** alpha objects of the seven kinds do not survive the upgrade; see `RELEASE.md` "v1 API migration". Land together with PR 3 in the same release train.
+
+### Features
+
+* **api:** promote the check kinds to a stable fathom.skaphos.io/v1 (spec 014) ([#377](https://github.com/skaphos/fathom/issues/377)) ([43aa952](https://github.com/skaphos/fathom/commit/43aa952a04c1b22bbaa16ca87df10e60ac88eedb))
+* **fathomctl:** replace stored-version CRDs on upgrade and export alpha checks as v1 (spec 014) ([#378](https://github.com/skaphos/fathom/issues/378)) ([69e4252](https://github.com/skaphos/fathom/commit/69e4252d08989e699cd071ee8f5b0c6ac43aa7ba))
+
+
+### Bug Fixes
+
+* **deps:** bump Go to 1.27.5 and update dependencies for the December 2026 security release ([#411](https://github.com/skaphos/fathom/issues/411)) ([113db57](https://github.com/skaphos/fathom/commit/113db5755ee7c6881ad506f5a1e39deff0bc8aa8))
+
 ## [0.6.0](https://github.com/skaphos/fathom/compare/v0.5.1...v0.6.0) (2026-10-12)
 
 
