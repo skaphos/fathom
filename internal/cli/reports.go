@@ -235,15 +235,31 @@ func reportChange(newer, older *fathomv1.HealthReport) string {
 	return fmt.Sprintf("%d check(s) changed", changed)
 }
 
+// checkKeyDetails are the details that tell apart results sharing a family and
+// target. Each names what was checked, never what was found, so a key does not
+// move when a result changes. An evaluator that can emit several results for one
+// target must put what distinguishes them here.
+var checkKeyDetails = []string{
+	"type", "path", // NodeHealthCheck items; NodeCertificateCheck files
+	"source",                 // certificates inside one kubeconfig
+	"recordType", "resolver", // DNSCheck vantage points
+	"conditionType", // conditions of one object
+	"field",         // status fields of one object
+	"annotation",    // annotations of one object
+	"key",           // data keys of one ConfigMap
+	"selector",      // pod projection scans, which all target "Pod"
+}
+
 // checkKey identifies a check across two reports. Family and target are not
-// enough on their own: the node-scoped kinds emit several checks per node
-// (one per item, or per certificate), all sharing family and Node target, so
-// the discriminating details — type and path — are part of the key. Without
-// them the last item per node overwrote the rest and a changed DiskHeadroom
-// beside an unchanged final item read as "unchanged".
+// enough on their own: without the distinguishing details the last result per
+// target overwrote the rest, and a changed DiskHeadroom beside an unchanged
+// final item read as "unchanged".
 func checkKey(c fathomv1.HealthReportCheck) string {
-	return c.Family + "|" + c.TargetRef.Kind + "/" + c.TargetRef.Namespace + "/" + c.TargetRef.Name +
-		"|" + c.Details["type"] + "|" + c.Details["path"]
+	key := c.Family + "|" + c.TargetRef.Kind + "/" + c.TargetRef.Namespace + "/" + c.TargetRef.Name
+	for _, detail := range checkKeyDetails {
+		key += "|" + c.Details[detail]
+	}
+	return key
 }
 
 func changedCheckCount(newer, older *fathomv1.HealthReport) int {

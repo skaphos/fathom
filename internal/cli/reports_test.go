@@ -8,6 +8,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,56 @@ func TestChangedCheckCountKeysPerItem(t *testing.T) {
 	}
 	if got := changedCheckCount(older, older); got != 0 {
 		t.Fatalf("identical reports = %d changes, want 0", got)
+	}
+}
+
+// Results about one target that differ only in what was checked are counted
+// separately: the first of each pair changes and the last does not.
+func TestChangedCheckCount_DistinguishesResultsOnOneTarget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, family, kind, detail, changed, unchanged string
+		// shared details are the same on both results.
+		shared map[string]string
+	}{
+		{name: "Gateway conditions", family: "gateway_status", kind: "Gateway",
+			detail: "conditionType", changed: "Accepted", unchanged: "Programmed"},
+		{name: "Application fields", family: "sync_health", kind: "Application",
+			detail: "field", changed: "status.sync.status", unchanged: "status.health.status"},
+		{name: "DNS record types", family: "dns", kind: "DNSName", shared: map[string]string{"resolver": "cluster"},
+			detail: "recordType", changed: "AAAA", unchanged: "A"},
+		{name: "DNS vantage points", family: "dns", kind: "DNSName", shared: map[string]string{"recordType": "A"},
+			detail: "resolver", changed: "corporate", unchanged: "cluster"},
+		{name: "certificates in one kubeconfig", family: "node_certificates", kind: "Node", shared: map[string]string{"path": "/etc/kubernetes/admin.conf"},
+			detail: "source", changed: "kubeconfig:client:admin", unchanged: "kubeconfig:ca:kubernetes"},
+		{name: "annotations of one object", family: "reboot_state", kind: "DaemonSet",
+			detail: "annotation", changed: "example.com/lock", unchanged: "example.com/pending"},
+		{name: "keys of one ConfigMap", family: "policy_validity", kind: "ConfigMap",
+			detail: "key", changed: "policy.yaml", unchanged: "overrides.yaml"},
+		{name: "pod projections", family: "projection_sanity", kind: "Pod",
+			detail: "selector", changed: "a=true", unchanged: "b=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mk := func(first fathomv1.HealthReportResult) *fathomv1.HealthReport {
+				one := func(result fathomv1.HealthReportResult, value string) fathomv1.HealthReportCheck {
+					details := map[string]string{tc.detail: value}
+					maps.Copy(details, tc.shared)
+					return fathomv1.HealthReportCheck{Family: tc.family, Result: result, Details: details,
+						TargetRef: fathomv1.HealthReportTargetRef{Kind: tc.kind, Namespace: "apps", Name: "public"}}
+				}
+				return &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: []fathomv1.HealthReportCheck{
+					one(first, tc.changed), one(fathomv1.HealthReportResultFail, tc.unchanged),
+				}}}
+			}
+			older, newer := mk(fathomv1.HealthReportResultPass), mk(fathomv1.HealthReportResultFail)
+			if got := changedCheckCount(newer, older); got != 1 {
+				t.Fatalf("changed checks = %d, want 1 (%s changed, %s did not)", got, tc.changed, tc.unchanged)
+			}
+			if got := changedCheckCount(older, older); got != 0 {
+				t.Fatalf("identical reports = %d changes, want 0", got)
+			}
+		})
 	}
 }
 
