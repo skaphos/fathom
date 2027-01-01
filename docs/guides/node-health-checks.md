@@ -266,6 +266,15 @@ source-name labels and the node-name annotation immutable on update. The
 operator's owner-reference-only adoption and a legitimate same-node report
 refresh remain allowed.
 
+### Protect the check's namespace
+
+Any principal that can obtain the node-agent ServiceAccount's identity can write
+the check's reports, so the check's namespace is part of the trust boundary. Run
+node checks in a dedicated namespace, and let only people you trust with host
+access write checks or create pods there. See
+[Protect the check's namespace](node-certificate-checks.md#protect-the-checks-namespace)
+in the node certificate guide for the permissions to withhold.
+
 ## Projecting into cluster health
 
 Wrap the check in a `HealthCheck` and select it from a `ClusterHealth` exactly

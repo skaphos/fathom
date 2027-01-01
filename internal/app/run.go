@@ -34,7 +34,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
@@ -124,21 +123,6 @@ func BuildManagerOptions(opts Options, scheme *runtime.Scheme) (ctrl.Options, []
 
 	var watchers []*certwatcher.CertWatcher
 
-	webhookTLSOpts := append([]func(*tls.Config){}, tlsOpts...)
-	if opts.Webhook.CertPath != "" {
-		w, err := certwatcher.New(
-			filepath.Join(opts.Webhook.CertPath, opts.Webhook.CertName),
-			filepath.Join(opts.Webhook.CertPath, opts.Webhook.CertKey),
-		)
-		if err != nil {
-			return ctrl.Options{}, nil, fmt.Errorf("init webhook cert watcher: %w", err)
-		}
-		watchers = append(watchers, w)
-		webhookTLSOpts = append(webhookTLSOpts, func(c *tls.Config) {
-			c.GetCertificate = w.GetCertificate
-		})
-	}
-
 	metricsOpts := metricsserver.Options{
 		BindAddress:   opts.Metrics.BindAddress,
 		SecureServing: opts.Metrics.Secure,
@@ -164,7 +148,6 @@ func BuildManagerOptions(opts Options, scheme *runtime.Scheme) (ctrl.Options, []
 	return ctrl.Options{
 		Scheme:                  scheme,
 		Metrics:                 metricsOpts,
-		WebhookServer:           webhook.NewServer(webhook.Options{TLSOpts: webhookTLSOpts}),
 		HealthProbeBindAddress:  opts.HealthProbeBindAddress,
 		LeaderElection:          opts.LeaderElect,
 		LeaderElectionID:        opts.LeaderElectionID,
