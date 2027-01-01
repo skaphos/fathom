@@ -4,19 +4,36 @@ SPDX-License-Identifier: MIT
 -->
 # Research: Capability Selection
 
-Read at `2de0fda`. "Tested" means tried in a throwaway directory for this spec.
+Read at `2de0fda`; R1 was completed from PR 1's test. "Tested" means tried in a throwaway directory for this spec.
 
 ## R1. Permissions cannot be split by reading the markers
 
-- **Missing**: `AddonCheckReconciler.adapterClient` lists ServiceAccounts through the
-  cache, and the runtime definition controllers watch them. Only the two node controllers
-  declare it. Dropping their markers would fail every `AddonCheck`. Reader accounts live
-  in the operator namespace, so the core needs only a Role there, with the cache limited
-  to match when no node check is on.
+- **Missing**: PR 1's test ran each controller on only the markers in its own source files.
+  These used permissions that another file declared:
+
+  | Controller | Missing from its own markers |
+  |---|---|
+  | `AddonCheck` | ServiceAccounts `get`, `list`, `watch` |
+  | `AddonCheck` on a runtime definition (`addoncheck_runtime.go`) | definitions `get`; bindings `get`, `list`; ServiceAccounts `get` |
+  | `DNSCheck` | pods `delete`: the launcher removes its own pod, and only the cleanup declared it |
+  | `ClusterHealth` | HealthChecks `get`, `list`, `watch` |
+  | report retention | the four check kinds `get`, `list`, `watch` |
+  | `AddonDefinition` | bindings and ServiceAccounts `get`, `list`, `watch` |
+  | `AddonDefinitionBinding` | definitions and ServiceAccounts `get`, `list`, `watch` |
+  | `HealthCheck`, `ClusterHealth`, `DNSCheck`, both node checks, report retention | `events.k8s.io` events `create`, `patch`; only `AddonCheck` declared them |
+
+  Each now declares its own. The merged role did not change, because some other marker
+  already granted every one of them. That is also why nothing showed it before. The
+  ServiceAccount read matters most: only the two node controllers declared it, so dropping
+  their markers would have failed every `AddonCheck`. Reader accounts live in the operator
+  namespace, so the core needs only a Role there, with the cache limited to match when no
+  node check is on.
 - **Misplaced**: ConfigMap `delete` sits in the leader-election Role and its chart copy,
   but serves node reports. The chart renders it only with `leaderElect`, so an install with
   node checks and no leader election lacks it. It moves to the node checks.
-- **Unused**: the node controllers declare pod `get` and only list.
+- **Unused**: the node controllers declared pod `get` and only list; PR 1 removed it. Two more
+  grants were requested by no scenario: cluster-wide `create` and `patch` on core-group
+  events, and `get` and `patch` on every `/status`. T064 decides both.
 - **Mixed in adapters**: coredns, node-local-dns and kube-state-metrics `get` pods only
   through `probe.Launcher`, and kube-state-metrics reads its Service only in
   `metrics_endpoint`. Their passive rules grant these today. CoreDNS's Service read is
@@ -25,9 +42,10 @@ Read at `2de0fda`. "Tested" means tried in a throwaway directory for this spec.
   configurations only when `webhookProbe` is on. They are plain reads with their own results,
   so they keep running without active probes and stay with the adapter.
 
-So the split must be proved by running it. `owner_reference_permission_test.go` already
-impersonates an identity holding exactly the shipped roles in envtest. PR 1 extends that
-to the manager.
+So the split must be proved by running it. PR 1's suite starts the operator with its own
+ServiceAccount token, reads the API server's audit log, and fails on any refused request and
+on any grant that no scenario requests and no written reason excuses. It runs each controller
+on its own markers, and the whole operator on the shipped roles.
 
 ## R2. Source of truth
 
@@ -120,4 +138,3 @@ be backwards.
 
 - OLM and the bundle build on a real run.
 - Components loaded from a tagged GitHub URL.
-- Whether more permissions are undeclared; PR 1's test decides.

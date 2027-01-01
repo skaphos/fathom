@@ -19,12 +19,13 @@ Verbs: `c` create, `d` delete, `g` get, `l` list, `p` patch, `u` update, `w` wat
 
 | Resource | Verbs | Used by |
 |---|---|---|
-| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers. Also needed while a kind is off: `HealthCheck` and retention read and watch all four check kinds, and the reporter writes their `/status` |
+| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers. Also needed while a kind is off: `HealthCheck` and retention read and watch all four check kinds, and the reporter writes their `/status`. Only `update` on `/status` is known to be used; T064 decides the other two |
 | `addondefinitions`, `addondefinitionbindings` | `g l w`; `/status` `g p u` | runtime addon loading |
 | `healthreports` | `c d g l p w` | checks, history, retention |
 | `namespaces` | `g` | retention |
-| `events`, both groups | `c p` | all controllers |
-| `serviceaccounts`, operator namespace | `g l w` | finding reader accounts; runtime addon loading. Not declared today |
+| `events` (`events.k8s.io`) | `c p` | every controller that records events; each declares it itself |
+| `events` (core group), all namespaces | `c p` | no request seen; T064 decides |
+| `serviceaccounts`, operator namespace | `g l w` | finding reader accounts; runtime addon loading. Declared cluster-wide until PR 2 |
 | `leases`, operator namespace | `c g u` | leader election |
 | `events`, operator namespace | `c p` | leader election |
 | `tokenreviews`, `subjectaccessreviews` | `c` | metrics endpoint |
@@ -51,8 +52,8 @@ A row disappears with the last enabled capability marked in it.
 
 `active-probes` creates pods through the reader accounts; the operator needs only
 `list` and `delete`, for the leftover-pod cleanup, and only while coredns, node-local-dns or
-kube-state-metrics is on. cert-manager starts no pods. The node markers also declare `get`
-on pods, but those controllers only list them.
+kube-state-metrics is on. cert-manager starts no pods. `DNSCheck` deletes its own pods and
+declares that itself; its `list` is for the cleanup.
 
 ConfigMap `delete` is what clusters that enforce owner-reference permissions require before
 the operator may adopt a report. It follows the node checks, not `leaderElect`: today the

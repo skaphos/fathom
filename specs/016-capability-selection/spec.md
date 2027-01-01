@@ -224,6 +224,7 @@ existing e2e suite.
 - **FR-013**: With no selection, permissions, controllers and results MUST equal those
   of the previous release. One exception: a Helm install with `leaderElect=false` gains
   `delete` on ConfigMaps in the operator namespace, which its node checks were missing.
+  Grants proved to be unused may be removed.
 
 **Install methods**
 

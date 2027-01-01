@@ -78,7 +78,7 @@ the list. The rest extends what exists.
 
 | PR | Content | Done when |
 |---|---|---|
-| 1. Declare what the code uses | ServiceAccount read for the core; drop the unused pod `get`; test that runs the manager on only the rendered roles | the test fails without the new marker once the node-check rules are removed |
+| 1. Declare what the code uses | every controller declares what it uses in its own files; drop the unused pod `get`; test that runs each controller on only its own markers, and the operator on the shipped roles | the test refuses nothing and leaves no grant unexplained; the merged role is unchanged |
 | 2. Split the roles | `roleName`, rule tags, per-capability generation, reference table, ADR. ConfigMap `delete` moves to the node checks. `fathomctl upgrade` checks the deletes Helm now needs. Restricted-install section rewritten, with an upgrade note | effective permissions equal the commit it starts from, for Helm and kustomize; so do those of a bundle built with operator-sdk; the restricted overlay renders no cluster-wide node-check write |
 | 3. Selection with Helm | manager options, selected start, reporter, active probes, metrics, `run --wait`, Helm values, schema, notes, read-only example | the Helm proofs below |
 | 4. Kustomize, OLM docs, guide | `config/selective`, components, OLM documentation, withdrawal guide | the kustomize proofs below |
@@ -121,7 +121,8 @@ feature.
 - **A short permission gap.** When PR 2's manifests are applied, `manager-role` narrows before
   the new roles are bound. The running 0.7.x manager can report permission errors for a few
   seconds. The release note says so.
-- **More undeclared permissions.** PR 1's test comes first for that reason.
+- **More undeclared permissions.** PR 1's test found eight sets ([R1](research.md)). PR 2 must
+  keep it honest: its identities may receive only the roles under test.
 
 ## Order against other work
 
