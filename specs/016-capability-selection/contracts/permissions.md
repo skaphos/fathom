@@ -10,8 +10,10 @@ Roles and the client calls. PR 2 generates this table as
 
 Verbs: `c` create, `d` delete, `g` get, `l` list, `p` patch, `u` update, `w` watch.
 
-> The operator token's power drops materially only when `dns-check`, `active-probes`
-> and both node checks are all off. The generated page carries this note too.
+> The operator token's power drops materially once nothing below lets it run pods: no
+> `dns-check`, no node check, and no `active-probes` together with coredns, node-local-dns
+> or kube-state-metrics. Turning `dns-check`, `active-probes` and both node checks off is the
+> simple way to get there. The generated page carries this note too.
 
 ## Core
 
@@ -84,7 +86,8 @@ adapter uses; this table assumes it has landed.
 | `dns-check` | three reader accounts | operator |
 | `dns-check`, `active-probes` | nobody | operator |
 | both node checks | operator, three reader accounts | nobody |
-| all four (the read-only example) | nobody | nobody |
+| `dns-check`, both node checks, and the three adapters that probe with pods | nobody | nobody |
+| all four writing capabilities (the read-only example) | nobody | nobody |
 
 ## Rendering rules
 

@@ -28,8 +28,10 @@ v0.23.0, kustomize v5.8.3, Helm)
 
 **Testing**: stdlib, envtest with RBAC, render tests in `scripts/`, Ginkgo on kind
 
-**Target Platform**: Helm, kustomize and OLM installs on the Kubernetes versions supported
-today
+**Target Platform**: Helm, kustomize and OLM installs, on the Kubernetes versions of the
+[Skaphos support rule](https://github.com/skaphos/skaphos-resources/blob/main/standards/kubernetes-version-support.md):
+the current minor and the two before it. #445 adopts it here; the generated roles are among
+the objects CI then installs on the oldest version
 
 **Project Type**: Go operator, CLI, chart and manifests
 
@@ -78,12 +80,12 @@ the list. The rest extends what exists.
 |---|---|---|
 | 1. Declare what the code uses | ServiceAccount read for the core; drop the unused pod `get`; test that runs the manager on only the rendered roles | the test fails without the new marker once the node-check rules are removed |
 | 2. Split the roles | `roleName`, rule tags, per-capability generation, reference table, ADR. ConfigMap `delete` moves to the node checks. `fathomctl upgrade` checks the deletes Helm now needs. Restricted-install section rewritten, with an upgrade note | effective permissions equal the commit it starts from, for Helm and kustomize; so do those of a bundle built with operator-sdk; the restricted overlay renders no cluster-wide node-check write |
-| 3. Selection, released as one | manager options, selected start, reporter, active probes, metrics, `run --wait`, Helm values, schema, notes, read-only example | the Helm proofs below |
+| 3. Selection with Helm | manager options, selected start, reporter, active probes, metrics, `run --wait`, Helm values, schema, notes, read-only example | the Helm proofs below |
 | 4. Kustomize, OLM docs, guide | `config/selective`, components, OLM documentation, withdrawal guide | the kustomize proofs below |
 
-PR 2 moves every grant and needs the closest review. PRs 1 to 4 need e2e. PR 3 carries the
-withdrawal order in the chart notes and value comments, so it is safe to release before
-PR 4.
+PR 2 moves every grant and needs the closest review. PRs 1 to 4 need e2e. All four ship
+together in 1.0.0, the next release, so an upgrade goes from 0.7.x straight to the whole
+feature.
 
 ### Required proofs
 

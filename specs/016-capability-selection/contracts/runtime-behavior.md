@@ -25,7 +25,8 @@ runtime-definition path that would otherwise claim the name.
 | message | `Capability node-health-check is turned off for this Fathom installation, so this check does not run. Ask whoever manages Fathom to enable it, or delete this check.` |
 | `lastResult` | `Unknown` |
 | `lastRunTime`, `lastReportName`, `lastRunTrigger` | unchanged |
-| `NodeHealthCheck` `summary` | cleared, so its wrapper shows the message |
+| `summary` on `DNSCheck` | the same message. `fathomctl` shows this field as it is |
+| `summary` on `NodeHealthCheck` | cleared. `fathomctl` and the wrapper then show the `Ready` message, as they always do for `NodeCertificateCheck` and `AddonCheck` |
 | `AgentReady`, `CoverageComplete`, `ReportsAuthentic`, on both node kinds | `Unknown / CapabilityDisabled`: nobody is watching the agents |
 | `AgentPrivileged`, which only `NodeHealthCheck` has | the same |
 
@@ -63,7 +64,7 @@ rejected with `CapabilityDisabled`. It is not accepted and left to time out.
 
 | Metric | Value |
 |---|---|
-| `fathom_capability_enabled{capability}` | `1` or `0`, from every replica |
+| `fathom_capability_enabled{capability}` | `1` or `0` for every capability. Set from the selection when the manager starts, on every replica, whether or not any check exists |
 | `fathom_capability_blocked_checks{capability}` | existing checks that report `CapabilityDisabled`, or whose explicitly requested active part is `Unknown`, because it is off |
 
 The second is reported by the leader only, which is the replica that writes these statuses.
@@ -86,8 +87,7 @@ deleted.
    ```
 
 3. Turn the capability off.
-4. Once no enabled capability uses it, delete the policy that protected the reports.
-   Today that means both node checks are off. Skip this if another Fathom install in the
+4. Once both node checks are off, delete the policy that protected the reports. Skip this if another Fathom install in the
    cluster still runs node checks; its name is the same everywhere:
 
    ```sh

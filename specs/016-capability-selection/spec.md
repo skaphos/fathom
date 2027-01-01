@@ -37,13 +37,16 @@ There are 20. Each can be turned on or off on its own.
 | `node-health-check` | Runs node agents for `NodeHealthCheck` | the same set |
 | `addon-<name>`, 16 of them | Runs one built-in adapter as its own reader account | none of its own; impersonation of that one account |
 
-**What turning things off is worth.** The operator token's power drops materially
-only when `dns-check`, `active-probes` and both node checks are **all** off. Any one
-of them still lets a token holder run pods anywhere: directly, through a reader
-account, or through a DaemonSet. #400 describes that as equivalent to cluster-admin.
-Turning off only some of them reduces what Fathom does, not what its token could be
-used for. With all four off, a token holder can still read through the enabled
-adapters' accounts and falsify Fathom's own results.
+**What turning things off is worth.** The operator token's power drops materially once
+it can no longer run pods, which #400 describes as equivalent to cluster-admin. Three
+things let it: `dns-check`, either node check (through a DaemonSet), and `active-probes`
+together with coredns, node-local-dns or kube-state-metrics (through their reader
+accounts). While any of them is on, turning off the others reduces what Fathom does, not
+what its token could be used for. Turning all four writing capabilities off is the simple
+way to remove every one. It is not the only way: `active-probes` with cert-manager alone
+runs no pods, though it can create cert-manager `Certificate` and `Issuer` objects. In
+every case a token holder can still read through the enabled adapters' accounts and
+falsify Fathom's own results.
 
 The rest is the **core** and is always on: `HealthCheck`, `ClusterHealth`,
 `AddonCheck` reconciliation, report history and retention, events, leader election
@@ -52,8 +55,7 @@ creates the access reviews that protect the metrics endpoint.
 
 **Later capabilities.** Spec 015 plans on-demand check runs as a capability that is
 off while it is alpha. A capability can therefore declare its own default. "On by
-default" describes the 20 above. Permissions it shares with others follow the same
-rule as all shared ones: they stay while any enabled capability needs them.
+default" describes the 20 above.
 
 Exact permissions: [contracts/permissions.md](contracts/permissions.md).
 
