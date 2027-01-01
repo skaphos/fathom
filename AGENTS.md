@@ -55,7 +55,7 @@ All workflows are wrapped in tasks; never invoke `controller-gen` / `kustomize`
 - `go -C tools tool task lint`: regenerates manifests + runs `golangci-lint run ./...`.
 - `go -C tools tool task vet`: `go vet ./...`.
 - `go -C tools tool task test`: unit tests with envtest, writes `coverage.out`. Excludes `./test/e2e`.
-- `go -C tools tool task test:min-k8s`: installs the CRDs and the objects the operator creates on the oldest supported Kubernetes (`ENVTEST_MIN_K8S_VERSION`).
+- `go -C tools tool task test:min-k8s`: submits the CRDs, the chart's default objects and the objects the operator creates to an API server at the oldest supported Kubernetes (`ENVTEST_MIN_K8S_VERSION`).
 - `go -C tools tool task test-e2e`: spins up a Kind cluster (or reuses one), runs `./test/e2e`, tears it down. Requires `kind` and `docker` on `PATH`. The addon stack is tiered: `E2E_ADDONS=<addon>` installs just the core tier plus that addon and runs only its specs (see `test/e2e/fixtures/README.md`).
 - `go -C tools tool task staticcheck`: honnef.co/go/tools `staticcheck ./...`.
 - `go -C tools tool task vuln`: `govulncheck ./...`.

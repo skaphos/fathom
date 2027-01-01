@@ -38,9 +38,10 @@ this guide top-to-bottom and pick up the model as you go.
 
 Fathom supports Kubernetes 1.35 to 1.37: the version it is built and tested
 against and the two before it
-([ADR 0011](../adr/0011-supported-kubernetes-versions.md)). CI installs the CRDs
-and the objects the operator creates on 1.35, and runs the end-to-end suite on
-v1.37.
+([ADR 0011](../adr/0011-supported-kubernetes-versions.md)). CI installs the
+CRDs, the chart's default objects and the objects the operator creates on 1.35,
+and runs the end-to-end suite on v1.37. The 1.35 check uses an API server
+without nodes, so it shows that the objects are accepted, not that they run.
 
 Older versions are not supported, and the chart and `fathomctl` refuse them.
 For 1.31 to 1.34 that is a support decision, not a known fault. On 1.30 and

@@ -262,13 +262,14 @@ tasks:
         KUBEBUILDER_ASSETS="$ASSETS" go test ./api/v1 ./api/v1alpha1 ./pkg/addondefinition -count=1
 
   test:min-k8s:
-    desc: Install every CRD and the objects the operator creates on the oldest supported Kubernetes (ENVTEST_MIN_K8S_VERSION)
+    desc: Submit every CRD, the chart and the objects the operator creates to the oldest supported Kubernetes (ENVTEST_MIN_K8S_VERSION)
     cmds:
       # Both suites install all of config/crd/bases before their first test.
       # A CRD or policy that needs an API server newer than the minimum fails
       # here. ./api/v1 then exercises the DNSCheck CEL rules. The specs
-      # labelled min-k8s create the other objects the operator makes: the
-      # ValidatingAdmissionPolicy, both node agents and the probe Pods.
+      # labelled min-k8s submit the raw CRDs again, checking that no field is
+      # dropped, then the chart's default objects and everything the operator
+      # creates.
       - |
         set -euo pipefail
         ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_MIN_K8S_VERSION}} -p path)"

@@ -49,8 +49,9 @@ Fathom adopts the Skaphos rule without deviation.
   The chart, the OLM bundle and the docs are checked against it, and it is
   checked against the `k8s.io/*` minor in `go.mod`. `fathomctl` reads the
   minimum from the chart it embeds.
-- **What CI tests.** The CRDs and the objects the operator creates on 1.35;
-  the end-to-end suite on 1.37. Nothing tests 1.36.
+- **What CI tests.** On 1.35, that an API server accepts the CRDs, the chart's
+  default objects and the objects the operator creates; it has no nodes, so
+  nothing runs there. On 1.37, the end-to-end suite. Nothing tests 1.36.
 
 ## Consequences
 
