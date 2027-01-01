@@ -37,7 +37,7 @@ var _ = Describe("NodeHealthCheck", Ordered, Label(utils.CoreLabel), func() {
 	BeforeAll(func() {
 		By("clearing any prior NodeHealthCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", nodeHealthSamplePath, "--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the NodeHealthCheck fixture")
 		cmd = exec.Command("kubectl", "apply", "-f", nodeHealthSamplePath)
@@ -81,7 +81,7 @@ var _ = Describe("NodeHealthCheck", Ordered, Label(utils.CoreLabel), func() {
 	It("should produce a HealthReport with node_health Pass for every check type", func() {
 		var latest healthReport
 		verify := func(g Gomega) {
-			report, err := latestHealthReport(nodeHealthSampleName, nodeHealthSampleNS)
+			report, err := currentHealthReport("nodehealthcheck", nodeHealthSampleName, nodeHealthSampleNS)
 			g.Expect(err).NotTo(HaveOccurred(), "failed to fetch latest HealthReport")
 			latest = report
 			g.Expect(report.Spec.Checks).NotTo(BeEmpty(), "HealthReport %q has no checks yet", report.Metadata.Name)

@@ -41,7 +41,7 @@ var _ = Describe("cilium AddonCheck", Ordered, Label(utils.CoreLabel, "cilium"),
 		By("clearing any prior cilium AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", ciliumSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the cilium AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", ciliumSamplePath)

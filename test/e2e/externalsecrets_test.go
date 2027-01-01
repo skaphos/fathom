@@ -47,7 +47,7 @@ var _ = Describe("external-secrets AddonCheck", Ordered, Label(utils.CoreLabel, 
 		By("clearing any prior external-secrets AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", externalSecretsSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the external-secrets AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", externalSecretsSamplePath)

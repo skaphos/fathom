@@ -50,7 +50,7 @@ var _ = Describe("CoreDNS AddonCheck", Ordered, Label(utils.CoreLabel, "coredns"
 	BeforeAll(func() {
 		By("clearing any prior CoreDNS AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", corednsSamplePath, "--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the CoreDNS AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", corednsSamplePath)

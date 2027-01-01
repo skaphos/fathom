@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -43,10 +44,6 @@ type checkResult struct {
 	} `json:"targetRef"`
 }
 
-type healthReportList struct {
-	Items []healthReport `json:"items"`
-}
-
 type eventList struct {
 	Items []struct {
 		InvolvedObject struct {
@@ -57,27 +54,48 @@ type eventList struct {
 	} `json:"items"`
 }
 
-// latestHealthReport returns the most-recently-created HealthReport owned by
-// the named AddonCheck, parsed into the subset the e2e specs care about.
+// latestHealthReport returns the HealthReport the named AddonCheck currently
+// points at. See currentHealthReport.
 func latestHealthReport(sourceName, ns string) (healthReport, error) {
-	cmd := exec.Command("kubectl", "get", "healthreport",
-		"-n", ns,
-		"-l", "fathom.skaphos.io/source-name="+sourceName,
-		"--sort-by=.metadata.creationTimestamp",
-		"-o", "json",
-	)
-	out, err := utils.Run(cmd)
+	return currentHealthReport("addoncheck", sourceName, ns)
+}
+
+// currentHealthReport returns the HealthReport named by the check's own
+// status.lastReportName. Reports outlive the check that wrote them, so on a
+// reused cluster a search by source name can return one from before the sample
+// was re-applied. The suites require the old check to be gone before they create
+// theirs, so this status is the new check's. It starts empty and the first run always
+// records a report, so the name is missing only until that run completes: this
+// returns an error then, and callers poll.
+func currentHealthReport(kind, name, ns string) (healthReport, error) {
+	var check struct {
+		Status struct {
+			LastReportName string `json:"lastReportName"`
+		} `json:"status"`
+	}
+	if err := kubectlGetJSON(&check, kind, name, ns); err != nil {
+		return healthReport{}, err
+	}
+	if check.Status.LastReportName == "" {
+		return healthReport{}, fmt.Errorf("%s %s/%s has no status.lastReportName yet", kind, ns, name)
+	}
+	var report healthReport
+	if err := kubectlGetJSON(&report, "healthreport", check.Status.LastReportName, ns); err != nil {
+		return healthReport{}, err
+	}
+	return report, nil
+}
+
+// kubectlGetJSON reads one namespaced object into out.
+func kubectlGetJSON(out any, kind, name, ns string) error {
+	raw, err := utils.Run(exec.Command("kubectl", "get", kind, name, "-n", ns, "-o", "json"))
 	if err != nil {
-		return healthReport{}, fmt.Errorf("kubectl get healthreport: %w", err)
+		return fmt.Errorf("kubectl get %s: %w", kind, err)
 	}
-	var list healthReportList
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return healthReport{}, fmt.Errorf("unmarshal healthreport list: %w", err)
+	if err := json.Unmarshal([]byte(raw), out); err != nil {
+		return fmt.Errorf("unmarshal %s: %w", kind, err)
 	}
-	if len(list.Items) == 0 {
-		return healthReport{}, fmt.Errorf("no HealthReports yet for %s/%s", ns, sourceName)
-	}
-	return list.Items[len(list.Items)-1], nil
+	return nil
 }
 
 // findCheck returns the first CheckResult in the report matching the given
@@ -163,9 +181,9 @@ func stopOnTerminalResult(c *checkResult, family, targetLabel string) {
 // expectNoErrorResults fails when the report holds no checks or any check with
 // result Error. Every adapter reads the cluster as its own ServiceAccount, and a
 // read its role does not allow becomes an Error check beside the healthy ones,
-// so this is what proves a role is wide enough. It does not stop a surrounding
-// Eventually: right after a sample is re-applied, the latest report can still be
-// one the previous AddonCheck left behind.
+// so this is what proves a role is wide enough. The report must belong to the
+// current check (see currentHealthReport): an Error then stands until the next
+// interval, so it stops a surrounding Eventually, as in stopOnTerminalResult.
 func expectNoErrorResults(g Gomega, report healthReport) {
 	GinkgoHelper()
 	g.Expect(report.Spec.Checks).NotTo(BeEmpty(), "HealthReport %q has no checks", report.Metadata.Name)
@@ -176,7 +194,10 @@ func expectNoErrorResults(g Gomega, report healthReport) {
 				c.Family, c.TargetRef.Kind, c.TargetRef.Name, c.TargetRef.Namespace, c.Summary))
 		}
 	}
-	g.Expect(failures).To(BeEmpty(), "HealthReport %q has Error results", report.Metadata.Name)
+	if len(failures) > 0 {
+		StopTrying(fmt.Sprintf("HealthReport %q has Error results:\n%s",
+			report.Metadata.Name, strings.Join(failures, "\n"))).Now()
+	}
 }
 
 // expectPodResults fails unless the family reports at least one live Pod of
@@ -204,7 +225,7 @@ func expectPodResults(g Gomega, report healthReport, family, ns, component strin
 		family, component, ns, report.Metadata.Name, other)
 }
 
-// eventuallyNoErrorResults waits for the named AddonCheck's latest HealthReport
+// eventuallyNoErrorResults waits for the named AddonCheck's first completed run
 // and applies expectNoErrorResults, then any further assertions, to it.
 func eventuallyNoErrorResults(sampleName, ns string, also ...func(Gomega, healthReport)) {
 	GinkgoHelper()
