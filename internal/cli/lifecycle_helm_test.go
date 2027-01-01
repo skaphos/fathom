@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -279,6 +280,9 @@ func (r *helmBackedReleases) Upgrade(ctx context.Context, req releaseRequest) (*
 // minimum and the next an older version. The verbs must decide once, before
 // the CRDs change: a refusal from Helm's own reading would come after.
 func TestLifecycleDecidesOnOneKubernetesVersionReading(t *testing.T) {
+	// Helm's client getter loads the default kubeconfig even with a server
+	// set; keep the developer's own out of the test.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "none"))
 	for _, verb := range []string{"install", "upgrade"} {
 		t.Run(verb, func(t *testing.T) {
 			withVersion(t, "v0.6.0", true)
