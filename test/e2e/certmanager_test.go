@@ -25,12 +25,9 @@ const (
 
 // certManagerSystemHealthPasses lists the targets the cert-manager
 // system_health family must report Pass on against a vanilla helmfile
-// install. ValidatingWebhookConfiguration is cluster-scoped, so its
-// expected namespace is empty. The cert-manager adapter also emits
-// Pod-level checks per Deployment and an optional webhook-probe
-// Certificate when policy enables webhookProbe — those are not
-// enumerated here because the live Pod and Certificate names are
-// non-deterministic.
+// install. Cluster-scoped targets have an empty expected namespace. The
+// adapter also emits Pod-level checks per Deployment, whose names are
+// non-deterministic; they are asserted by component instead.
 var certManagerSystemHealthPasses = []struct {
 	kind      string
 	name      string
@@ -41,6 +38,16 @@ var certManagerSystemHealthPasses = []struct {
 	{"Deployment", "cert-manager-cainjector", certManagerAddonNS},
 	{"Service", "cert-manager-webhook", certManagerAddonNS},
 	{"ValidatingWebhookConfiguration", "cert-manager-webhook", ""},
+	{"MutatingWebhookConfiguration", "cert-manager-webhook", ""},
+	{"CustomResourceDefinition", "certificates.cert-manager.io", ""},
+	{"CustomResourceDefinition", "certificaterequests.cert-manager.io", ""},
+	{"CustomResourceDefinition", "challenges.acme.cert-manager.io", ""},
+	{"CustomResourceDefinition", "clusterissuers.cert-manager.io", ""},
+	{"CustomResourceDefinition", "issuers.cert-manager.io", ""},
+	{"CustomResourceDefinition", "orders.acme.cert-manager.io", ""},
+	// The sample sets webhookProbe, so the adapter also creates an Issuer and a
+	// Certificate with a server-side dry run and reports both as this target.
+	{"Certificate", "fathom-webhook-probe", certManagerAddonNS},
 }
 
 var _ = Describe("cert-manager AddonCheck", Ordered, Label(utils.CoreLabel, "cert-manager"), func() {
@@ -137,5 +144,15 @@ var _ = Describe("cert-manager AddonCheck", Ordered, Label(utils.CoreLabel, "cer
 				certManagerSampleNS, certManagerSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should read every target, including Pods, under its own role", func() {
+		// issuer_health lists ClusterIssuers too, but an empty list reports
+		// nothing, so only a refused one would show, as an Error.
+		eventuallyNoErrorResults(certManagerSampleName, certManagerSampleNS, func(g Gomega, report healthReport) {
+			for _, component := range []string{"cert-manager", "cert-manager-webhook", "cert-manager-cainjector"} {
+				expectPodResults(g, report, "system_health", certManagerAddonNS, component)
+			}
+		})
 	})
 })

@@ -138,4 +138,11 @@ var _ = Describe("cilium AddonCheck", Ordered, Label(utils.CoreLabel, "cilium"),
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
+
+	It("should read every target, including Pods, under its own role", func() {
+		eventuallyNoErrorResults(ciliumSampleName, ciliumSampleNS, func(g Gomega, report healthReport) {
+			expectPodResults(g, report, "control_plane_health", ciliumAddonNS, "cilium-operator")
+			expectPodResults(g, report, "agent_health", ciliumAddonNS, "cilium-agent")
+		})
+	})
 })

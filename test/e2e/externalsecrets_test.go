@@ -144,4 +144,12 @@ var _ = Describe("external-secrets AddonCheck", Ordered, Label(utils.CoreLabel, 
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
+
+	It("should read every target, including Pods, under its own role", func() {
+		eventuallyNoErrorResults(externalSecretsSampleName, externalSecretsSampleNS, func(g Gomega, report healthReport) {
+			for _, component := range externalSecretsSystemHealthDeployments {
+				expectPodResults(g, report, "system_health", externalSecretsAddonNS, component)
+			}
+		})
+	})
 })

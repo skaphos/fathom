@@ -141,4 +141,8 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(ksmSampleName, ksmSampleNS)
+	})
 })

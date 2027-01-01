@@ -23,11 +23,21 @@ const (
 	corednsSamplePath = "config/samples/fathom_v1_addoncheck_coredns.yaml"
 	corednsSampleName = "coredns-sample"
 	corednsNamespace  = "default"
+	corednsAddonNS    = "kube-system"
 	// dnsResolutionTarget is the well-known in-cluster Service the CoreDNS
 	// sample probes by default. It's hardcoded in the sample manifest, so
 	// the e2e check stays in lockstep with what the sample requests.
 	dnsResolutionTarget = "kubernetes.default.svc.cluster.local"
 )
+
+// corednsSystemHealthPasses lists the system_health targets kind's preinstalled
+// CoreDNS provides. Each comes from a different read: Deployment and Service are
+// fetched by name, EndpointSlices are listed and reported under the Service name.
+var corednsSystemHealthPasses = []struct{ kind, name string }{
+	{"Deployment", "coredns"},
+	{"Service", "kube-dns"},
+	{"EndpointSlice", "kube-dns"},
+}
 
 var _ = Describe("CoreDNS AddonCheck", Ordered, Label(utils.CoreLabel, "coredns"), func() {
 	// The Taskfile's e2e:cluster:fathom step builds and loads the probe image
@@ -128,5 +138,21 @@ var _ = Describe("CoreDNS AddonCheck", Ordered, Label(utils.CoreLabel, "coredns"
 				corednsNamespace)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should read every system_health target under its own role", func() {
+		eventuallyNoErrorResults(corednsSampleName, corednsNamespace, func(g Gomega, report healthReport) {
+			for _, want := range corednsSystemHealthPasses {
+				c := findCheck(report, "system_health", want.kind, want.name)
+				stopOnTerminalResult(c, "system_health", want.kind+"/"+want.name)
+				g.Expect(c).NotTo(BeNil(), "system_health check missing for %s/%s in HealthReport %q",
+					want.kind, want.name, report.Metadata.Name)
+				g.Expect(c.Result).To(Equal("Pass"), "system_health %s/%s: got %q with summary %q",
+					want.kind, want.name, c.Result, c.Summary)
+				g.Expect(c.TargetRef.Namespace).To(Equal(corednsAddonNS))
+			}
+			// The CoreDNS adapter records no component; its Pods are the only ones.
+			expectPodResults(g, report, "system_health", corednsAddonNS, "")
+		})
 	})
 })

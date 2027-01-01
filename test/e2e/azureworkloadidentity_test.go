@@ -136,4 +136,8 @@ var _ = Describe("azure-workload-identity AddonCheck", Ordered, Label("azure-wor
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(azureWISampleName, azureWISampleNS)
+	})
 })

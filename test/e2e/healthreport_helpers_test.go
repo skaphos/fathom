@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -157,6 +158,64 @@ func stopOnTerminalResult(c *checkResult, family, targetLabel string) {
 			family, targetLabel, c.Result, c.Summary,
 		)).Now()
 	}
+}
+
+// expectNoErrorResults fails when the report holds no checks or any check with
+// result Error. Every adapter reads the cluster as its own ServiceAccount, and a
+// read its role does not allow becomes an Error check beside the healthy ones,
+// so this is what proves a role is wide enough. It does not stop a surrounding
+// Eventually: right after a sample is re-applied, the latest report can still be
+// one the previous AddonCheck left behind.
+func expectNoErrorResults(g Gomega, report healthReport) {
+	GinkgoHelper()
+	g.Expect(report.Spec.Checks).NotTo(BeEmpty(), "HealthReport %q has no checks", report.Metadata.Name)
+	var failures []string
+	for _, c := range report.Spec.Checks {
+		if c.Result == "Error" {
+			failures = append(failures, fmt.Sprintf("%s %s/%s (namespace %q): %s",
+				c.Family, c.TargetRef.Kind, c.TargetRef.Name, c.TargetRef.Namespace, c.Summary))
+		}
+	}
+	g.Expect(failures).To(BeEmpty(), "HealthReport %q has Error results", report.Metadata.Name)
+}
+
+// expectPodResults fails unless the family reports at least one live Pod of
+// component in ns. Pass and Warn both mean the Pod was listed and graded; a list
+// that failed or matched nothing reports Error or Fail instead. An empty
+// component matches any Pod, for adapters that do not record one.
+func expectPodResults(g Gomega, report healthReport, family, ns, component string) {
+	GinkgoHelper()
+	var graded, other []string
+	for _, c := range report.Spec.Checks {
+		if c.Family != family || c.TargetRef.Kind != "Pod" || c.TargetRef.Namespace != ns {
+			continue
+		}
+		if component != "" && c.Details["component"] != component {
+			continue
+		}
+		if c.Result == "Pass" || c.Result == "Warn" {
+			graded = append(graded, c.TargetRef.Name)
+			continue
+		}
+		other = append(other, fmt.Sprintf("%s: %s (%s)", c.TargetRef.Name, c.Result, c.Summary))
+	}
+	g.Expect(graded).NotTo(BeEmpty(),
+		"%s has no Pass or Warn Pod result for component %q in namespace %s in HealthReport %q; other Pod results: %v",
+		family, component, ns, report.Metadata.Name, other)
+}
+
+// eventuallyNoErrorResults waits for the named AddonCheck's latest HealthReport
+// and applies expectNoErrorResults, then any further assertions, to it.
+func eventuallyNoErrorResults(sampleName, ns string, also ...func(Gomega, healthReport)) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		report, err := latestHealthReport(sampleName, ns)
+		g.Expect(err).NotTo(HaveOccurred(), "failed to fetch latest HealthReport")
+		expectNoErrorResults(g, report)
+		for _, assert := range also {
+			assert(g, report)
+		}
+	}, 3*time.Minute, 5*time.Second).Should(Succeed())
 }
 
 // addonCheckReadyTrue reports whether the named AddonCheck's status has a

@@ -109,4 +109,8 @@ var _ = Describe("metrics-server AddonCheck", Ordered, Label("metrics-server"), 
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(metricsServerSampleName, metricsServerSampleNS)
+	})
 })
