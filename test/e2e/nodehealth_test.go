@@ -37,11 +37,12 @@ var _ = Describe("NodeHealthCheck", Ordered, Label(utils.CoreLabel), func() {
 	BeforeAll(func() {
 		By("clearing any prior NodeHealthCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", nodeHealthSamplePath, "--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the NodeHealthCheck fixture")
 		cmd = exec.Command("kubectl", "apply", "-f", nodeHealthSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply NodeHealthCheck fixture")
 	})
 

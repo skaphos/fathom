@@ -42,11 +42,12 @@ var _ = Describe("NodeLocal DNSCache AddonCheck", Ordered, Label("node-local-dns
 	BeforeAll(func() {
 		By("clearing any prior NodeLocal DNSCache AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", nodeLocalDNSSamplePath, "--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the NodeLocal DNSCache AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", nodeLocalDNSSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply NodeLocal DNSCache AddonCheck sample")
 	})
 

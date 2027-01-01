@@ -32,11 +32,12 @@ var _ = Describe("metrics-server AddonCheck", Ordered, Label("metrics-server"), 
 		By("clearing any prior metrics-server AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", metricsServerSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the metrics-server AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", metricsServerSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply metrics-server AddonCheck sample")
 	})
 

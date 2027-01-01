@@ -45,11 +45,12 @@ var _ = Describe("argocd AddonCheck", Ordered, Label("argocd"), func() {
 		By("clearing any prior argocd AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", argocdSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the argocd AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", argocdSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply argocd AddonCheck sample")
 	})
 

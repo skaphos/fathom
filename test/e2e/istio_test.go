@@ -39,11 +39,12 @@ var _ = Describe("istio AddonCheck", Ordered, Label("istio"), func() {
 		By("clearing any prior istio AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", istioSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the istio AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", istioSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply istio AddonCheck sample")
 	})
 

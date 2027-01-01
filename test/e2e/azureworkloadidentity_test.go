@@ -31,11 +31,12 @@ var _ = Describe("azure-workload-identity AddonCheck", Ordered, Label("azure-wor
 		By("clearing any prior azure-workload-identity AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", azureWISamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the azure-workload-identity AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", azureWISamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply azure-workload-identity AddonCheck sample")
 	})
 

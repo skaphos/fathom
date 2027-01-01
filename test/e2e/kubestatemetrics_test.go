@@ -35,11 +35,12 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 		By("clearing any prior kube-state-metrics AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", ksmSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the kube-state-metrics AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", ksmSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply kube-state-metrics AddonCheck sample")
 	})
 

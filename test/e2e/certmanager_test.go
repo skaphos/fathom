@@ -58,11 +58,12 @@ var _ = Describe("cert-manager AddonCheck", Ordered, Label(utils.CoreLabel, "cer
 		By("clearing any prior cert-manager AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", certManagerSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		Expect(utils.Run(cmd)).Error().NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the cert-manager AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", certManagerSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply cert-manager AddonCheck sample")
 	})
 
