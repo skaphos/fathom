@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 		var err error
 		cfg, err = testEnv.Start()
 		if err != nil {
+			// A rejected CRD fails Start after the API server is up.
+			_ = testEnv.Stop()
 			panic("start envtest: " + err.Error())
 		}
 		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
