@@ -172,8 +172,13 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 	return r.Client
 }
 
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/status,verbs=get;update;patch
+// The operator creates dependents whose controller owner reference to the check
+// sets blockOwnerDeletion. Clusters running the
+// OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
+// that without update on the owner's /finalizers, even though Fathom sets no
+// finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // All managed-resource writes below go through CreateOrUpdate (Update, never

@@ -1,8 +1,8 @@
 {{- if and .Values.rbac.create .Values.leaderElect -}}
 {{/*
-Leader election uses coordination.k8s.io leases (and configmaps for the
-legacy lock). Namespaced Role+RoleBinding mirroring
-config/rbac/leader_election_role.yaml. Gated on leaderElect.
+Leader election uses coordination.k8s.io leases only.
+Namespaced Role+RoleBinding mirroring config/rbac/leader_election_role.yaml.
+Gated on leaderElect.
 */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -13,29 +13,13 @@ metadata:
     {{- include "fathom-operator.labels" . | nindent 4 }}
 rules:
   - apiGroups:
-      - ""
-    resources:
-      - configmaps
-    verbs:
-      - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      - delete
-  - apiGroups:
       - coordination.k8s.io
     resources:
       - leases
     verbs:
       - get
-      - list
-      - watch
       - create
       - update
-      - patch
-      - delete
   - apiGroups:
       - ""
     resources:
@@ -43,6 +27,17 @@ rules:
     verbs:
       - create
       - patch
+  # Not for leader election: clusters running the
+  # OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) let the
+  # operator set an owner reference on an existing node-agent report ConfigMap
+  # only if it may delete that ConfigMap. Granted here, in the operator namespace
+  # only, and not in the ClusterRole, where it would reach every ConfigMap.
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

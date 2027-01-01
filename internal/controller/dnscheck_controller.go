@@ -118,8 +118,13 @@ type DNSCheckReconciler struct {
 	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/status,verbs=get;update;patch
+// The operator creates dependents whose controller owner reference to the check
+// sets blockOwnerDeletion. Clusters running the
+// OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
+// that without update on the owner's /finalizers, even though Fathom sets no
+// finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // A DNSCheck resolves from its OWN namespace (FR-031), so the operator must
