@@ -706,7 +706,7 @@ spec:
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
 | `system_health` | The operator Deployment (`prometheus-operator` in `monitoring` by default) and its pods. When present: the standalone webhook Deployment and its pods, and a populated `caBundle` in the validating and mutating webhook configurations. | `deploymentName`, `webhookDeploymentName`, `webhookConfigurationName`, `restartWarnCount` |
-| `crd_health` | The `ServiceMonitor`, `PodMonitor`, and `Probe` CRDs are Established. `Prometheus`, `PrometheusAgent`, `Alertmanager`, `AlertmanagerConfig`, `ThanosRuler`, `PrometheusRule`, and `ScrapeConfig` are checked when installed and `Skipped` when not. | — |
+| `crd_health` | The `monitoring.coreos.com` CRDs are Established. A missing one is `Skipped`, or a `Fail` when an installed kind needs it (see below). | — |
 | `instance_health` | Every `Prometheus`, `Alertmanager`, `PrometheusAgent`, and `ThanosRuler` (all namespaces unless `namespaces` narrows the scan) reports `Reconciled=True` and `Available=True`. | — |
 
 **Set the names for your install.** The default Deployment name fits the upstream
@@ -732,22 +732,23 @@ set one.
   `admissionWebhooks.deployment.enabled`, kube-prometheus-stack names it after
   the operator Deployment plus `-webhook`.
 
-**CRDs follow the operator.** It runs only the controllers whose kind is
-installed, so an agent-only install or one without Alertmanager is not a `Fail`.
-The cost is that a CRD you need but lost is `Skipped` too. Look for the `Skipped`
-CRD entry in the report, or for a rise in `status.absent`. The count is rarely
-zero: a normal kube-prometheus-stack install already has 1, for the standalone
-webhook Deployment it does not use.
+**CRDs follow the operator.** It starts one controller for each workload kind that
+is installed, so an install with only Alertmanager, or only agents, is not a
+`Fail`. A controller that starts also needs the kinds it reads, and the operator
+cannot run without them:
 
-Two of these CRDs matter more than `Skipped` suggests:
+| Installed CRD | A `Fail` when missing |
+| --- | --- |
+| `Prometheus` | `ServiceMonitor`, `PodMonitor`, `Probe`, `PrometheusRule` |
+| `PrometheusAgent` | `ServiceMonitor`, `PodMonitor`, `Probe` |
+| `Alertmanager` | `AlertmanagerConfig` |
+| `ThanosRuler` | `PrometheusRule` |
 
-- If you run Prometheus, a `Skipped` `PrometheusRule` CRD is a real fault: the
-  operator cannot start that controller. The same goes for ThanosRuler.
-- If you run Alertmanager, a `Skipped` `AlertmanagerConfig` CRD is a real fault
-  for the same reason.
-
-`instance_health` may not show either one, because conditions written before the
-CRD was lost still `Pass`.
+Any other missing CRD is `Skipped`, including a workload kind you use but lost,
+because Fathom cannot tell that from a kind you never installed. Look for the
+`Skipped` CRD entry in the report, or for a rise in `status.absent`. The count is
+rarely zero: a normal kube-prometheus-stack install already has 1, for the
+standalone webhook Deployment it does not use.
 
 How `instance_health` scores a condition:
 

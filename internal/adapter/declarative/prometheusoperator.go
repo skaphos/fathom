@@ -24,11 +24,10 @@ const (
 //     missing pieces are Skipped; a configuration that exists with an empty
 //     caBundle is a Fail.
 //   - crd_health: the monitoring.coreos.com CRDs are Established. Absence
-//     follows the operator, which starts a controller only for the workload
-//     kinds it finds. ServiceMonitor, PodMonitor and Probe are Required because
-//     both the Prometheus and the PrometheusAgent controller need them. The
-//     rest serve only some controllers, so they are Optional and an agent-only
-//     or Alertmanager-less install is not red.
+//     follows the operator, which starts one controller per workload kind it
+//     finds installed. No CRD is needed by itself, so a trimmed install is not
+//     red. A controller that starts waits for the configuration kinds it reads
+//     and cannot run without them, so those are Required with its CRD.
 //   - instance_health: the Reconciled and Available conditions of every
 //     Prometheus, Alertmanager, PrometheusAgent and ThanosRuler. False is a
 //     Fail. Unknown is a Warn: every object reports it after an operator restart
@@ -84,20 +83,28 @@ var PrometheusOperatorDefinition = AddonDefinition{
 			Name:           adapter.Family("crd_health"),
 			DefaultEnabled: true,
 			CRDs: []CRDCheck{
-				promOpCRDs("v1", Required,
+				// One controller per workload kind, each started only when its
+				// CRD is installed.
+				promOpCRDs("v1", nil,
+					"prometheuses.monitoring.coreos.com",
+					"alertmanagers.monitoring.coreos.com",
+					"thanosrulers.monitoring.coreos.com",
+				),
+				promOpCRDs("v1alpha1", nil,
+					"prometheusagents.monitoring.coreos.com",
+					// The Prometheus controllers do without ScrapeConfig.
+					"scrapeconfigs.monitoring.coreos.com",
+				),
+				// The kinds a started controller waits for.
+				promOpCRDs("v1", []string{"prometheuses.monitoring.coreos.com", "prometheusagents.monitoring.coreos.com"},
 					"servicemonitors.monitoring.coreos.com",
 					"podmonitors.monitoring.coreos.com",
 					"probes.monitoring.coreos.com",
 				),
-				promOpCRDs("v1", Optional,
-					"prometheuses.monitoring.coreos.com",
-					"alertmanagers.monitoring.coreos.com",
-					"thanosrulers.monitoring.coreos.com",
+				promOpCRDs("v1", []string{"prometheuses.monitoring.coreos.com", "thanosrulers.monitoring.coreos.com"},
 					"prometheusrules.monitoring.coreos.com",
 				),
-				promOpCRDs("v1alpha1", Optional,
-					"prometheusagents.monitoring.coreos.com",
-					"scrapeconfigs.monitoring.coreos.com",
+				promOpCRDs("v1alpha1", []string{"alertmanagers.monitoring.coreos.com"},
 					"alertmanagerconfigs.monitoring.coreos.com",
 				),
 			},
@@ -131,12 +138,14 @@ func promOpDeployment(name, nameKey string, absence Posture) WorkloadCheck {
 	}
 }
 
-// promOpCRDs builds a check of CRDs that share a served version and posture.
-func promOpCRDs(version string, absence Posture, names ...string) CRDCheck {
+// promOpCRDs builds an Optional check of CRDs that share a served version.
+// requiredWith names the CRDs whose controllers cannot run without them.
+func promOpCRDs(version string, requiredWith []string, names ...string) CRDCheck {
 	return CRDCheck{
 		Names:                     names,
 		SupportedVersions:         []string{version},
-		Absence:                   absence,
+		Absence:                   Optional,
+		RequiredWith:              requiredWith,
 		UnsupportedVersionOutcome: adapter.OutcomeWarn,
 	}
 }

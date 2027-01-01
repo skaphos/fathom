@@ -25,24 +25,21 @@ const (
 	promOpWebhookDeployment = "prometheus-operator-admission-webhook"
 )
 
-var (
-	// promOpRequiredCRDs maps each CRD that Fails when absent to its version.
-	promOpRequiredCRDs = map[string]string{
-		"servicemonitors.monitoring.coreos.com": "v1",
-		"podmonitors.monitoring.coreos.com":     "v1",
-		"probes.monitoring.coreos.com":          "v1",
-	}
-	// promOpOptionalCRDs maps each CRD that is Skipped when absent to its version.
-	promOpOptionalCRDs = map[string]string{
-		"prometheuses.monitoring.coreos.com":        "v1",
-		"alertmanagers.monitoring.coreos.com":       "v1",
-		"prometheusrules.monitoring.coreos.com":     "v1",
-		"alertmanagerconfigs.monitoring.coreos.com": "v1alpha1",
-		"thanosrulers.monitoring.coreos.com":        "v1",
-		"prometheusagents.monitoring.coreos.com":    "v1alpha1",
-		"scrapeconfigs.monitoring.coreos.com":       "v1alpha1",
-	}
-)
+// promOpCRDVersions maps the plural of each CRD to its served version.
+var promOpCRDVersions = map[string]string{
+	"prometheuses":        "v1",
+	"alertmanagers":       "v1",
+	"thanosrulers":        "v1",
+	"prometheusagents":    "v1alpha1",
+	"scrapeconfigs":       "v1alpha1",
+	"servicemonitors":     "v1",
+	"podmonitors":         "v1",
+	"probes":              "v1",
+	"prometheusrules":     "v1",
+	"alertmanagerconfigs": "v1alpha1",
+}
+
+const promOpCRDSuffix = ".monitoring.coreos.com"
 
 var promOpKinds = []struct {
 	apiVersion, kind, plural string
@@ -59,10 +56,8 @@ func promOpHealthyObjects() []clientObject {
 		deploymentInNamespace("prometheus-operator", "monitoring"),
 		podInNamespace("prometheus-operator-abc", "prometheus-operator", "monitoring"),
 	}
-	for _, crds := range []map[string]string{promOpRequiredCRDs, promOpOptionalCRDs} {
-		for name, version := range crds {
-			objs = append(objs, establishedCRD(name, version, true, true))
-		}
+	for plural, version := range promOpCRDVersions {
+		objs = append(objs, establishedCRD(plural+promOpCRDSuffix, version, true, true))
 	}
 	return objs
 }
@@ -190,28 +185,50 @@ func TestPrometheusOperator_UnusedKindsAndWebhookSkipped(t *testing.T) {
 	}
 }
 
-// TestPrometheusOperator_TrimmedInstallsAreNotRed covers installs that leave
-// out the CRDs of controllers they do not use, as the operator allows.
-func TestPrometheusOperator_TrimmedInstallsAreNotRed(t *testing.T) {
-	for name, missing := range map[string][]string{
-		"agent only":      {"prometheuses", "alertmanagers", "alertmanagerconfigs", "prometheusrules", "thanosrulers"},
-		"no alertmanager": {"alertmanagers", "alertmanagerconfigs"},
+// promOpObjectsWithCRDs is promOpHealthyObjects with only these CRDs installed.
+func promOpObjectsWithCRDs(plurals ...string) []clientObject {
+	return slices.DeleteFunc(promOpHealthyObjects(), func(o clientObject) bool {
+		crd, ok := o.(*apixv1.CustomResourceDefinition)
+		return ok && !slices.Contains(plurals, strings.TrimSuffix(crd.Name, promOpCRDSuffix))
+	})
+}
+
+// TestPrometheusOperator_ControllerCRDs pins what each operator controller
+// needs, as read from prometheus-operator v0.96.0: an install with one workload
+// kind and exactly those CRDs is not red, and losing any one of them is a Fail.
+func TestPrometheusOperator_ControllerCRDs(t *testing.T) {
+	for workload, needs := range map[string][]string{
+		"prometheuses":     {"servicemonitors", "podmonitors", "probes", "prometheusrules"},
+		"prometheusagents": {"servicemonitors", "podmonitors", "probes"},
+		"alertmanagers":    {"alertmanagerconfigs"},
+		"thanosrulers":     {"prometheusrules"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			objs := slices.DeleteFunc(promOpHealthyObjects(), func(o clientObject) bool {
-				crd, ok := o.(*apixv1.CustomResourceDefinition)
-				return ok && slices.Contains(missing, strings.TrimSuffix(crd.Name, ".monitoring.coreos.com"))
-			})
-			result := runPromOp(t, newFakeClient(t, objs...), nil)
-			for _, plural := range missing {
-				assertHasOutcome(t, result.Checks, "CustomResourceDefinition", plural+".monitoring.coreos.com", adapter.OutcomeSkipped, "not found")
+		t.Run(workload+" only", func(t *testing.T) {
+			installed := append([]string{workload}, needs...)
+			result := runPromOp(t, newFakeClient(t, promOpObjectsWithCRDs(installed...)...), nil)
+			for plural := range promOpCRDVersions {
+				want := adapter.OutcomeSkipped
+				if slices.Contains(installed, plural) {
+					want = adapter.OutcomePass
+				}
+				assertHasOutcome(t, result.Checks, "CustomResourceDefinition", plural+promOpCRDSuffix, want, "CRD")
 			}
 			for _, c := range result.Checks {
-				if c.Outcome == adapter.OutcomeFail || c.Outcome == adapter.OutcomeWarn {
+				if c.Outcome != adapter.OutcomePass && c.Outcome != adapter.OutcomeSkipped {
 					t.Errorf("%s/%s = %s (%s)", c.TargetRef.Kind, c.TargetRef.Name, c.Outcome, c.Summary)
 				}
 			}
 		})
+		for _, lost := range needs {
+			t.Run(workload+" without "+lost, func(t *testing.T) {
+				installed := slices.DeleteFunc(append([]string{workload}, needs...), func(p string) bool { return p == lost })
+				result := runPromOp(t, newFakeClient(t, promOpObjectsWithCRDs(installed...)...), nil)
+				name := lost + promOpCRDSuffix
+				assertHasOutcome(t, result.Checks, "CustomResourceDefinition", name, adapter.OutcomeFail, workload+promOpCRDSuffix+" is installed and needs it")
+				assertHasDetail(t, result.Checks, "CustomResourceDefinition", name, adapter.DetailAbsent, "true")
+				assertHasDetail(t, result.Checks, "CustomResourceDefinition", name, "requiredBy", workload+promOpCRDSuffix)
+			})
+		}
 	}
 }
 
@@ -249,7 +266,7 @@ func TestPrometheusOperator_EmptyWebhookCABundleFails(t *testing.T) {
 }
 
 // TestPrometheusOperator_AbsentCluster covers a cluster with neither the
-// operator nor its APIs: required parts Fail, optional parts are Skipped.
+// operator nor its APIs: the missing operator Fails and the rest is Skipped.
 func TestPrometheusOperator_AbsentCluster(t *testing.T) {
 	result := runPromOp(t, noMatchListClient{Client: newFakeClient(t)}, map[adapter.Family]adapter.FamilyPolicy{
 		"instance_health": {Enabled: true},
@@ -261,11 +278,8 @@ func TestPrometheusOperator_AbsentCluster(t *testing.T) {
 
 	result = runPromOp(t, newFakeClient(t), nil)
 	assertHasOutcome(t, result.Checks, "Deployment", "prometheus-operator", adapter.OutcomeFail, "not found")
-	for name := range promOpRequiredCRDs {
-		assertHasOutcome(t, result.Checks, "CustomResourceDefinition", name, adapter.OutcomeFail, "not found")
-	}
-	for name := range promOpOptionalCRDs {
-		assertHasOutcome(t, result.Checks, "CustomResourceDefinition", name, adapter.OutcomeSkipped, "not found")
+	for plural := range promOpCRDVersions {
+		assertHasOutcome(t, result.Checks, "CustomResourceDefinition", plural+promOpCRDSuffix, adapter.OutcomeSkipped, "not found")
 	}
 }
 
