@@ -7,20 +7,32 @@ SPDX-License-Identifier: MIT
 
 ## Permissions
 
+A request for check `<check>` in slot `<slot>` is an object named
+`addoncheck.<check>.<slot>`. The schema refuses any other name for it. To let
+someone run a check, grant the object's name:
+
 | To… | Grant |
 | --- | --- |
-| Create requests | `create` on `checkruns` |
-| Run a check | `run` on `addonchecks`, with `resourceNames` to name checks |
-| Look up the check's UID | `get` on the same check |
-| Read results | `get` on `checkruns` |
+| Request a run | `create` and `patch` on `checkruns`, with `resourceNames` |
+| Read the result | `get` on the same names |
+| Free the slot before the window ends | `delete` on the same names |
+| Look up the check's UID | `get` on the check, with `resourceNames` |
 
-`run` is a verb that only Fathom's policy tests. It gives no access to the check
-itself. Roles that grant `*` on `addonchecks` include it; their holders can edit
-the check anyway.
+Both `create` and `patch` are needed, and the request must be a server-side apply.
+An ordinary create, a `POST`, has no name in its URL, so RBAC cannot match
+`resourceNames` and refuses it. That is the case the Kubernetes documentation
+describes. An apply has the name in its URL, and the API server authorizes the
+creation with that name ([research.md](../research.md) R5).
+
+The whole name has at most 253 characters. With a slot of 40, the check's name can
+have at most 201.
+
+**Never grant `create` on `checkruns` without `resourceNames` to automation.** It
+allows running every `AddonCheck` in the namespace, in any number.
 
 ## Minimal installation
 
-Needs the `check-runs` capability. One service account, one check:
+Needs the `check-runs` capability. One service account, one check, one slot:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -29,11 +41,12 @@ metadata: {name: run-coredns-check, namespace: fathom-system}
 rules:
 - apiGroups: [fathom.skaphos.io]
   resources: [checkruns]
-  verbs: [create, get]
+  resourceNames: [addoncheck.coredns.release]
+  verbs: [create, patch, get, delete]
 - apiGroups: [fathom.skaphos.io]
   resources: [addonchecks]
   resourceNames: [coredns]
-  verbs: [get, run]
+  verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -41,86 +54,53 @@ metadata: {name: run-coredns-check, namespace: fathom-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: run-coredns-check}
 subjects:
 - {kind: ServiceAccount, name: release, namespace: pipelines}
----
-apiVersion: v1
-kind: ResourceQuota
-metadata: {name: check-runs, namespace: fathom-system}
-spec:
-  hard: {count/checkruns.fathom.skaphos.io: "600"}
 ```
 
-The quota protects the cluster from a flood of objects. Allow at least 530 per
-check that can be run: 500 records, 10 unfinished and 20 refused. A lower quota
-blocks requests before Fathom's limits do. It does not stop one requester from
-using up a check's limit for the others.
+Give each pipeline its own slot, and a pipeline that overlaps with itself one per
+job. Do not also bind `fathomctl-runner-role`: its `patch` permits spec edits.
 
-Do not also bind `fathomctl-runner-role`: its `patch` permits spec edits.
+**A delegate can always remove its own record.** Without `delete` it can still add
+an owner reference, and garbage collection removes the object. It cannot change a
+record, or touch another slot's. Leaving out `delete` avoids accidents, and then
+needs as many slots as requests expected in the window. It is not a safeguard. If
+records must outlive the delegate's wishes, run a collector
+([checkrun-api.md](checkrun-api.md#archiving)) under another identity.
 
 ## Shipped roles
 
 | Role | Change |
 | --- | --- |
-| `fathomctl-requester-role` | New. `create` and `get` on `checkruns`; `get`, `list` and `run` on `addonchecks`. Bind it with a RoleBinding |
 | `fathomctl-viewer-role` | Gains `get`, `list`, `watch` on `checkruns` |
 | `fathomctl-runner-role` | Unchanged |
 
-There is no `CheckRun` editor or admin role. Requests are immutable, and records
-belong to the operator.
-
-## Admission policy
-
-`fathom-checkrun-authorization`, a cluster-scoped `ValidatingAdmissionPolicy` and
-binding that the operator creates and keeps correct. `failurePolicy: Fail`,
-action `Deny`.
-
-| Applies to | Rule |
-| --- | --- |
-| `CREATE checkruns` | The requester holds `run` on `addonchecks/<checkRef.name>` in the request's namespace, tested through `authorizer` |
-| `CREATE`, `UPDATE checkruns` | No finalizers. No owner references |
-| `CREATE`, `UPDATE checkruns` | At most 16 labels. At most 8 annotations of at most 1024 characters each |
-| `UPDATE checkruns/status` | The user is the operator's own account |
-
-A refusal names the check, the verb `run` and the namespace.
-
-How the operator knows that the policy was in force is in
-[research.md](../research.md) R6. What a requester sees:
-
-- While it verifies, for about 30 seconds, requests wait with the reason
-  `VerifyingPolicy`. They then end `Rejected` with `AuthorizationNotEnforced`,
-  and the message says to ask again now.
-- This happens when the capability is first enabled, when the policy or its
-  binding was changed, and after an operator upgrade that changes the policy. It
-  does not happen on a restart or a change of leader.
-- On first enable, records left from before must be deleted
-  ([operations.md](operations.md)). Until then requests are refused, and the
-  message says so.
+Fathom ships no role that creates requests, because a useful one names your
+checks, and none that writes their status.
 
 ## Revocation
 
 | Action | Effect |
 | --- | --- |
-| Remove `run`, or the binding | New requests are refused once the API servers see the change |
-| Requests accepted before that | Still run. The right is tested at creation |
+| Remove the grant | New requests are refused once the API servers see the change |
+| Requests stored before that | Still run. At most one per name |
 | Delete an unfinished request | It is not started. An evaluation already running completes, and nothing is recorded for it |
 
-To revoke at once, remove the binding, then delete the identity's unfinished
-requests. The audit log says which they are.
+The names tell an administrator which requests to delete.
 
 ## Audit
 
-The API server's audit log is the record of who asked. Each request is one
-`create` on `checkruns` with the user, groups, source address and time. Level
-`Metadata` is enough for who and when. Level `RequestResponse` adds the generated
-name, the UID and the check, which is needed to match an entry to a record made
-with `generateName`. Requests are small, so that level is cheap here:
+The API server's audit log is the record of who asked. A request is a `patch` on
+`checkruns` with the response code 201. The name in the entry carries the check
+and the slot, so level `Metadata` is enough. Level `RequestResponse` adds the UID,
+which ties an entry to a record when a slot is used again:
 
 ```yaml
 - level: RequestResponse
-  verbs: [create]
+  verbs: [create, patch, delete]
   resources: [{group: fathom.skaphos.io, resources: [checkruns]}]
 ```
 
-Changes to who may run are changes to Roles and RoleBindings.
+Without access to the audit log, the slot says which delegate asked, as long as
+each has its own.
 
 ## Operator permissions
 
@@ -130,5 +110,4 @@ All belong to the `check-runs` capability and go away with it.
 | --- | --- | --- |
 | `checkruns` | `get`, `list`, `watch` | Requests may be in any namespace that has checks |
 | `checkruns` | `delete` | Retention |
-| `checkruns/status` | `update`, `patch` | Writes the record. No `create` or `update` on `checkruns`: the operator never makes or changes a request |
-| `validatingadmissionpolicies` and bindings | `create`, `get`, `update` | Shared with the node checks under spec 016's rule, so it works without them. `update` also covers the dry run. Read live, so no `list` or `watch`. `get` and `update` are limited to this policy's name, as #432 asks; RBAC cannot limit `create` |
+| `checkruns/status` | `patch` | Writes the record. No `create`, `patch` or `update` on `checkruns`: the operator never makes or changes a request |

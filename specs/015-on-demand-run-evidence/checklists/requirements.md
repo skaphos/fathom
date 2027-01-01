@@ -32,10 +32,10 @@ SPDX-License-Identifier: MIT
 - [x] User scenarios cover primary flows
 - [x] Feature meets measurable outcomes defined in Success Criteria
 - [ ] No implementation details leak into specification
-- [x] Maintainer decisions D1 to D7 settled
+- [ ] Maintainer decisions D1 to D7 settled (D2 and D7 changed in review, awaiting confirmation)
 
 ## Notes
 
-- The four unticked items are deliberate. The product surface is a Kubernetes
+- The first four unticked items are deliberate. The product surface is a Kubernetes
   API and RBAC, and its users are operators and pipelines, so the specification
   names them. Code structure is kept in the plan.

@@ -9,8 +9,8 @@ SPDX-License-Identifier: MIT
 
 **Created**: 2027-01-01
 
-**Status**: Accepted. Reviewed adversarially, and the
-[decisions](#decisions) were accepted on 2027-01-01 by Shawn Stratton.
+**Status**: Accepted on 2027-01-01 by Shawn Stratton. The pull request review then
+led to a change of D2 and D7, marked below, which awaits their confirmation.
 
 **Input**: One specification for #423 (completion evidence for each on-demand
 run) and #426 (let automation request a run without rights to edit the check),
@@ -27,26 +27,28 @@ edit the spec. The check has one trigger slot and keeps no history of requests.
 Nothing says what a run covered unless the verdict changed.
 
 This feature adds a request object, `CheckRun`. One object is one request. Its
-`spec` names the check. Its `status`, written only by the operator, is the
-final record of what that request produced. The object's own UID identifies the
-request and replaces the trigger token. The right to run a check is an RBAC
-verb, `run`, on the named check. The annotation keeps working.
+`spec` names the check. Its `status` is the final record of what that request
+produced. The object's own UID identifies the request and replaces the trigger
+token.
+
+A `CheckRun`'s name is fixed by what it asks for:
+`addoncheck.<check>.<slot>`. RBAC can therefore grant "may run this check" by
+naming the object the delegate may create, and refuses everything else by
+default. No admission policy is needed. The annotation keeps working.
 
 The first version serves `AddonCheck` only, built-in and runtime-backed.
 
 ## Decisions
 
-Accepted on 2027-01-01 by Shawn Stratton.
-
-| # | Decision | Accepted answer | What the alternative would have meant |
+| # | Decision | Answer | What the alternative would have meant |
 | --- | --- | --- | --- |
-| D1 | Where the request and its evidence live | A namespaced `v1alpha1` `CheckRun`, one object per request | Status fields on the `v1` kinds freeze the format in a stable API and leave only a policy between a CI token and the spec. A standing trigger object is cheaper, but has one slot (research R4) |
-| D2 | How "may run this check" is enforced | RBAC verb `run` on the named check, tested by an admission policy. Without the policy in force, nothing runs | `create` alone would let a delegate run every check in the namespace |
+| D1 | Where the request and its evidence live | A namespaced `v1alpha1` `CheckRun`, one object per request | Status fields on the `v1` kinds freeze the format in a stable API. A standing trigger object keeps one rewritten list instead of a final record per request (research R4) |
+| D2, **changed** | How "may run this check" is enforced | By RBAC alone: a grant names the `CheckRun` objects a delegate may create | The accepted answer was a made-up verb `run`, tested by an admission policy. A policy only takes back what RBAC already allows, so it allows by default wherever it is not in effect (research R5) |
 | D3 | Overlapping requests | May share one evaluation that starts after the operator saw all of them. Each gets its own record | One evaluation each: longer queues, no better evidence |
 | D4 | CLI | Opt-in `fathomctl run --evidence`, no silent fallback | A new default would break identities bound to today's runner role and change the JSON |
 | D5 | Kinds in the first version | `AddonCheck` only | More kinds would hold #423 behind #394 and #343 |
-| D6 | On by default | No. A spec 016 capability, `check-runs`, that is off unless named | On by default, plain `helm upgrade` installs would be asked for a CRD they do not have |
-| D7 | Retention | 24 hours. At a limit, new requests are refused; existing records are not evicted | Eviction would let one delegate remove another's evidence |
+| D6 | On by default | No. A spec 016 capability, `check-runs`, that is off unless listed | On by default, plain `helm upgrade` installs would be asked for a CRD they do not have |
+| D7, **changed** | Retention | 24 hours. While a name is taken, a new request under it is refused. Only its own requester can remove a record earlier, and it always can: `patch` is enough to have it garbage-collected. Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -91,19 +93,19 @@ try each forbidden action.
 
 **Acceptance Scenarios**:
 
-1. **Given** an identity allowed to run `coredns`, **When** it requests that
-   check, **Then** the request is accepted and it can read its record.
-2. **Given** the same identity, **When** it requests another check, **Then**
-   the API server refuses.
+1. **Given** an identity granted the slot `release` of `coredns`, **When** it
+   requests that check in that slot, **Then** the request is accepted and it can
+   read its record.
+2. **Given** the same identity, **When** it requests another check, another slot,
+   or its own name with another check in the spec, **Then** the API server
+   refuses.
 3. **Given** the same identity, **When** it tries to change the check's spec,
-   annotations, labels, owner references, finalizers or status, **Then** every
-   attempt is refused.
-4. **Given** any identity other than the operator, **When** it writes a
-   record's status, **Then** the API server refuses.
-5. **Given** the `run` right is removed, **When** the identity asks again,
-   **Then** the request is refused.
-6. **Given** the admission policy was missing, altered or replaced when a
-   request was created, **Then** the operator does not run that request.
+   annotations, labels, owner references, finalizers or status, or a record's
+   status, **Then** every attempt is refused.
+4. **Given** the grant is removed, **When** the identity asks again, **Then** the
+   request is refused.
+5. **Given** the operator is stopped, **Then** all of this still holds, and the
+   delegate cannot create more objects than it has names.
 
 ### User Story 3 - See what the run covered (Priority: P2)
 
@@ -120,7 +122,9 @@ silent family, and another with more targets than a record holds.
 1. **Given** several families, **When** a run completes, **Then** the record
    lists every family the check can report, with a state and counts, including
    one that reported nothing.
-2. **Given** more targets than fit, **When** a run completes, **Then** the
+2. **Given** a result that stands for many objects, **When** a run completes,
+   **Then** it is marked as an aggregate and cannot be taken for one target.
+3. **Given** more targets than fit, **When** a run completes, **Then** the
    record says how many were left out, keeps the worst results, and the family
    counts still cover all of them.
 
@@ -162,8 +166,8 @@ enabling to removal, and list what is left.
    without any other object.
 3. **Given** a record, **When** its check is deleted, **Then** the record stays
    for the rest of its window.
-4. **Given** `fathomctl uninstall`, **Then** the admission policy is removed,
-   and with `--purge-crds` the records are counted, saved and removed.
+4. **Given** `fathomctl uninstall --purge-crds`, **Then** the records are counted
+   and removed, and saved first when `--export` was given.
 
 ### Edge Cases
 
@@ -173,10 +177,21 @@ enabling to removal, and list what is left.
   started.
 - **The annotation** replaced, removed or due at the same time has no effect on
   a request.
+- **A slot is stuck**: with the operator off, nobody ends a request at its
+  deadline. The caller may free a slot whose request is more than 30 seconds past
+  its deadline.
+- **The check's name is too long**: with a slot of 40 characters, names above 201
+  characters do not fit. The API server refuses the request, and the CLI says why.
+- **The name is taken**: a second request with the same name is refused, because
+  a request cannot be changed. Two jobs that must overlap need two slots.
+- **A request is deleted and its name reused**: the caller compares UIDs and does
+  not take the new record for its own.
 - **The check's status write loses a race** to an unrelated change: nothing was
   published, so the evaluation is repeated, at most five times.
 - **Writing the record fails**: the same record is written again. If the
   operator stops first, the next leader evaluates again.
+- **The deadline passes while a result is being written**: whoever writes the
+  outcome checks the deadline first, so the record says `TimedOut`.
 - **The operator's cache is behind**: before deciding that a check is gone,
   recreated or changed, the operator reads it live. If its cached copy is older
   than the generation asked for, the request waits.
@@ -184,16 +199,11 @@ enabling to removal, and list what is left.
   `CapabilityDisabled`.
 - **The `check-runs` capability is off**: nobody answers. The request has no
   status, and the CLI says that no operator is serving requests.
-- **A request restored from a backup** names the UID of a check that no longer
-  exists, so it ends `Superseded` instead of running.
-- **A deleted record** is not started. An evaluation already running completes
+- **A request restored from a backup**: if its check was recreated it ends
+  `Superseded`; if there is no such check, `Rejected` with `CheckNotFound`.
+  Only if the very same check still exists does it run again.
+- **A deleted request** is not started. An evaluation already running completes
   and updates the check as usual.
-- **The policy is being verified**, for about 30 seconds after the capability is
-  first enabled, the policy was touched, or an operator upgrade changed it:
-  requests show `VerifyingPolicy`, and are then refused with a message to ask
-  again.
-- **A limit is reached**: new requests end `Rejected` with `TooManyRequests`.
-  Nothing else is affected.
 
 ## Requirements *(mandatory)*
 
@@ -208,8 +218,11 @@ enabling to removal, and list what is left.
 - **FR-003**: A request MAY state the check's generation. If the check has
   moved past it, the request MUST end `Superseded` without running.
 - **FR-004**: A request MUST have a deadline measured from its creation, with a
-  documented default and maximum. A request past it MUST end `TimedOut`.
-- **FR-005**: A kind that is not supported yet MUST be refused at creation.
+  documented default and maximum. Every write of an outcome MUST check it first,
+  and MUST write `TimedOut` once it has passed.
+- **FR-005**: The object's name MUST be determined by the kind, the check and a
+  slot, without ambiguity, and the API server MUST enforce it. A kind that is not
+  supported yet MUST be refused at creation.
 
 **Evaluation**
 
@@ -219,14 +232,14 @@ enabling to removal, and list what is left.
   Requests pending when it starts MAY share it. Each MUST get its own record
   with the shared run identity.
 - **FR-008**: The gap between two on-demand evaluations of one check MUST be at
-  least 10 seconds and at least as long as the last one took. On-demand work
-  MUST use at most half of the workers, so scheduled checks keep running.
+  least 10 seconds and at least as long as the last one took. At least two of the
+  four built-in workers, and two of the four runtime slots, MUST never do
+  on-demand work.
 - **FR-009**: An on-demand evaluation MUST update the check's status, metrics
   and report history as a scheduled run does. It MUST NOT add a `HealthReport`
   when the verdict is unchanged.
-- **FR-010**: A result MUST be recorded only if the check still has the UID and
-  generation that were evaluated, and only after the check's own status write
-  was accepted.
+- **FR-010**: A result MUST be recorded only after the API server accepted the
+  check's own status write, made against the version that was evaluated.
 - **FR-011**: The operator MUST read the check live before ending a request as
   `Superseded`, or `Rejected` because the check is missing.
 
@@ -240,74 +253,64 @@ enabling to removal, and list what is left.
   be present only when the outcome is `Completed`.
 - **FR-014**: A finished record MUST never change. The API server MUST enforce
   this.
-- **FR-015**: The API server MUST accept a write to a record's status only from
-  the operator's own account. Fathom MUST NOT ship a role that lets anyone edit
-  or administer `CheckRun`s.
+- **FR-015**: Fathom MUST NOT ship a role that lets anyone but the operator write
+  a `CheckRun`'s status.
 - **FR-016**: Coverage MUST list every family the check can report, each with a
   state that separates evaluated, skipped and not reported, a result, and
   counts by result.
 - **FR-017**: Coverage MUST list targets by family and object, with their
-  results.
-- **FR-018**: A record MUST be bounded in entries and bytes. The number of
-  targets left out MUST be stated, including zero. The worst results MUST be
+  results. A result that stands for several objects MUST be marked.
+- **FR-018**: A record's status MUST be bounded in entries and bytes. The number
+  of targets left out MUST be stated, including zero. The worst results MUST be
   kept first.
 - **FR-019**: The record of a runtime-backed check MUST carry the definition
-  revision and delegated authority that produced it.
+  revision and delegated authority from the moment the run starts, whatever its
+  outcome.
 
 **Delegation**
 
-- **FR-020**: Permission to run MUST be grantable per named check, in RBAC,
-  without any write permission on the check.
-- **FR-021**: The API server MUST refuse a request whose creator lacks it,
-  whether or not the operator is available. It MUST also refuse requests with
-  finalizers, owner references or excessive metadata.
-- **FR-022**: The operator MUST run a request only if it can show that the
-  expected policy was in force when the request was created. It MUST detect a
-  policy that was edited and reverted, deleted and restored, or repaired by
-  other tooling, and MUST NOT compare clocks to do so. An unchanged policy MUST
-  NOT delay requests after a restart or a change of leader. Before the policy was
-  first confirmed, no record but a refusal may exist.
+- **FR-020**: Permission to run MUST be grantable per named check and slot, by
+  RBAC alone, without any write permission on the check.
+- **FR-021**: Everything not granted MUST be refused by the API server, by
+  default, whether or not the operator or any policy is present.
+- **FR-022**: The number of requests a delegate can have stored MUST be limited at
+  creation by its grant.
 - **FR-023**: Removing the permission MUST stop new requests. The effect on
   accepted requests MUST be documented.
 
-**Limits and lifecycle**
+**Lifecycle and operation**
 
-- **FR-024**: The number of records and their total size MUST be limited per
-  check, per namespace and for the cluster. At a limit, new requests MUST be
-  refused. One check's limit MUST be a small part of the namespace's. Refused
-  requests MUST be limited per check, so that one check's refusals do not
-  displace another's.
-- **FR-025**: The record of a run MUST be kept for the whole retention window,
-  whatever else is requested, and deleted after it.
-- **FR-026**: Deleting a check MUST NOT delete its records.
-- **FR-027**: The operator MUST NOT hold coverage in memory for records it is
-  not writing.
-
-**Operation**
-
-- **FR-028**: The feature MUST be a capability that is off unless named, works
-  with both node checks off, and brings its own permissions.
-- **FR-029**: If the CRD, the admission policy API, a needed permission or the
-  operator's own account name is not available, the feature MUST be unavailable
-  with a clear message. It MUST NOT stop the operator.
-- **FR-030**: Enabling, upgrading, disabling and uninstalling MUST be documented
-  for Helm, kustomize, GitOps and `fathomctl`, including what happens to records
-  and to unfinished requests. The documentation MUST say that OLM installs cannot
-  turn it on.
-- **FR-031**: The documentation MUST cover archiving a record, auditing the
+- **FR-024**: The operator MUST NOT hold coverage or requester-supplied metadata
+  in memory for records it is not writing.
+- **FR-025**: The operator MUST keep a finished record for the whole retention
+  window and delete it after.
+- **FR-026**: Deleting a check MUST NOT delete its records. A delegate can remove
+  its own record early, and no one else's. A missing record MUST be reported as
+  missing evidence, which #424 blocks on.
+- **FR-027**: The feature MUST be a capability that is off unless listed, works
+  with every other capability off except the add-ons it runs, and brings its own
+  permissions.
+- **FR-028**: If the CRD or a permission it needs is still missing about 30 seconds
+  after the operator starts, the feature MUST be unavailable with a clear message.
+  It MUST NOT stop the operator.
+- **FR-029**: Enabling, upgrading, disabling and uninstalling MUST be documented
+  for Helm, kustomize, GitOps and `fathomctl`, including what happens to records.
+  The documentation MUST say that OLM installs cannot turn it on.
+- **FR-030**: The documentation MUST cover archiving a record, auditing the
   requester, and the trust boundary, with a minimal installation example.
 
 **Compatibility and #424**
 
-- **FR-032**: The annotation MUST keep working for existing callers, with the
+- **FR-031**: The annotation MUST keep working for existing callers, with the
   same rights and the same CLI behaviour and output.
-- **FR-033**: The `v1` kinds MUST NOT gain fields for this feature.
-- **FR-034**: The CLI output MUST let a policy tell, for each declared check,
-  family and target: present and its result, skipped, not reported, or left out
-  of the record. It MUST do so without reading a `HealthReport` or the check's
-  status.
-- **FR-035**: When current-run evidence is unavailable, the CLI MUST say so and
-  MUST NOT substitute an older result.
+- **FR-032**: The `v1` kinds MUST NOT gain fields for this feature.
+- **FR-033**: The CLI output MUST let a policy tell, for each declared check,
+  family and target: present and its result, skipped, not reported, aggregated,
+  or left out of the record. It MUST do so without reading a `HealthReport` or
+  the check's status.
+- **FR-034**: When current-run evidence is unavailable, or a selection cannot be
+  resolved completely, the CLI MUST say so. It MUST NOT substitute an older
+  result or run a part of the selection as if it were all.
 
 ### Key Entities
 
@@ -315,35 +318,42 @@ enabling to removal, and list what is left.
 - **Evaluation**: one execution of a check, with a run identity. It may satisfy
   several requests.
 - **Coverage**: what an evaluation looked at, by family and target.
-- **Run permission**: the RBAC verb `run` on a named check.
+- **Slot**: the last part of a request's name. A grant names a check and a slot,
+  and each slot holds one request at a time.
 
 ## Trust boundary
 
 | Identity | May | May not |
 | --- | --- | --- |
-| Delegate | Create requests for checks it holds `run` on. Read records in the namespace | Change a check, run another, write or delete records |
-| Configuration owner | Edit checks. Grant `run`, if they hold it | Write records |
-| Anyone with RBAC on `checkruns/status` | Nothing more | Write records: the policy refuses everyone but the operator's account |
-| Operator | Run accepted requests. Write records, and delete expired ones | Create requests. Change check specs |
-| Cluster administrator | Everything, including changing the policy or acting as the operator | Not constrained by this design |
+| Delegate | Create, read and remove requests and records under its own names | Change a check, run another, see or touch other names, write a record |
+| Configuration owner | Edit checks. Grant names, if they hold `create` on `checkruns` | Write records |
+| Anyone with unrestricted `create` on `checkruns` | Run any `AddonCheck` in the namespace | Change a check |
+| Anyone with write access to `checkruns/status` | Write a false record. No role Fathom ships gives this | |
+| Operator | Run requests. Write records, and delete expired ones | Create requests. Change check specs |
+| Cluster administrator | Everything | Not constrained by this design |
 
 Limits to document:
 
-- A delegate that can read `checkruns` can read every record in the namespace,
-  including target names other people's runs found.
-- Everyone who may run a check shares its limit. One noisy pipeline can fill it
-  and block every other requester of that check for up to the retention window. A
-  delegate of eight or more checks can do the same to its namespace. Neither can
-  remove a record. A `ResourceQuota` does not prevent this; separate checks or
-  namespaces, or removing the right, do.
-- While the policy is absent, someone with RBAC on `checkruns/status` can write a
-  false record, and it survives after the policy is back. The operator looks for
-  this at least every 10 minutes and logs it. Only an administrator can remove
-  the policy.
+- RBAC protects records exactly as it protects every other status in the
+  cluster, including the check's own. Roles with `*` on `fathom.skaphos.io`
+  include `checkruns/status`. A record is not signed.
+- A delegate can always remove its own record, also without `delete`: with `patch`
+  it can add an owner reference, and garbage collection removes the object. It
+  cannot change a record or remove another's. If records must outlive the
+  delegate's wishes, run a collector under another identity.
+- A consumer of evidence trusts everyone who administers the namespace: they can
+  grant rights on `checkruns/status`, or use the slot themselves. A pipeline that
+  must not trust them needs its checks in a namespace of its own.
+- A name can hold a different request tomorrow. Nothing, and #424 in particular,
+  may look a record up by name alone. The UID returned at creation identifies it.
+- OLM installs cannot enable the feature.
+- A delegate can set metadata on its own request, such as a finalizer, which
+  then has to be removed by hand before the object, its namespace or the CRD can
+  go.
+- Unrestricted `create` is not limited in number, as for any other kind. Give it
+  only to people, or add a `ResourceQuota`.
 - Anyone who can patch a check can still trigger it with the annotation. Remove
-  the old role when you move automation to `run`.
-- A record is as trustworthy as the cluster's API server and RBAC. It is not
-  signed.
+  the old role when you move automation to named requests.
 
 ## Success Criteria *(mandatory)*
 
@@ -352,24 +362,19 @@ Limits to document:
 - **SC-002**: In every confusion case in research R2, the record is unfinished
   or names the correct outcome.
 - **SC-003**: Every refusal in User Story 2 is made by a real API server in an
-  automated test.
-- **SC-004**: Ten requests created during an evaluation are all served by one
-  further evaluation.
-- **SC-005**: No record exceeds 256 KiB, and no check exceeds 4 MiB, for any
-  input.
-- **SC-006**: A delegate that sends requests as fast as it can does not remove
-  another identity's record, and does not delay another check's scheduled run
-  beyond its interval.
+  automated test that runs without the operator.
+- **SC-004**: Ten requests created during an evaluation that serves none of them
+  are all served by one further evaluation.
+- **SC-005**: No record's status exceeds 256 KiB, for any input.
+- **SC-006**: While delegates request without pause, two built-in workers and two
+  runtime slots never do on-demand work. No latency is promised.
 - **SC-007**: Existing `fathomctl run` tests pass unmodified.
 - **SC-008**: #424's questions about required checks, families and targets can
   be answered from one JSON document.
 
 ## Assumptions
 
-- The cluster serves `ValidatingAdmissionPolicy` `v1`. The minimum Kubernetes
-  version is the one #445 settles.
-- One Fathom installation per cluster has the capability on. The policy is
-  cluster-scoped and names one operator account.
+- The cluster runs Kubernetes 1.35 or later, Fathom's minimum (#445).
 - Spec 016 lets a capability ship off by default, and makes no permission check
   at start.
 - #443 is fixed before runtime-backed checks are served.
@@ -381,8 +386,9 @@ Limits to document:
 - `NodeCertificateCheck` and `NodeHealthCheck`, after #343. A run restarts
   agents, so it needs its own gap, and the template must not change again when
   the run ends.
-- A verified requester name in the record. Until then the API server's audit
-  log says who asked.
+- A verified requester name in the record. Until then the slot in the name and the
+  API server's audit log say who asked.
+- A wider role for people who may run every check in a namespace.
 
 ## Out of scope
 

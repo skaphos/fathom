@@ -74,16 +74,15 @@ from having one slot and no record.
 ## R3. Options
 
 **(a) A request object.** One `CheckRun` per request, with the record in its
-status. Permission is the verb `run` on the named check, tested at admission.
+status.
 
 **(b) Status fields and a restricting policy.** The annotation stays. The `v1`
-kinds gain a short list of completions. A policy limits some identities that
-may `patch` to changing only that annotation.
+kinds gain a short list of completions. An admission policy limits some
+identities that may `patch` to changing only that annotation.
 
 **(c) A standing trigger object.** An administrator creates one `CheckTrigger`
-per check and delegate, naming the check in an immutable field. The delegate
-may patch only that object, through `resourceNames`. Its status keeps the last
-few records.
+per check and delegate. The delegate may patch only that object, through
+`resourceNames`. Its status keeps the last few records.
 
 Dropped early: the `scale` subresource as a narrow write path (one integer,
 wrong meaning, changes `v1`); a custom subresource (custom resources support
@@ -91,175 +90,148 @@ only `status` and `scale`); an HTTP endpoint (the constitution forbids a side
 channel); a `HealthReport` per request (reverses ADR 0002 and uses up
 `historyLimit`).
 
-| Criterion | (a) `CheckRun` | (b) Status fields | (c) Standing trigger |
+| Criterion | (a) `CheckRun`, named by what it asks for | (b) Status fields | (c) Standing trigger |
 | --- | --- | --- | --- |
-| Can RBAC alone delegate it? | The grant is RBAC. Tying it to a named check needs a policy | No. The grant is `patch` on the check | **Yes, fully** |
-| Policy missing | Operator must notice, and refuse | Delegate can edit the spec | **Does not apply** |
-| Overlapping requests | **Independent** | One slot, last writer wins | One slot per trigger |
+| Can RBAC alone delegate it? | **Yes** (R5) | No. The grant is `patch` on the check | **Yes** |
+| Overlapping requests | One per slot, any number of slots | One slot, last writer wins | One per trigger |
 | Supersession | Only when the check changes | Any later token | Any later token on that trigger |
-| Retention | Window, limits and a prune pass | Short list; a busy check drops a record before it is read | **Short list per trigger, nothing to prune.** Same risk of dropping |
-| Flooding | Needs limits on count, size and rate | Rate only | **Rate only** |
-| Record is final | Enforced by the API server | No | No: the list is rewritten |
-| Upgrade | New kind, CRD and capability | Smallest step | New kind and CRD, no capability |
+| Retention and bounds | 24 hours; stored objects limited by the names granted | Short list; a busy check drops a record before it is read | Short list per trigger. Same risk |
+| Record is final | **Enforced by the API server** | No | No: the list is rewritten |
+| Upgrade | New kind, CRD and capability | Smallest step | New kind and CRD |
 | Stability cost | `v1alpha1` | Frozen in `v1` at once | `v1alpha1` |
-| GitOps | A request is an action and is not committed | Edits a Git-managed check | **The delegation is committed.** Each request then edits that object |
-| Audit | One `create` per request | A `patch` among others | A `patch`. The trigger's name identifies the delegate |
+| GitOps | The grant is committed. Requests are actions and are not | Edits a Git-managed check | The trigger is committed. Each request edits it |
+| Audit | The object's name carries check and slot, so even the `Metadata` level shows both | A `patch` among others | A `patch`. The name identifies the delegate |
 | API writes per request | 4: create, start, finish, delete | 1 | 2 |
-| Delegate's side effects | None; it cannot update its request | Whole check if the policy fails | May change the trigger's own metadata |
+| Setup per caller | A Role. None for people with wider rights | A policy | A Role and an object |
 
-## R4. Decision: (a), and how close (c) comes
+## R4. Decision: (a)
 
-(b) is out. A missing policy exposes the check's spec, and the evidence format
+(b) is out: a missing policy exposes the check's spec, and the evidence format
 would be frozen before #424 has used it.
 
-(c) is a serious alternative. It needs no policy, so R6 disappears. It has one
-bounded object per delegate, so R8 disappears. It needs no spec 016 capability.
-For a few fixed pipelines that each rerun a few checks one at a time, it is the
-better engineering trade, and both issues' minimum criteria can be met with it.
+(c) was ahead on one point, delegation by RBAC without a policy. Naming each
+request by what it asks for gives (a) the same property. What remains in favour
+of (a) is a final record per request, which #424 and any archive depend on, and
+that people can run a check without an administrator creating an object first.
 
-`CheckRun` still wins, for three reasons:
+## R5. Permission by object name
 
-1. **Evidence per request.** #423 asks for results tied to the request that
-   produced them, and for overlapping requests to work. With one slot, two jobs
-   of the same pipeline supersede each other, and a third caller can push a
-   record off the list before it is read. Callers would need their own locking.
-2. **A record that cannot change.** #424 and any archive depend on it. With one
-   object per request the API server can enforce it. With a list that is
-   rewritten on each run it cannot.
-3. **No preparation per caller.** `fathomctl run` works for people, for `--all`
-   and for the checks behind a `ClusterHealth`. With (c) each pair of caller
-   and check needs an object first.
+**Why not an admission policy.** The design first accepted used a made-up verb
+`run`, tested by a policy on `create`. A policy can only take back what RBAC has
+already allowed, so wherever it is not in effect the answer is "allowed". Nothing
+in a request can prove later that it was checked, because a requester can write
+any mark itself. And a policy does not limit how many objects are stored.
 
-The price is the policy, the limits and the prune pass below. If those had to
-be cut, (c) is what should replace (a), not a weaker (a).
+**RBAC refuses by default.** It cannot limit `create` by name when the name is
+not in the request, which is why `POST` ignores `resourceNames`. Server-side apply
+is different. The name is in the URL, and the API server authorizes the creation
+separately, with the verb `create` and that name
+(`apiserver/pkg/endpoints/handlers/patch.go`, `createAuthorizerAttributes`). So a
+rule with `create` and `patch` and a list of names allows creating exactly those
+objects, and nothing else.
 
-## R5. Permission per check, through admission
+The Kubernetes RBAC documentation says that `create` cannot be restricted by
+resource name. That is true of an ordinary create, and it does not mention apply.
+The boundary therefore rests on behaviour that is in the API server's code but is
+not promised in its documentation. A test on every supported Kubernetes version
+guards it (T004). If it ever changed, `create` with names would stop matching and
+requests would be refused, not allowed.
 
-A `ValidatingAdmissionPolicy` can ask the cluster's authorizer about the
-requester for any verb, including one that exists for no other purpose. The
-Kubernetes documentation uses a made-up `breakglass` verb this way.
+**The name must mean something.** A schema rule requires
 
-Reproduced on a real API server with a prototype kind, policy and impersonated
-users:
+```text
+self.metadata.name == 'addoncheck.' + self.spec.checkRef.name + '.' + self.spec.slot
+```
 
-| Attempt | Result | Versions |
-| --- | --- | --- |
-| Request the named check, as a user and as a service account bound through a group | Accepted | 1.37.0 |
-| Request another check; request again after only `run` was removed | Refused | 1.37.0 |
-| Patch the check's annotations, spec, finalizers or status | Refused by RBAC | 1.37.0 |
-| Change `spec`, or change, clear or remove the status of a finished record, as administrator | Refused by the schema | 1.37.0 |
-| Request another check with the policy binding deleted | **Accepted**: the operator must notice | 1.37.0 |
-| Request without the check's UID | Refused by the schema | 1.33.0, 1.37.0 |
-| Write a record's status as administrator; the same as the operator | Refused; accepted | 1.33.0, 1.37.0 |
-| Add an owner reference to a request | Refused | 1.33.0, 1.37.0 |
-| Nine annotations, or one of 1025 characters | Refused | 1.33.0, 1.37.0 |
-| `list` by name as the delegate, which `kubectl wait` needs | Refused by RBAC | 1.33.0, 1.37.0 |
-| Policy and binding: annotate; edit and revert; delete and restore | Generation stays; rises by two; new UID | 1.33.0, 1.37.0 |
+and a slot has no dots. The last dot therefore always separates the slot, and the
+first always ends the kind, so no name can stand for two different requests, even
+for checks with dots in their names. The rule applies to everyone, in the schema,
+with no object that could be missing.
 
-The owner reference was tried on an existing request. Creation uses the same
-rule and was not tried separately. The `ResourceQuota` in R8 was not tried; it
-is documented Kubernetes behaviour.
+Reproduced on real API servers, with the schema rule, a role naming one object,
+and an impersonated user:
 
-**Status writes.** The policy also matches `checkruns/status` and accepts only
-the operator's username, which the operator learns from a self subject review.
-RBAC alone would leave evidence open to anyone with a wildcard role.
+| Attempt by a delegate granted `addoncheck.coredns.release` | 1.33.0 and 1.37.0 |
+| --- | --- |
+| Apply under the granted name; get; delete; apply again | Allowed. The new object has a new UID |
+| Apply for another check, or in another slot | Forbidden |
+| Ordinary create (`POST`) under the granted name | Forbidden |
+| The granted name with another check in `spec`, or with `coredns.release` as the check | Refused by the schema |
+| A new `requestID` while the name is taken | Refused: `spec` is immutable |
+| The same `requestID` again | Allowed, and returns the existing object |
+| Write the record's status; list all requests | Forbidden |
+| Apply after the role binding is removed | Forbidden |
 
-**Metadata.** Owner references would let garbage collection delete a record
-early, and finalizers would block pruning. Labels and annotations are limited
-because the operator caches them.
+An independent review repeated this on 1.35.0 and 1.37.0, tried further ways around
+it, and found none. Those cases are part of T004.
 
-**Who installs it.** The operator creates and repairs the policy, as it does
-for node reports. A static manifest would need a copy per install method, would
-stay deleted if deleted, and would have to be compared anyway.
+**Consequences**
 
-## R6. Knowing that the policy was in force
+- *Storage*: a delegate has at most as many objects as it has names, with the
+  operator running or not.
+- *Revocation*: removing the grant refuses by default, as soon as the API servers
+  see it.
+- *A name holds one request.* A request cannot be changed, so a second one under a
+  taken name is refused. The caller deletes its finished request first, or uses
+  another slot.
+- *Applying the same request twice* would quietly return the first. Each request
+  therefore carries a `requestID` that its caller makes up. A different ID under a
+  taken name is refused as a change to `spec`.
+- *`patch`* lets the delegate change metadata on its own request. It cannot change
+  `spec`, and has no right on `status`. It can add an owner reference, and garbage
+  collection then deletes its record. So a delegate can always remove its own
+  record, with or without `delete`. It can never change one, or touch another's.
+- *A missing record never passes for a good one.* The CLI reports it as
+  `Unreadable`, and #424 blocks.
+- *Length*: the name has at most 253 characters, so with the longest slot, 40, a
+  check's name can have at most 201.
 
-A policy says nothing about requests created while it was absent or different.
-Comparing creation times with a "policy since" time depends on clocks and can be
-restored from a backup. The design uses order instead.
+**Who can write a record** is a matter of RBAC on `checkruns/status`, like every
+other status in the cluster, including the check's own `lastResult`.
 
-**The mark.** The binding carries one annotation,
-`fathom.skaphos.io/policy-verified`, with the UID and generation of the policy
-and of the binding. A spec change raises the generation, and a recreated object
-has a new UID. An annotation change does neither. So an edit that was reverted,
-a restored backup and a GitOps repair all leave a mark that does not match.
+## R6. What is stored and cached
 
-**What to compare with.** The API server fills in defaults, so a stored policy
-never equals the spec the operator sends. The operator gets its expected spec
-from a server-side dry-run update, which returns the defaulted form. It does this
-when it becomes leader, and again before it treats a difference as real, because
-an upgraded API server may add defaults. Comparison is on the unstructured
-objects, so fields the operator's library does not know count too. Reproduced on
-1.33.0 and 1.37.0: the plain spec differs from the stored policy, the dry-run
-result equals it and changes nothing, and a tampered spec differs.
-
-**Verification** runs when the mark is missing or does not match, or a spec
-differs from the expected one:
-
-1. Create or repair the policy and the binding. An operator that has seen a
-   matching mark since it started puts that old mark on a binding it has to
-   recreate. An accidental deletion is then a gap, not a first enable.
-2. Wait 30 seconds, so that every API server has loaded them. Meanwhile,
-   unfinished requests show the waiting reason `VerifyingPolicy`.
-3. List requests live. End every unfinished one as `Rejected` with
-   `AuthorizationNotEnforced`. Its message says to ask again now. Repeat until
-   every refusal was accepted by the API server.
-4. If there was no mark, the live list must also hold no record with an outcome
-   other than `Rejected` (see below).
-5. Read both objects live again. If they are unchanged since step 1, write the
-   mark. Otherwise start over.
-
-Requests that appear after step 3 were created under the policy. The mark is
-written last, so a crash at any point repeats the whole procedure. Nothing runs
-until the mark matches. An unchanged policy and mark need no verification, so a
-restart or a new leader serves requests at once.
-
-**Before each evaluation**, after the pending requests were read, and **on each
-prune pass**, at least every 10 minutes, the operator reads the policy and the
-binding live and checks both specs, UIDs and generations.
-
-**Records from before the policy.** While the policy is absent, anyone with RBAC
-on `checkruns/status` can write a finished record, and a finished record cannot
-be told from a genuine one. Without a mark the operator has never vouched for
-any record, so it serves nothing until every `CheckRun` with an outcome other
-than `Rejected` is deleted. `Rejected` is exempt because it is not evidence, and
-because the refusals of step 3 would otherwise block a restart. The
-administrator deletes them, not the operator, which could be destroying genuine
-records whose mark was lost. If the policy disappears later, records written in
-that gap survive. The prune-pass check keeps the gap short, and the trust
-boundary states it.
-
-**Operator upgrades.** A release that changes the policy, or a changed operator
-account name, fails the comparison. Verification then runs once and refuses the
-requests that were unfinished at that moment.
-
-**Remaining assumption**: 30 seconds is enough for every API server to load a
-policy. An API server that lags longer could admit an unchecked request.
-
-**If the self subject review is refused**, the operator does not know which
-account the policy should name, and treats the feature as unavailable.
+- A record's status is at most 256 KiB. Metadata is limited only by the API
+  server, so one name can hold at most one object of about 1.5 MiB, etcd's default
+  limit for a request.
+- The operator's cache keeps neither `status.coverage` nor anything the requester
+  can fill: annotations, labels, owner references and managed fields are dropped
+  when an object is stored. The operator writes status as a patch that carries the
+  resource version, so a reduced copy is never written back.
+- controller-runtime resolves every kind named in its cache options at start and
+  fails if one is not served (`pkg/cache/cache.go`, `defaultOpts`, v0.25.3). The
+  entry is therefore added only when the capability is on and the kind is served.
+- People with unrestricted `create` can store any number of requests, as with any
+  other kind. That is a grant for people, and a `ResourceQuota` limits it. Fathom
+  ships no such role in the first version.
 
 ## R7. Tying a result to a request
 
 The order of operations is the guarantee:
 
-1. Read the pending requests for the check.
-2. Confirm the policy (R6).
-3. Write `runID`, `startedAt` and the check's generation to each request.
-4. Evaluate.
-5. Write the check's status with the resource version the evaluation used. A
+1. Read the pending requests for the check, at most 50.
+2. Write `runID`, `startedAt`, the check's generation and, for runtime-backed
+   checks, the revision and authority to each request.
+3. Evaluate.
+4. Write the check's status with the resource version the evaluation used. A
    changed or recreated check makes this fail.
-6. Write the final record to each request from step 1.
+5. Write the final record to each request from step 1.
 
 Details:
 
-- **Conflict in step 5**: read the check live. Same UID and generation: evaluate
+- **Step 4 is always sent**, even when the status is identical. The resource
+  version is the proof, and a live read of UID and generation would miss a status
+  written by someone else in between.
+- **Conflict in step 4**: read the check live. Same UID and generation: evaluate
   again, at most five times. Different: `Superseded`.
-- **Status unchanged in step 5** at one-second precision: a live read of UID and
-  generation replaces the write.
-- **Failure in step 6**: write the same record again. The final-record rule
+- **Failure in step 5**: write the same record again. The final-record rule
   makes a repeat harmless. After a crash the next leader finds `startedAt` with
   no outcome, and evaluates again.
+- **Deadline**: one helper writes every outcome. It compares the deadline with the
+  operator's clock immediately before the write, and writes `TimedOut` if it has
+  passed. A late timeout reconciler therefore cannot let `Completed` through. The
+  request's creation time comes from the API server, so clock skew shifts the
+  deadline by as much.
 - **Times come from the evaluation**, never from a `HealthReport`.
 - **Runtime-backed checks**: the worker reads the pending requests at its
   pre-run fence. The scheduler keeps one active run and one queued wake per
@@ -268,7 +240,7 @@ Details:
 **Why the request must name the check's UID.** If the operator recorded the UID
 on first sight, a check recreated before that, for example while the operator
 was down, would not be noticed. A request restored from a backup would also run
-again. Requiring it closes both. The cost is one read by the caller, which
+against the new check. Requiring it closes both. The cost is one read by the caller, which
 `fathomctl` already makes. `spec.serviceAccountRef.uid` on
 `AddonDefinitionBinding` sets the precedent.
 
@@ -277,56 +249,14 @@ operator reads live before it ends a request for that reason. If the cached
 generation is lower than the one requested, it waits for the cache. The live
 read costs one `get` and only happens on a mismatch.
 
-## R8. Limits, memory and load
+## R8. Load
 
-| Limit | Value |
-| --- | --- |
-| Targets per record | 1000, the runtime path's existing limit |
-| Record | 256 KiB |
-| Unfinished requests per check | 10. Each counts as 256 KiB until it finishes |
-| Run records per check | 4 MiB, and 500 |
-| Records per namespace | 32 MiB |
-| Records in the cluster | 256 MiB |
-| Window | 24 hours |
-| `Rejected` records | Kept 10 minutes, at most 20 per check name. They hold no evidence |
-
-What that means:
-
-- Size is the limit that matters. Records that average more than 8 KiB reach
-  4 MiB first. A typical add-on check has tens of targets and a record of a few
-  KiB, so it reaches 500 instead: one run every three minutes, all day.
-- A check with 1000 targets produced a record of about 180 KiB in the prototype.
-  4 MiB then holds 22 of them. At the full 256 KiB it holds 16.
-- **Everyone who may run a check shares its limit.** A pipeline that requests
-  without pause can fill it, and block the others for up to the window. Nothing
-  here prevents that, and a quota does not either.
-- One check can take an eighth of its namespace. A delegate with `run` on eight
-  checks can fill the namespace, and block new requests until records expire.
-- Eight full namespaces fill the cluster's share, which is an eighth of etcd's
-  default 2 GiB quota.
-
-**Limits are applied when the operator first sees a request.** Admission cannot
-count. A caller can therefore create objects faster than they are refused. The
-metadata limits allow about 17 KiB of labels and annotations each, the operator
-deletes surplus `Rejected` records, and API priority and fairness applies. A `ResourceQuota` on
-`count/checkruns.fathom.skaphos.io` is the only hard stop on the number of
-objects, and protects the cluster, not other requesters. It must be above 530
-for each check that can be run (500 records, 10 unfinished, 20 refused), or it
-blocks requests before Fathom's own limits do.
-
-**Memory.** The operator's cache of `CheckRun`s drops `status.coverage` and
-managed fields when it stores a record, and keeps `status.sizeBytes`, which it wrote itself, for the
-size limits. This is safe because the operator writes coverage once, in the
-write that freezes the record. It never writes back a cached copy.
-
-controller-runtime resolves every kind named in its cache options at start and
-fails if one is not served (`pkg/cache/cache.go`, `defaultOpts`, v0.25.3). The
-entry is therefore added only when the capability is on and the kind is served.
-
-**Work.** On-demand evaluations may hold at most two of the four built-in
-`AddonCheck` workers and two of the four runtime slots. The gap is at least 10
-seconds and at least the length of the last on-demand evaluation, so one check
-is busy on demand for at most half the time.
+- On-demand evaluations may hold at most two of the four built-in `AddonCheck`
+  workers and two of the four runtime slots. The other two are always left for
+  scheduled work.
+- The gap is at least 10 seconds and at least the length of the last on-demand
+  evaluation, so one check is busy on demand for at most half the time.
+- **No latency is promised.**
 
 ## R9. Coverage from what adapters report
 
@@ -337,6 +267,13 @@ The operator cannot tell why a family reported nothing. Default enablement is
 decided inside each adapter, so disabled, matched nothing, and forgot to report
 look the same. The record says `NotReported` and does not guess. For a gate that
 is enough: a required family that reported nothing must block either way.
+
+**Aggregates.** Some checks report one result for many objects, under a made-up
+name such as `Pod/workload-pods` (`listName()` in the declarative engine). Taken
+as a target, that would hide that single objects are not listed. The engine marks
+such results with a new well-known detail, `aggregate`, like the existing
+`absent`, and coverage carries the mark. This is an additive change to the adapter
+contract.
 
 Several results for one object in one family are folded to the worst, with a
 count. Ratio rollups set the family's result and are not targets, so a target
@@ -354,15 +291,17 @@ versioned envelope around unmodified `CheckRun` objects.
 - Adding fields to today's array was rejected: #424 needs "unavailable" to be
   unmistakable.
 
-The CLI polls with `get`. `kubectl wait` also needs `list` and `watch`, which
-would show a delegate every record in the namespace as it changes, so the
-documented procedure polls too.
+The CLI polls with `get` and compares the UID that the creation returned, so a
+request that was deleted and replaced is not taken for its own.
+
+**Selections must be complete.** `status.children` of a `ClusterHealth` is cut at
+100, while `matchedCount` is not. Evidence mode refuses when they differ. Two
+`HealthCheck`s that share a source keep both names in the output.
 
 ## R11. Installing, switching off and removing
 
 **Capability.** The feature is `check-runs` in spec 016, with its own default of
-off. It owns the `checkruns` permissions and shares the admission policy
-permissions with the node checks, so it works without them.
+off. It owns the `checkruns` permissions and shares none.
 `capabilities.unlisted=default` leaves it off. Only listing it turns it on.
 
 **Off means silent.** With the capability off the operator has no permission to
@@ -370,20 +309,23 @@ write to a `CheckRun`, so it cannot answer. `CapabilityDisabled` is therefore
 the answer for the other case: check runs are on, and the add-on the check needs
 is off. The CLI detects the silent case by a request that gets no status.
 
-**CRD or permission missing.** Helm does not add CRDs on `helm upgrade`. A watch
-on a missing kind, or one the operator may not list, would stop the manager, and
-spec 016 makes no permission check at start. So before it builds the manager, and
-only with the capability on, the operator lists one `CheckRun` and reads the
-policy API. If either is refused or not served, the feature is unavailable for this run of the
-operator: an error in the log, a metric, and every other check works. A restart
-is needed after the cause is fixed.
+**CRD or permission missing.** Helm does not add CRDs on `helm upgrade`, and a
+watch that cannot start would stop the manager. Spec 016 checks no permissions at
+start. So with the capability on, and before the manager is built, the operator
+asks whether the kind is served and, with self subject access reviews, whether it
+holds every verb it needs: `get`, `list`, `watch` and `delete` on `checkruns`,
+`patch` on `checkruns/status`. If anything is missing, the feature is unavailable
+until the next start: an error that names it, a metric, and every other check
+works. If a status write is refused later, the metric drops as well. The
+question is repeated for about 30 seconds first, because roles and CRDs are often
+applied moments after the operator's pod starts.
 
-**Uninstall.** `fathomctl uninstall` refuses `--purge-crds` for kinds it does
-not know, and deletes operator-created policies by name
-(`internal/cli/lifecycle_cleanup.go`). Both lists need the new objects. The
-purge export strips status so that objects can be applied again. That would lose
-the evidence and create new requests, so `CheckRun`s go to a separate file,
-complete, that is not for applying.
+**Uninstall.** `fathomctl uninstall` refuses `--purge-crds` for kinds it does not
+know (`purgeKinds` in `internal/cli/lifecycle_cleanup.go`), so `CheckRun` joins
+the list. The existing export strips status, which would lose the evidence, and
+writes files meant for `kubectl apply`, which would request new runs. With
+`--export <file>`, `CheckRun`s therefore go, complete, to `<file>.checkruns.json`.
+Without `--export` nothing is saved, as today, and the plan says so.
 
 Steps per install method are in
 [contracts/operations.md](contracts/operations.md).

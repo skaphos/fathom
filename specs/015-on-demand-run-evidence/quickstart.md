@@ -10,28 +10,27 @@ Scenarios that prove the feature once it exists. Nothing here works on release
 
 **Setup**: the operator with `check-runs` enabled, both node checks off, an
 `AddonCheck` named `coredns` and one named `cilium`, and the minimal role from
-[contracts/authorization.md](contracts/authorization.md). `AS` is
-`--as=system:serviceaccount:pipelines:release`, and `run-*.yaml` are requests
-with the right UIDs.
+[contracts/authorization.md](contracts/authorization.md). "Request" means the
+script in [contracts/checkrun-api.md](contracts/checkrun-api.md), run as the
+service account `pipelines/release`.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| 1 | `fathomctl run ac/coredns --evidence --wait -o json`, twice | Two records with different `metadata.uid`, `runID` and times. Same number of `HealthReport`s |
+| 1 | Request `coredns` in slot `release`, twice, keeping both records | Different `metadata.uid`, `runID` and times. Same number of `HealthReport`s |
 | 2 | Request a runtime-backed check while its worker is busy | No `outcome` and no `verdict`, although `lastResult` is an old `Pass` |
-| 3 | `kubectl $AS create -f run-coredns.yaml` | Created |
-| 4 | `kubectl $AS create -f run-cilium.yaml`; `kubectl $AS annotate addoncheck coredns a=b` | Both Forbidden |
-| 5 | Patch a record's status as cluster administrator | Refused by the policy |
-| 6 | Remove the role binding, repeat 3 | Forbidden |
-| 7 | Delete the policy binding, create a request, apply the binding again from a backup that includes its annotation | `Rejected`, `AuthorizationNotEnforced` |
-| 8 | Edit `spec.interval` during a slow run; delete and recreate the check during another | `GenerationChanged`; `CheckRecreated` |
-| 9 | Create 10 requests during a run | One further evaluation, 10 records, one `runID` |
-| 10 | Fill one check's limit | `TooManyRequests` for every requester of that check; earlier records intact; another check can still be requested |
-| 11 | Delete the check | Its records remain |
-| 12 | Start the operator without the CRD, with the capability off and then on | Other checks run both times; when on, `fathom_check_runs_available` is `0` |
-| 13 | `fathomctl uninstall --purge-crds` | No policy left. Records saved to their own file |
-| 14 | Restart the operator, then force a change of leader | Requests are served without a new verification |
-| 15 | Enable the capability while an old finished record exists | Requests refused until it is deleted |
-| 16 | Existing `fathomctl run` tests, capability off and on | Unmodified, passing |
+| 3 | As the delegate: another check; another slot; its own name with `cilium` in the spec; an ordinary `kubectl create`; `annotate` the check; patch a record's status | All refused, also with the operator stopped |
+| 4 | Apply a second request while the slot is taken | Refused: `spec` is immutable |
+| 5 | With the operator off, wait until a request is 30 seconds past its deadline, and request again. Try again before that | The slot is freed; before that it is in use |
+| 6 | Remove the role binding, request again | Forbidden |
+| 7 | Edit `spec.interval` during a slow run; delete and recreate the check during another | `GenerationChanged`; `CheckRecreated` |
+| 8 | Create 10 requests in 10 slots during a scheduled run | One further evaluation, 10 records, one `runID` |
+| 9 | Pause the operator past a request's deadline during its evaluation, then resume | `TimedOut`, never `Completed` |
+| 10 | Delete the check | Its records remain |
+| 11 | Start the operator without the CRD, with the capability off and then on; then without `delete` on `checkruns` | Other checks run each time; when on, `fathom_check_runs_available` is `0` and the log names what is missing |
+| 12 | `fathomctl uninstall --purge-crds`, with and without `--export` | Records saved to `<file>.checkruns.json`, or a plan that says nothing is saved |
+| 13 | Existing `fathomctl run` tests, capability off and on | Unmodified, passing |
+| 14 | `fathomctl run ac/coredns --evidence --slot release --wait -o json` | As 1, in the CLI's envelope |
 
-Scenarios 1 and 3 to 6 run in kind and in envtest. 12 and 13 run in kind. The
-rest run in envtest, where the timing can be controlled.
+Scenarios 1, 3, 6, 11, 12 and 14 run in kind. 3 also runs in envtest without the
+operator. The rest run in envtest, where the timing can be controlled. 14 belongs
+to the CLI delivery.

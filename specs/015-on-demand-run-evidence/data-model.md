@@ -12,10 +12,16 @@ One new kind. No field is added to any `v1` kind.
 ## CheckRun
 
 `fathom.skaphos.io/v1alpha1`, namespaced, status subresource, not in the
-`fathom` category. Printer columns: check, outcome, verdict, age.
+`fathom` category. Printer columns: check, slot, outcome, verdict, age.
 
 `metadata.uid` identifies the request and replaces the trigger token.
 `metadata.creationTimestamp` is when it was made.
+
+### Name
+
+`addoncheck.<checkRef.name>.<slot>`, at most 253 characters, enforced by the
+schema. A slot has no dots, so the name stands for exactly one check and slot. With
+a slot of 40 characters, the check's name can have at most 201.
 
 ### Spec (immutable)
 
@@ -25,6 +31,8 @@ One new kind. No field is added to any `v1` kind.
 | `checkRef.name` | string | Required, 1 to 253. Same namespace as the request |
 | `checkRef.uid` | string | Required, 1 to 128. The check this request is for |
 | `checkGeneration` | int64 | Optional, at least 1. End `Superseded` if the check has moved on |
+| `slot` | string | Required, 1 to 40, `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` |
+| `requestID` | string | Required, 8 to 64, `^[A-Za-z0-9-]+$`. Made up by the caller for each request, so that applying a new request over an old one is refused instead of ignored |
 | `timeout` | duration | Optional, default `1h`, `10s` to `24h`. Runs from creation and includes waiting |
 
 ### Status (operator only)
@@ -35,16 +43,15 @@ One new kind. No field is added to any `v1` kind.
 | `checkGeneration` | int64 | Once started. The generation evaluated |
 | `attempts` | int32, at most 5 | Once started |
 | `startedAt` | time | Once started. Start of the last attempt |
+| `revision`, `authority` | `v1.AddonCheckEvidenceRevision`, `v1.AddonCheckEvidenceAuthority` | Once started, runtime-backed only, whatever the outcome |
 | `finishedAt` | time | Finished |
 | `outcome`, `reason` | enum; string, at most 128 | Finished |
 | `message` | string, at most 1024 | Optional |
 | `verdict` | `HealthReportResult` | `Completed` only. Computed as the check's `lastResult` is |
 | `coverage` | object | `Completed` only |
 | `adapterName`, `adapterVersion`, `detectedVersion` | string, at most 253 | `Completed`, when known |
-| `attribution` | `v1.HealthReportAttribution` | `Completed`, runtime-backed only |
 | `reportName` | string, at most 253 | Only if this run created a transition report |
-| `sizeBytes` | int32 | Finished. Encoded size of the status, for the limits |
-| `conditions` | list, at most 8 | `Finished`. While `False`, its reason says what the request waits for, such as `VerifyingPolicy`, `MinimumGap` or `NoWorkerAvailable`. Written only when a request cannot start at once |
+| `conditions` | list, at most 8 | `Finished`. `True` with the outcome. While `False`, its reason says what the request waits for, such as `MinimumGap` or `NoWorkerAvailable`, and is written only when a request cannot start at once |
 
 ### Outcomes
 
@@ -52,14 +59,14 @@ One new kind. No field is added to any `v1` kind.
 | --- | --- | --- |
 | `Completed` | The evaluation ended and was accepted. The verdict may be any result, including `Error` | `RunCompleted` |
 | `Failed` | An evaluation started and gave no verdict | The check's own reason, such as `AdapterRunFailed`, `ProbeLaunchFailed` or `IncompleteEvaluation`; `PublicationConflict` after five attempts |
-| `TimedOut` | The request's deadline passed | `DeadlineBeforeStart`, `DeadlineDuringRun` |
+| `TimedOut` | The request's deadline passed. Takes precedence over every other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
 | `Superseded` | What was asked about is gone or has changed | `CheckRecreated`, `CheckDeleted`, `GenerationChanged`, `DefinitionChanged` |
-| `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `UnknownAddonType`, `CapabilityDisabled`, `UnsupportedCheck`, `AuthorizationNotEnforced`, `TooManyRequests` |
+| `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `UnknownAddonType`, `CapabilityDisabled` |
 
 - `CheckNotFound`: no check of that name. `CheckRecreated`: one exists with
   another UID. `CheckDeleted`: it went after the request had started. All
   three, and `GenerationChanged`, follow a live read.
-- `UnsupportedCheck`: a runtime-backed check, until that delivery ships.
+- `CapabilityDisabled`: check runs are on, but the add-on's own capability is off.
 - An adapter error still sets a built-in check's `lastResult=Error`, as today.
   The record says `Failed`.
 - An evaluation that outlives the deadline completes and updates the check. The
@@ -81,6 +88,7 @@ gap, keep the request waiting. Refusals that need a person end it.
 Schema rules at the object root, so that removing `status` is covered too:
 
 ```text
+self.metadata.name == 'addoncheck.' + self.spec.checkRef.name + '.' + self.spec.slot
 self.spec == oldSelf.spec
 !has(oldSelf.status) || !has(oldSelf.status.outcome) ||
   (has(self.status) && self.status == oldSelf.status)
@@ -106,33 +114,30 @@ result, including those of omitted targets.
 | `NotReported` | The check can report this family and did not. It may be disabled or have matched nothing |
 
 **Target**: `family`; `targetRef` (`v1.HealthReportTargetRef`); `result`;
-`checks`, the number of results folded into the entry; `message`, at most 256
-characters, absent for `Pass`. An entry is unique by family and `targetRef`.
+`aggregate`, `true` when the result stands for several objects that are not
+listed, in which case `targetRef` names the group and not an object; `checks`, the
+number of results folded into the entry; `message`, at most 256 characters,
+absent for `Pass`. An entry is unique by family and `targetRef`.
 
 Ratio rollups decide a family's `result` and are not targets.
 
 If the encoded status exceeds 256 KiB, messages are dropped first, then targets
 from the end of the order.
 
-## Limits and retention
+## Retention
 
-Values and reasons are in [research.md](research.md) R8.
-
-- At a limit a new request ends `Rejected` with `TooManyRequests`. No run's
-  record is removed before `finishedAt` plus the window.
-- Limits per check go by check name, so recreating a check does not reset them.
-- `Rejected` records are removed after 10 minutes, and the oldest first above
-  20 per check name.
+- A finished record is deleted after `finishedAt` plus the window. Nothing else
+  makes the operator delete one.
+- Its requester can remove it earlier, with or without `delete` (research R5).
 - Unfinished requests are ended by their deadline, never pruned.
-- There is no owner reference to the check.
-- Each prune pass has a write budget.
+- There is no owner reference to the check. Each prune pass has a write budget.
 
 ## Options
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `capabilities.check_runs` | off, also with `capabilities.unlisted=default` | Serve requests (spec 016) |
-| `check_runs.retention_window` | `24h`, at least `1h` | How long a run's record is kept |
+| `check_runs.retention_window` | `24h`, at least `1h` | How long a finished record is kept |
 
 ## Existing objects
 
@@ -140,4 +145,4 @@ Values and reasons are in [research.md](research.md) R8.
 | --- | --- |
 | `status.lastRunTrigger` | None. It holds only annotation values |
 | `HealthReport`, `HealthCheck`, `ClusterHealth` | None |
-| Policy binding | New object, annotated `fathom.skaphos.io/policy-verified` with both UIDs and generations |
+| Adapter contract | New well-known detail key `aggregate`, additive |
