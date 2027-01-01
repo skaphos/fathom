@@ -50,9 +50,13 @@ replicaCount: 1
 # the operator's built-in --leader-elect default (a deployment that scales up
 # without it would silently run duplicate reconcilers). When enabled (and
 # rbac.create=true) the chart adds a namespaced Role+RoleBinding granting
-# lease/configmap/event access; with rbac.create=false, provision it yourself.
+# get/create/update on leases, create/patch on events, and delete on configmaps
+# (not for the election: clusters running the
+# OwnerReferencesPermissionEnforcement admission plugin require it to adopt
+# node-agent report ConfigMaps); with rbac.create=false, provision it yourself.
 # Set to false only for single-replica local/dev runs where the lease is
-# unwanted overhead.
+# unwanted overhead. The Role is then not rendered, so clusters running that
+# admission plugin refuse report adoption in the operator namespace as well.
 leaderElect: true
 # Resource name used for the leader-election lease. Must be a DNS-1123
 # subdomain. Matches the operator's built-in default.

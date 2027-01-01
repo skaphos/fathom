@@ -62,22 +62,14 @@
   - addondefinitionbindings
   - addondefinitions
   - clusterhealths
+  - dnschecks
   - healthchecks
+  - nodecertificatechecks
+  - nodehealthchecks
   verbs:
   - get
   - list
   - watch
-- apiGroups:
-  - fathom.skaphos.io
-  resources:
-  - addonchecks/finalizers
-  - clusterhealths/finalizers
-  - dnschecks/finalizers
-  - healthchecks/finalizers
-  - nodecertificatechecks/finalizers
-  - nodehealthchecks/finalizers
-  verbs:
-  - update
 - apiGroups:
   - fathom.skaphos.io
   resources:
@@ -96,15 +88,11 @@
 - apiGroups:
   - fathom.skaphos.io
   resources:
-  - dnschecks
-  - nodecertificatechecks
-  - nodehealthchecks
+  - dnschecks/finalizers
+  - nodecertificatechecks/finalizers
+  - nodehealthchecks/finalizers
   verbs:
-  - get
-  - list
-  - patch
   - update
-  - watch
 - apiGroups:
   - fathom.skaphos.io
   resources:

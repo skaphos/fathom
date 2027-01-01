@@ -124,8 +124,13 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 	return time.Now()
 }
 
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/status,verbs=get;update;patch
+// The operator creates dependents whose controller owner reference to the check
+// sets blockOwnerDeletion. Clusters running the
+// OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
+// that without update on the owner's /finalizers, even though Fathom sets no
+// finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // The node-agent infrastructure grants below are identical to the
