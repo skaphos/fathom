@@ -558,6 +558,33 @@ the CRDs are at `v1`), delete the seven `v1` CRDs, apply the 0.6.x CRDs, and
 re-apply the alpha manifests from Git. Report history is not recoverable on
 either path.
 
+## Webhook options removal
+
+Fathom serves no webhook, so its webhook certificate options stop having any
+effect in the first release after 0.7.0. Through 0.7.0 their only effect was
+that the operator refused to start if the certificate was missing. No Fathom
+chart, manifest or OLM bundle ever set them. If you added one yourself, this is
+what the upgrade does:
+
+| You set | First release after 0.7.0 | 1.0.0 |
+| --- | --- | --- |
+| `--webhook-cert-path`, `--webhook-cert-name`, `--webhook-cert-key` | Ignored, with a warning on stderr at startup | The operator exits at startup with `unknown flag` |
+| `webhook.cert_path`, `webhook.cert_name`, `webhook.cert_key` in the config file | Ignored, no warning | Ignored, no warning |
+| `FATHOM_WEBHOOK_CERT_PATH`, `FATHOM_WEBHOOK_CERT_NAME`, `FATHOM_WEBHOOK_CERT_KEY` | Ignored, no warning | Ignored, no warning |
+
+1.0.0 removes the flags (skaphos/fathom#448), so take them out before upgrading
+to it. With Helm they can only come from
+`extraArgs`. To check what a running operator was started with (adjust the
+Deployment name for a Helm release):
+
+```bash
+kubectl -n fathom-system get deployment fathom-controller-manager \
+  -o jsonpath='{.spec.template.spec.containers[*].args}' | grep -o -- '--webhook-cert[^"]*'
+```
+
+Also remove any volume mounted only for that certificate. The
+`--metrics-cert-*` options are unrelated and unchanged.
+
 ## Rollback / Fix Forward
 
 - If the release workflow fails after the tag lands for a transient reason, use

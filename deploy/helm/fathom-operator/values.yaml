@@ -71,7 +71,7 @@ leaderElectionID: "2d3dbc4f.skaphos.io"
 runtimeLoading:
   enabled: false
 
-# -- Enable HTTP/2 on the metrics and webhook servers. Off by default
+# -- Enable HTTP/2 on the metrics server. Off by default
 # (mitigates HTTP/2 rapid-reset style CVEs).
 enableHTTP2: false
 

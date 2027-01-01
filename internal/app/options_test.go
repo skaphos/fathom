@@ -54,9 +54,6 @@ func TestDefaultOptions_MatchFlagDefaults(t *testing.T) {
 	if !reflect.DeepEqual(gotMetrics, wantMetrics) {
 		t.Errorf("Metrics: got %+v, want %+v", got.Metrics, want.Metrics)
 	}
-	if got.Webhook != want.Webhook {
-		t.Errorf("Webhook: got %+v, want %+v", got.Webhook, want.Webhook)
-	}
 	if got.Tracing != want.Tracing {
 		t.Errorf("Tracing: got %+v, want %+v", got.Tracing, want.Tracing)
 	}
@@ -208,8 +205,6 @@ func TestLoad_ConfigOverridesDefault(t *testing.T) {
 metrics:
   bind_address: ":2222"
   secure: false
-webhook:
-  cert_path: /etc/webhook
 leader_elect: false
 leader_election_id: custom.example.com
 `), 0o600); err != nil {
@@ -230,9 +225,6 @@ leader_election_id: custom.example.com
 	}
 	if got.Metrics.Secure {
 		t.Errorf("Metrics.Secure: got true, want false")
-	}
-	if got.Webhook.CertPath != "/etc/webhook" {
-		t.Errorf("Webhook.CertPath: got %q, want /etc/webhook", got.Webhook.CertPath)
 	}
 	// Config sets leader_elect: false, which must override the true default.
 	if got.LeaderElect {
@@ -412,28 +404,20 @@ func TestValidate(t *testing.T) {
 			mutate: func(*Options) {},
 		},
 		{
-			name: "webhook cert path without name",
-			mutate: func(o *Options) {
-				o.Webhook.CertPath = "/etc/webhook"
-				o.Webhook.CertName = ""
-			},
-			wantErr: "webhook.cert_name",
-		},
-		{
-			name: "webhook cert path without key",
-			mutate: func(o *Options) {
-				o.Webhook.CertPath = "/etc/webhook"
-				o.Webhook.CertKey = ""
-			},
-			wantErr: "webhook.cert_key",
-		},
-		{
 			name: "metrics cert path without name",
 			mutate: func(o *Options) {
 				o.Metrics.CertPath = "/etc/metrics"
 				o.Metrics.CertName = ""
 			},
 			wantErr: "metrics.cert_name",
+		},
+		{
+			name: "metrics cert path without key",
+			mutate: func(o *Options) {
+				o.Metrics.CertPath = "/etc/metrics"
+				o.Metrics.CertKey = ""
+			},
+			wantErr: "metrics.cert_key",
 		},
 		{
 			name: "empty health probe address",
