@@ -199,6 +199,10 @@ e2e takes about 35 minutes and the build about 25, so a release appears about
 an hour after the release PR merges. The e2e jobs set no `timeout-minutes`, so
 a shard that hangs shows up here as the 90-minute timeout, not as a failed run.
 
+`e2e.yml` cancels a run on `main` when the next push arrives. The run of a
+release commit is the exception: it has a concurrency group of its own, so a
+merge that follows the release PR does not cancel it.
+
 Neither check has run in a real release yet: both were added after 0.7.0. They
 are tested against a fake API, and `scripts/check-release-ci.sh` was run
 read-only against the runs of past commits, including the 0.6.0 and 0.7.0
@@ -206,7 +210,8 @@ release commits. The first release after 0.7.0 still has to show that:
 
 - the `checks` job can read the runs and jobs with its job token;
 - a run that was re-run is judged by its latest attempt (seen so far only on
-  re-run pull-request runs).
+  re-run pull-request runs);
+- the e2e run of a release commit gets its own concurrency group.
 
 Remove this paragraph after that release.
 

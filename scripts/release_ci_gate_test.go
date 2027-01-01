@@ -832,3 +832,24 @@ func findKey(node any, key, path string) string {
 	}
 	return ""
 }
+
+// TestE2ERunOfAReleaseCommitIsNotCancelled: e2e.yml cancels a run on main
+// when the next push arrives. A release waits for its commit's run, so that
+// run gets a concurrency group of its own. The prefix is the release PR
+// subject that check-release-commit.sh requires.
+func TestE2ERunOfAReleaseCommitIsNotCancelled(t *testing.T) {
+	t.Parallel()
+	const group = "e2e-${{ github.event_name == 'push' && " +
+		"startsWith(github.event.head_commit.message, 'chore(main): release ') && github.sha || github.ref }}"
+	concurrency, _ := workflowFile(t, e2eWorkflow)["concurrency"].(map[string]any)
+	if got := concurrency["group"]; got != group {
+		t.Errorf("e2e.yml concurrency group = %q, want %q", got, group)
+	}
+	commitGate, err := os.ReadFile(releaseCommitGate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(commitGate), `"chore(main): release ${version}"`) {
+		t.Errorf("%s no longer requires the subject prefix the e2e.yml group matches", releaseCommitGate)
+	}
+}
