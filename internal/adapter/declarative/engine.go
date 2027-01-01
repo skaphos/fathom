@@ -85,6 +85,16 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck with an empty name", def.AddonType, f.Name, m.Kind)
 				}
 			}
+			for status, outcome := range m.StatusOutcomes {
+				if status == m.ExpectedStatus {
+					// The expected status always passes, so this entry would be
+					// silently ignored.
+					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck whose StatusOutcomes lists the expected status %q", def.AddonType, f.Name, m.Kind, status)
+				}
+				if outcome == "" {
+					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck with an empty outcome for status %q", def.AddonType, f.Name, m.Kind, status)
+				}
+			}
 		}
 		for _, fc := range f.Fields {
 			if fc.APIVersion == "" || fc.Kind == "" || fc.ListKind == "" {

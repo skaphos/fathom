@@ -137,15 +137,75 @@ func TestCondition_ResolveVersion(t *testing.T) {
 	}
 }
 
-func TestCondition_ConditionStatus(t *testing.T) {
-	if s, ok := conditionStatus(widget("default", "w1", "Ready", "True"), "Ready"); !ok || s != "True" {
-		t.Fatalf("conditionStatus present: got (%q,%v), want (True,true)", s, ok)
+func TestCondition_FindCondition(t *testing.T) {
+	if c, ok := findCondition(widget("default", "w1", "Ready", "True"), "Ready"); !ok || c["status"] != "True" {
+		t.Fatalf("findCondition present: got (%v,%v), want status True", c, ok)
 	}
-	if _, ok := conditionStatus(widget("default", "w2", "", ""), "Ready"); ok {
-		t.Fatal("conditionStatus absent: got ok=true, want false")
+	if _, ok := findCondition(widget("default", "w2", "", ""), "Ready"); ok {
+		t.Fatal("findCondition absent: got ok=true, want false")
 	}
-	if _, ok := conditionStatus(widget("default", "w3", "Synced", "True"), "Ready"); ok {
-		t.Fatal("conditionStatus wrong type: got ok=true, want false")
+	if _, ok := findCondition(widget("default", "w3", "Synced", "True"), "Ready"); ok {
+		t.Fatal("findCondition wrong type: got ok=true, want false")
+	}
+}
+
+func TestCondition_StatusOutcomes(t *testing.T) {
+	cc := widgetCheck()
+	cc.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomeWarn}
+	for _, tc := range []struct {
+		status string
+		want   adapter.Outcome
+	}{
+		{"True", adapter.OutcomePass},
+		{"Unknown", adapter.OutcomeWarn},
+		// An unmapped status keeps the Mismatch outcome.
+		{"False", adapter.OutcomeFail},
+	} {
+		got := cc.scoreObject(EvalContext{}, widget("default", "w", "Ready", tc.status), adapter.OutcomeFail, adapter.OutcomeFail, time.Now())
+		if got.Outcome != tc.want {
+			t.Errorf("status %s: outcome = %s, want %s", tc.status, got.Outcome, tc.want)
+		}
+	}
+}
+
+func TestCondition_WarnOnStaleGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		optIn    bool
+		status   string
+		observed any // nil leaves observedGeneration unset
+		want     adapter.Outcome
+	}{
+		{"stale", true, "True", int64(2), adapter.OutcomeWarn},
+		{"current", true, "True", int64(3), adapter.OutcomePass},
+		{"not reported", true, "True", nil, adapter.OutcomePass},
+		{"stale failure stays a failure", true, "False", int64(2), adapter.OutcomeFail},
+		{"off by default", false, "True", int64(2), adapter.OutcomePass},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cc := widgetCheck()
+			cc.WarnOnStaleGeneration = tc.optIn
+			condition := map[string]any{"type": "Ready", "status": tc.status}
+			if tc.observed != nil {
+				condition["observedGeneration"] = tc.observed
+			}
+			obj := widget("default", "w", "", "")
+			obj.SetGeneration(3)
+			if err := unstructured.SetNestedSlice(obj.Object, []any{condition}, "status", "conditions"); err != nil {
+				t.Fatal(err)
+			}
+			got := cc.scoreObject(EvalContext{}, obj, adapter.OutcomeFail, adapter.OutcomeFail, time.Now())
+			if got.Outcome != tc.want {
+				t.Fatalf("outcome = %s (%s), want %s", got.Outcome, got.Summary, tc.want)
+			}
+			if tc.want == adapter.OutcomeWarn {
+				checks := []adapter.CheckResult{got}
+				assertHasOutcome(t, checks, "Widget", "w", adapter.OutcomeWarn, "was reported for generation 2, but the object is at 3")
+				assertHasDetail(t, checks, "Widget", "w", "reason", "StaleObservedGeneration")
+				assertHasDetail(t, checks, "Widget", "w", "observedGeneration", "2")
+				assertHasDetail(t, checks, "Widget", "w", "generation", "3")
+			}
+		})
 	}
 }
 

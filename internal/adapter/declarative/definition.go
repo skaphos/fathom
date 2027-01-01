@@ -377,9 +377,10 @@ type ConditionCheck struct {
 	// resolves its namespace via firstNamespace (like a WorkloadCheck
 	// singleton).
 	Names []string
-	// Absence scores a NotFound named object (Required -> Fail, Optional ->
-	// Skipped), always tagged with the adapter.DetailAbsent marker. Only
-	// meaningful in named mode; list mode keeps its NoMatchingObjects skip.
+	// Absence scores a NotFound named object, and in either mode a resource API
+	// that is not installed (Required -> Fail, Optional -> Skipped), always
+	// tagged with the adapter.DetailAbsent marker. A list of an installed kind
+	// that matches nothing keeps its NoMatchingObjects skip.
 	Absence Posture
 	// ClusterScoped lists (or, in named mode, gets) without a namespace when true.
 	ClusterScoped bool
@@ -396,6 +397,16 @@ type ConditionCheck struct {
 	// defaults to OutcomeFail. An empty result set across all namespaces is
 	// always OutcomeSkipped.
 	Mismatch adapter.Outcome
+	// StatusOutcomes maps specific unexpected statuses to their outcome (e.g.
+	// Unknown -> Warn). A status that is neither ExpectedStatus nor a key here
+	// scores Mismatch. Built-in definitions only: the AddonDefinition API does
+	// not expose it.
+	StatusOutcomes map[string]adapter.Outcome
+	// WarnOnStaleGeneration scores a condition at ExpectedStatus as Warn when
+	// its observedGeneration is set and lower than metadata.generation: the
+	// controller has not evaluated the current spec. An unexpected status keeps
+	// its own outcome. Built-in definitions only, like StatusOutcomes.
+	WarnOnStaleGeneration bool
 }
 
 // FieldCheck scores a scalar field of listed custom resources against an

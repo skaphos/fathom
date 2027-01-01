@@ -169,6 +169,13 @@ declarative.ConditionCheck{
 }
 ```
 
+Two optional fields refine the scoring. `StatusOutcomes` gives specific
+unexpected statuses their own outcome, for example `"Unknown"` as a Warn; the
+rest keep `Mismatch`. `WarnOnStaleGeneration` turns a Pass into a Warn when the
+condition's `observedGeneration` is set and lower than `metadata.generation`.
+Both are for built-in adapters only; the `AddonDefinition` API does not have
+them.
+
 Check that the target kind actually carries top-level `status.conditions`
 before reaching for this — some kinds don't (`DNSEndpoint` has no conditions
 at all; `HTTPRoute` nests its conditions per-parent under `status.parents`),

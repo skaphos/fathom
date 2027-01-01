@@ -7,6 +7,7 @@ package declarative
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -32,8 +33,9 @@ import (
 // Details["skipReason"]="NoMatchingObjects". Named mode: a NotFound name ->
 // the effective Absence posture (Required default -> Fail) with the absent
 // marker. Either mode: a missing condition -> AbsentCondition (default Fail);
-// a status mismatch -> Mismatch (default Fail). Transport and invalid-selector
-// errors -> OutcomeError.
+// a status mismatch -> StatusOutcomes, else Mismatch (default Fail); an
+// expected status for an older generation -> Warn with WarnOnStaleGeneration.
+// Transport and invalid-selector errors -> OutcomeError.
 func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	started := time.Now()
 	absent := cc.AbsentCondition
@@ -225,27 +227,42 @@ func (cc ConditionCheck) scoreObject(ec EvalContext, obj *unstructured.Unstructu
 	}
 	details := map[string]string{"conditionType": cc.ConditionType}
 
-	status, found := conditionStatus(obj, cc.ConditionType)
+	condition, found := findCondition(obj, cc.ConditionType)
 	if !found {
 		return result(ec.Family, ref, absent,
 			fmt.Sprintf("%s condition %s is absent", cc.Kind, cc.ConditionType), details, started)
 	}
+	status, _, _ := unstructured.NestedString(condition, "status")
 	details["status"] = status
 	if status != cc.ExpectedStatus {
 		details["expectedStatus"] = cc.ExpectedStatus
-		return result(ec.Family, ref, mismatch,
+		outcome, ok := cc.StatusOutcomes[status]
+		if !ok {
+			outcome = mismatch
+		}
+		return result(ec.Family, ref, outcome,
 			fmt.Sprintf("%s condition %s is %q, want %q", cc.Kind, cc.ConditionType, status, cc.ExpectedStatus), details, started)
+	}
+	if cc.WarnOnStaleGeneration {
+		observed, set, _ := unstructured.NestedInt64(condition, "observedGeneration")
+		if generation := obj.GetGeneration(); set && observed < generation {
+			details["reason"] = "StaleObservedGeneration"
+			details["observedGeneration"] = strconv.FormatInt(observed, 10)
+			details["generation"] = strconv.FormatInt(generation, 10)
+			return result(ec.Family, ref, adapter.OutcomeWarn,
+				fmt.Sprintf("%s condition %s was reported for generation %d, but the object is at %d", cc.Kind, cc.ConditionType, observed, generation), details, started)
+		}
 	}
 	return result(ec.Family, ref, adapter.OutcomePass,
 		fmt.Sprintf("%s condition %s is %s", cc.Kind, cc.ConditionType, cc.ExpectedStatus), details, started)
 }
 
-// conditionStatus reads status.conditions[type==condType].status from an
+// findCondition returns the status.conditions entry of type condType from an
 // unstructured object. The second return is false when the condition is absent.
-func conditionStatus(obj *unstructured.Unstructured, condType string) (string, bool) {
+func findCondition(obj *unstructured.Unstructured, condType string) (map[string]any, bool) {
 	conditions, found, err := unstructured.NestedSlice(obj.Object, "status", "conditions")
 	if err != nil || !found {
-		return "", false
+		return nil, false
 	}
 	for _, raw := range conditions {
 		cond, ok := raw.(map[string]interface{})
@@ -256,8 +273,7 @@ func conditionStatus(obj *unstructured.Unstructured, condType string) (string, b
 		if ctype != condType {
 			continue
 		}
-		status, _, _ := unstructured.NestedString(cond, "status")
-		return status, true
+		return cond, true
 	}
-	return "", false
+	return nil, false
 }
