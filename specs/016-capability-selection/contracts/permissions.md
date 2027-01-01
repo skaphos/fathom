@@ -100,10 +100,16 @@ adapter uses; this table assumes it has landed.
   keeps `manager-role` and `manager-rolebinding`, so an upgrade narrows them in place.
   Each role is complete; shared permissions repeat. Namespaced permissions get a Role
   and RoleBinding.
-- In the chart, a role depends on `rbac.create` and on its own capability, and on nothing
-  else. Two core roles keep their own conditions, which match their only users: the
-  leader-election Role (`leaderElect`) and the metrics review role (secure metrics on). The
-  core's ServiceAccount Role has no condition of its own.
+- In the chart, every role depends on `rbac.create`, and besides that only on this:
+
+  | Role | Rendered when |
+  |---|---|
+  | `manager-dns-check`, `manager-node-certificate-check`, `manager-node-health-check` | that one capability is on. Each node check has its own copy of the shared rules, ConfigMap `delete` included, so neither depends on the other |
+  | `addon-<name>`, `addon-impersonator-<name>` | that one adapter is on |
+  | `addon-<name>-active`, `manager-active-probes-<name>` | **both** `active-probes` and that adapter are on |
+  | leader-election Role | `leaderElect` is on |
+  | metrics review role | secure metrics are served |
+  | `manager-role`, the core's ServiceAccount Role | always. This includes the runtime loading grants, whatever its switch and the adapters are set to |
 - One impersonation Role per adapter, `addon-impersonator-<name>`, always with exactly
   one `resourceNames` entry.
 - For `active-probes`, each of the four adapters gets a ClusterRole
