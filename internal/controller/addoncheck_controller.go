@@ -260,10 +260,11 @@ func (r *AddonCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// only while the elected session is admissible, which is what keeps
 		// runtime execution behind election, cache sync and the takeover grace.
 		if addonCheckDueForRun(&check, previousObservedGeneration, runNowDue, interval) {
+			// A due run-now token stays pending here: nothing has run yet, and the
+			// queue is in memory. The runner records the token with the verdict of
+			// the run that answers it, so a refused, failed or lost run leaves the
+			// request due.
 			r.enqueueRuntimeWork(log, &check)
-			if runNow != "" {
-				check.Status.LastRunTrigger = runNow
-			}
 		}
 	case adapterReady && policyValid && addonCheckDueForRun(&check, previousObservedGeneration, runNowDue, interval):
 		if err := r.runAddonCheck(ctx, log, &check, selectedAdapter); err != nil {
@@ -637,7 +638,7 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		return execution.Completed
 	}
 
-	attempt, err := r.Runtime.Run(ctx, &check)
+	attempt, err := r.Runtime.RunIf(ctx, &check, r.runtimeWorkDue)
 	if err != nil {
 		if errors.Is(err, errNotRuntimeAddonType) {
 			// The identity became a built-in (an upgrade registered it). The
@@ -646,6 +647,10 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		}
 		log.Error(err, "runtime AddonCheck execution failed")
 		return execution.Retry
+	}
+
+	if attempt.NotDue {
+		return execution.Completed
 	}
 
 	if attempt.Completed && attempt.Published {
@@ -672,6 +677,40 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 	}
 
 	return runtimeDisposition(attempt)
+}
+
+// runtimeWorkDue reports whether live, read uncached just before the run, still
+// wants one. Everything that makes a check due stays true until a run
+// completes, so a reconcile during a run queues a second wake that the first
+// run has already answered.
+//
+// Any new reason to enqueue a run must therefore be readable from status here.
+// Otherwise its wake is dropped.
+//
+// The reconciler stores the new observedGeneration when it queues the work, so
+// the generation is judged by the Ready condition instead: only a completed run
+// sets it True, at the generation it ran under, and a failed attempt sets it
+// False, which keeps that attempt's retry due.
+func (r *AddonCheckReconciler) runtimeWorkDue(ctx context.Context, live *fathomv1.AddonCheck) bool {
+	ready := apiMeta.FindStatusCondition(live.Status.Conditions, addonCheckConditionReady)
+	if ready == nil || ready.Status != metav1.ConditionTrue || ready.Reason != reasonRunCompleted ||
+		ready.ObservedGeneration != live.Generation {
+		return true
+	}
+	if live.Status.LastRunTime == nil || r.Runtime.now().Sub(live.Status.LastRunTime.Time) >= addonCheckInterval(live) {
+		return true
+	}
+	if _, due := runTriggerDue(live.Annotations, live.Status.LastRunTrigger); due {
+		return true
+	}
+	// A run whose verdict was published but whose history write failed is
+	// retried to repair that history.
+	evidence := live.Status.LastSuccessfulEvaluation
+	if evidence == nil {
+		return true
+	}
+	_, repair, err := r.backfillRuntimeTransition(ctx, live, evidence.Verdict)
+	return err != nil || repair
 }
 
 // runtimeDisposition maps a run that published no completed evidence onto the

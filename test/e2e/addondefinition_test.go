@@ -452,6 +452,8 @@ spec:
 			g.Expect(status.LatestAttemptOutcome).To(Equal(fathomv1.AddonCheckAttemptError))
 			g.Expect(status.LatestAttemptReason).To(Equal("Timeout"))
 			g.Expect(status.LastSuccessfulEvaluation).To(Equal(beforeTimeout))
+			g.Expect(status.LastRunTrigger).NotTo(Equal("fixture-timeout"),
+				"a timed-out attempt answered the request with the previous verdict")
 		}, 30*time.Second, time.Second).Should(Succeed())
 		remaining := time.Until(beforeTimeout.ObservedAt.Add(25*time.Second + time.Second))
 		if remaining > 0 {
@@ -486,6 +488,7 @@ spec:
 			g.Expect(status.LastSuccessfulEvaluation.ObservedAt.Time).
 				To(BeTemporally(">", beforeTimeout.ObservedAt.Time))
 			g.Expect(status.LastSuccessfulEvaluation.Verdict).To(Equal(fathomv1.AddonCheckEvidenceVerdictPass))
+			g.Expect(status.LastRunTrigger).To(Equal("fixture-timeout"))
 		}, 2*time.Minute, time.Second).Should(Succeed())
 		Expect(definitionE2EReportCount()).To(Equal(passReports))
 

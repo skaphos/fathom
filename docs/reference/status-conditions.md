@@ -78,6 +78,13 @@ regardless of `spec.interval`; when that run completes it records the value in
   verdict, so `status.lastRunTrigger == <value>` means "that run finished".
   `fathomctl run --wait` and automation should match on it rather than on
   `lastRunTime` moving.
+- A run answers only the value it saw when it started. A value written while a
+  run is in progress stays due and gets its own run.
+- An `AddonCheck` backed by a runtime `AddonDefinition` runs from a queue. The
+  value stays pending while the run is queued. It also stays pending when an
+  attempt fails or is refused: `status.latestAttemptReason` and `Ready=False`
+  say why, `lastResult` keeps the previous verdict, and the operator retries
+  with backoff. An operator restart does not lose the request.
 - A run with no annotation, or with the already-consumed value, never clears
   `status.lastRunTrigger`; re-applying a spent value does nothing, and
   removing the annotation after consumption is not itself a change (for

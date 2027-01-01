@@ -238,6 +238,11 @@ type RuntimeFence struct {
 	// run, so two runs of the same generation under different policies are not
 	// interchangeable evidence.
 	CheckPolicy string
+	// RunTrigger is the run-now token that was due when the run started, empty
+	// when none was. It is captured here because the run answers only requests
+	// made before it began; one written later stays due. Like Provenance it is
+	// outside the supersession comparison.
+	RunTrigger string
 	// Epoch is the leadership epoch observed when the run was admitted.
 	Epoch *fathomv1.DefinitionLeaderEpoch
 }
@@ -250,6 +255,9 @@ type RuntimeAttempt struct {
 	Evidence  adapter.Result
 	Completed bool
 	Published bool
+	// NotDue means the check no longer wanted this run when it was about to
+	// start, so nothing was evaluated or recorded. See RunIf.
+	NotDue bool
 	// publication is the exact status object accepted by the API server and
 	// the evidence it replaced. The report path must not reconstruct either
 	// from the manager cache, which can lag behind this publication.
@@ -332,9 +340,21 @@ type AddonCheckRuntimeRunner struct {
 // and the omission would look exactly like a healthy check that simply has not
 // run yet.
 func (r *AddonCheckRuntimeRunner) Run(ctx context.Context, check *fathomv1.AddonCheck) (RuntimeAttempt, error) {
-	attempt, err := r.execute(ctx, check)
+	return r.RunIf(ctx, check, nil)
+}
+
+// RunIf is Run for work that may no longer be wanted. due is asked once, with
+// the uncached check the pre-run fence read; when it declines, nothing is
+// evaluated or recorded and the attempt says NotDue. A nil due always runs.
+func (r *AddonCheckRuntimeRunner) RunIf(
+	ctx context.Context, check *fathomv1.AddonCheck, due func(context.Context, *fathomv1.AddonCheck) bool,
+) (RuntimeAttempt, error) {
+	attempt, err := r.execute(ctx, check, due)
 	if err != nil {
 		return attempt, err
+	}
+	if attempt.NotDue {
+		return attempt, nil
 	}
 	if attempt.Completed {
 		// A completed run has already been through publish, which is the only
@@ -352,7 +372,9 @@ func (r *AddonCheckRuntimeRunner) Run(ctx context.Context, check *fathomv1.Addon
 }
 
 // execute is the run itself: resolve, admit, fence, evaluate, fence, publish.
-func (r *AddonCheckRuntimeRunner) execute(ctx context.Context, check *fathomv1.AddonCheck) (RuntimeAttempt, error) {
+func (r *AddonCheckRuntimeRunner) execute(
+	ctx context.Context, check *fathomv1.AddonCheck, due func(context.Context, *fathomv1.AddonCheck) bool,
+) (RuntimeAttempt, error) {
 	if r == nil || r.Client == nil || r.Registry == nil || r.Session == nil || r.Clients == nil ||
 		r.OperatorNamespace == "" || r.ManagerServiceAccount == "" {
 		return RuntimeAttempt{}, errRuntimeRunnerUnwired
@@ -451,6 +473,9 @@ func (r *AddonCheckRuntimeRunner) execute(ctx context.Context, check *fathomv1.A
 		// nothing is written.
 		return r.discarded(budget, err), nil
 	}
+	if due != nil && !due(budget.Context(), fenced) {
+		return RuntimeAttempt{Fence: fence, NotDue: true}, nil
+	}
 	if policyErrs := validateAddonCheckPolicy(fenced, resolution.Adapter); len(policyErrs) > 0 {
 		return RuntimeAttempt{
 			Fence:           fence,
@@ -535,6 +560,11 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		}
 	}
 
+	runTrigger, due := runTriggerDue(fenced.Annotations, fenced.Status.LastRunTrigger)
+	if !due {
+		runTrigger = ""
+	}
+
 	return RuntimeFence{
 		DefinitionUID:         authority.Definition.UID,
 		DefinitionGeneration:  authority.Definition.Generation,
@@ -546,6 +576,7 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		CheckUID:              fenced.UID,
 		CheckGeneration:       fenced.Generation,
 		CheckPolicy:           addonCheckPolicyFingerprint(&fenced),
+		RunTrigger:            runTrigger,
 		Epoch:                 epoch,
 	}, &fenced, evaluator, nil
 }
@@ -872,6 +903,12 @@ func (r *AddonCheckRuntimeRunner) publish(
 	published.Status.LastRunTime = &metav1.Time{Time: now}
 	published.Status.LastResult = string(aggregate)
 	published.Status.LatestAttemptAt = &metav1.Time{Time: now}
+	// Recorded in the verdict's own write, so a matching lastRunTrigger means
+	// that run finished. The value comes from the pre-run fence, not from
+	// fenced, which may already carry a newer request this run did not answer.
+	if fence.RunTrigger != "" {
+		published.Status.LastRunTrigger = fence.RunTrigger
+	}
 
 	if verdict, ok := addonCheckCompletedVerdict(aggregate); ok {
 		published.Status.LatestAttemptOutcome = fathomv1.AddonCheckAttemptCompleted
@@ -953,6 +990,10 @@ func (r *AddonCheckRuntimeRunner) publish(
 // observedAt, revision and context are never read, let alone written, from
 // here — "Attempt Error still preserves previous completed evidence", and
 // "Failed attempts cannot renew the observation timestamp."
+//
+// LastRunTrigger is left alone for the same reason. LastResult still holds the
+// previous verdict, so consuming a request here would pass that off as its
+// answer. The request stays due and the pool's retry serves it.
 //
 // The compare-and-swap base is the object the caller handed in. A status write
 // that loses the swap is dropped rather than retried: something newer has
