@@ -280,6 +280,17 @@ func IsAbsent(details map[string]string) bool {
 	return details[DetailAbsent] == "true"
 }
 
+const (
+	// DetailStaleness is the [CheckResult.Details] key that says why the state a
+	// check read may be out of date. Like [DetailAbsent] it is its own key, so it
+	// cannot be mistaken for the Kubernetes condition reason in
+	// Details["reason"].
+	DetailStaleness = "staleness"
+	// StaleObservedGeneration is a [DetailStaleness] value: the condition's
+	// observedGeneration is lower than the object's metadata.generation.
+	StaleObservedGeneration = "StaleObservedGeneration"
+)
+
 // Version-gate [CheckResult.Details] keys and reasons (SKA-527). They mark the
 // synthetic version-gate check an adapter emits when it detects the installed
 // addon version and gates it against a supported semver range.

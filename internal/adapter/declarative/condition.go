@@ -246,7 +246,10 @@ func (cc ConditionCheck) scoreObject(ec EvalContext, obj *unstructured.Unstructu
 	if cc.WarnOnStaleGeneration {
 		observed, set, _ := unstructured.NestedInt64(condition, "observedGeneration")
 		if generation := obj.GetGeneration(); set && observed < generation {
-			details["reason"] = "StaleObservedGeneration"
+			details[adapter.DetailStaleness] = adapter.StaleObservedGeneration
+			if reason, _, _ := unstructured.NestedString(condition, "reason"); reason != "" {
+				details["reason"] = reason
+			}
 			details["observedGeneration"] = strconv.FormatInt(observed, 10)
 			details["generation"] = strconv.FormatInt(generation, 10)
 			return result(ec.Family, ref, adapter.OutcomeWarn,

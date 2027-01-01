@@ -172,7 +172,9 @@ declarative.ConditionCheck{
 Two optional fields refine the scoring. `StatusOutcomes` gives specific
 unexpected statuses their own outcome, for example `"Unknown"` as a Warn; the
 rest keep `Mismatch`. `WarnOnStaleGeneration` turns a Pass into a Warn when the
-condition's `observedGeneration` is set and lower than `metadata.generation`.
+condition's `observedGeneration` is set and lower than `metadata.generation`;
+the result carries `staleness=StaleObservedGeneration`, and `reason` stays the
+condition's own reason.
 Both are for built-in adapters only; the `AddonDefinition` API does not have
 them.
 

@@ -754,7 +754,7 @@ How `instance_health` scores a condition:
 | Condition | Result |
 | --- | --- |
 | `True` for the current generation | `Pass` |
-| `True`, but for an older generation (`reason=StaleObservedGeneration`) | `Warn`: the operator has not evaluated the latest spec |
+| `True`, but for an older generation (`details.staleness: StaleObservedGeneration`) | `Warn`: the operator has not evaluated the latest spec |
 | `Reconciled=False` | `Fail`: the last reconciliation returned an error |
 | `Available=False` | `Fail`: in at least one shard no pod is ready, or its StatefulSet is missing or being deleted |
 | `Available=Degraded` | `Warn`: some pods are not ready, as in any rolling update or node drain of a replicated instance |

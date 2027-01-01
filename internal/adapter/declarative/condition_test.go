@@ -174,13 +174,15 @@ func TestCondition_WarnOnStaleGeneration(t *testing.T) {
 		optIn    bool
 		status   string
 		observed any // nil leaves observedGeneration unset
+		reason   string
 		want     adapter.Outcome
 	}{
-		{"stale", true, "True", int64(2), adapter.OutcomeWarn},
-		{"current", true, "True", int64(3), adapter.OutcomePass},
-		{"not reported", true, "True", nil, adapter.OutcomePass},
-		{"stale failure stays a failure", true, "False", int64(2), adapter.OutcomeFail},
-		{"off by default", false, "True", int64(2), adapter.OutcomePass},
+		{"stale", true, "True", int64(2), "", adapter.OutcomeWarn},
+		{"stale with a condition reason", true, "True", int64(2), "NoSelectedResources", adapter.OutcomeWarn},
+		{"current", true, "True", int64(3), "", adapter.OutcomePass},
+		{"not reported", true, "True", nil, "", adapter.OutcomePass},
+		{"stale failure stays a failure", true, "False", int64(2), "", adapter.OutcomeFail},
+		{"off by default", false, "True", int64(2), "", adapter.OutcomePass},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := widgetCheck()
@@ -188,6 +190,9 @@ func TestCondition_WarnOnStaleGeneration(t *testing.T) {
 			condition := map[string]any{"type": "Ready", "status": tc.status}
 			if tc.observed != nil {
 				condition["observedGeneration"] = tc.observed
+			}
+			if tc.reason != "" {
+				condition["reason"] = tc.reason
 			}
 			obj := widget("default", "w", "", "")
 			obj.SetGeneration(3)
@@ -201,7 +206,10 @@ func TestCondition_WarnOnStaleGeneration(t *testing.T) {
 			if tc.want == adapter.OutcomeWarn {
 				checks := []adapter.CheckResult{got}
 				assertHasOutcome(t, checks, "Widget", "w", adapter.OutcomeWarn, "was reported for generation 2, but the object is at 3")
-				assertHasDetail(t, checks, "Widget", "w", "reason", "StaleObservedGeneration")
+				assertHasDetail(t, checks, "Widget", "w", "staleness", "StaleObservedGeneration")
+				if got := got.Details["reason"]; got != tc.reason {
+					t.Errorf("reason = %q, want the condition's own %q", got, tc.reason)
+				}
 				assertHasDetail(t, checks, "Widget", "w", "observedGeneration", "2")
 				assertHasDetail(t, checks, "Widget", "w", "generation", "3")
 			}
