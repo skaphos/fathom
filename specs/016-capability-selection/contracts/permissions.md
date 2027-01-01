@@ -19,7 +19,7 @@ Verbs: `c` create, `d` delete, `g` get, `l` list, `p` patch, `u` update, `w` wat
 
 | Resource | Verbs | Used by |
 |---|---|---|
-| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers; `HealthCheck` and retention watch the check kinds; reporting `CapabilityDisabled` |
+| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers. Also needed while a kind is off: `HealthCheck` and retention read and watch all four check kinds, and the reporter writes their `/status` |
 | `addondefinitions`, `addondefinitionbindings` | `g l w`; `/status` `g p u` | runtime addon loading |
 | `healthreports` | `c d g l p w` | checks, history, retention |
 | `namespaces` | `g` | retention |
@@ -53,6 +53,10 @@ A row disappears with the last enabled capability marked in it.
 `list` and `delete`, for the leftover-pod cleanup, and only while coredns, node-local-dns or
 kube-state-metrics is on. cert-manager starts no pods. The node markers also declare `get`
 on pods, but those controllers only list them.
+
+ConfigMap `delete` is what clusters that enforce owner-reference permissions require before
+the operator may adopt a report. It follows the node checks, not `leaderElect`: today the
+chart drops it when leader election is off, and adoption in the operator namespace then fails.
 
 ## Reader accounts
 
@@ -95,6 +99,10 @@ adapter uses; this table assumes it has landed.
   keeps `manager-role` and `manager-rolebinding`, so an upgrade narrows them in place.
   Each role is complete; shared permissions repeat. Namespaced permissions get a Role
   and RoleBinding.
+- In the chart, a role depends on `rbac.create` and on its own capability, and on nothing
+  else. Two core roles keep their own conditions, which match their only users: the
+  leader-election Role (`leaderElect`) and the metrics review role (secure metrics on). The
+  core's ServiceAccount Role has no condition of its own.
 - One impersonation Role per adapter, `addon-impersonator-<name>`, always with exactly
   one `resourceNames` entry.
 - For `active-probes`, each of the four adapters gets a ClusterRole

@@ -14,7 +14,8 @@ Read at `2de0fda`. "Tested" means tried in a throwaway directory for this spec.
   in the operator namespace, so the core needs only a Role there, with the cache limited
   to match when no node check is on.
 - **Misplaced**: ConfigMap `delete` sits in the leader-election Role and its chart copy,
-  but serves node reports.
+  but serves node reports. The chart renders it only with `leaderElect`, so an install with
+  node checks and no leader election lacks it. It moves to the node checks.
 - **Unused**: the node controllers declare pod `get` and only list.
 - **Mixed in adapters**: coredns, node-local-dns and kube-state-metrics `get` pods only
   through `probe.Launcher`, and kube-state-metrics reads its Service only in

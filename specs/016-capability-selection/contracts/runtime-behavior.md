@@ -10,8 +10,12 @@ SPDX-License-Identifier: MIT
 |---|---|
 | `dns-check` | the `DNSCheck` controller |
 | `dns-check`, and either `active-probes` or all of coredns, node-local-dns and kube-state-metrics | the leftover-pod cleanup |
-| a node check | that kind's controller. With both off, there is no cache for the kinds they manage, and the ServiceAccount cache covers the operator namespace only |
+| a node check | that kind's controller. With both off, also the caches for what the two controllers create: DaemonSets, Roles, RoleBindings, NetworkPolicies, ConfigMaps and admission policies. The ServiceAccount cache then covers the operator namespace only |
 | `addon-<name>` | the adapter is not registered |
+
+The checks themselves are **always** watched, for every kind and whatever is off.
+`HealthCheck` mirrors them, retention reacts to their deletion, and the reporter writes their
+status. The permissions for that are in the core.
 
 A small reporter replaces a disabled kind's controller. It only writes status and counts
 checks. The `AddonCheck` controller reports disabled adapters itself, before the

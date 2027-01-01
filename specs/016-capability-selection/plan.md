@@ -95,6 +95,8 @@ feature.
 | The enabled checks run on only the rendered roles, for each writing capability off alone and for the read-only example | envtest | 3 |
 | Envoy Gateway only: a verdict, **leader election** held, **report retention** prunes, another account cannot be impersonated | kind | 3 |
 | **`rbac.create=false`**: no role is rendered; with a copy of 0.7.x's roles the manager starts and checks run, with and without a selection | render test, envtest | 3 |
+| ConfigMap `delete` in the operator namespace: present with a node check on and `leaderElect=false`, absent with both node checks off and `leaderElect=true` | render test; envtest for the adoption | 2, 3 |
+| With all capabilities off, `HealthCheck`, retention and the reporter still work for all four check kinds | envtest | 3 |
 | **Custom name prefix and namespace**: kustomize prefix and Helm's `fullnameOverride`; impersonation targets the renamed accounts; names stay unique at Helm's 63-character limit | render tests | 2, 4 |
 | **0.7.x to a narrow selection in one step**: Helm removes the old objects; with `kubectl apply`, following the guide leaves none | kind, from the published 0.7.x | 3, 4 |
 | Node checks withdrawn in the right and the wrong order, in a namespace other than the operator's | kind | 3 |
@@ -122,5 +124,5 @@ feature.
 
 PR 2 starts after #436, whose restricted-install section it rewrites, and after #440, which is
 trimming the adapter verbs it splits. #432 is easier before PR 2. #430 and #431 concern the
-ConfigMap `delete`, whose effective grant PR 2 keeps. Spec 015's capability lands after PR 3,
+ConfigMap `delete`, which PR 2 ties to the node checks and otherwise keeps as it is. Spec 015's capability lands after PR 3,
 which brings the switch, and its kustomize component after PR 4.

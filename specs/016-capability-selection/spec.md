@@ -222,7 +222,8 @@ existing e2e suite.
 - **FR-012**: Metrics MUST show which capabilities are on, and how many existing checks
   cannot do what they were asked to because of each disabled one.
 - **FR-013**: With no selection, permissions, controllers and results MUST equal those
-  of the previous release.
+  of the previous release. One exception: a Helm install with `leaderElect=false` gains
+  `delete` on ConfigMaps in the operator namespace, which its node checks were missing.
 
 **Install methods**
 
