@@ -27,6 +27,7 @@ rules:
   - addon-kured
   - addon-metrics-server
   - addon-node-local-dns
+  - addon-prometheus-operator
   - addon-vpa
   resources:
   - serviceaccounts

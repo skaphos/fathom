@@ -35,15 +35,15 @@ is served by exactly one registered adapter. The reconciler just looks the
 adapter up by `addonType`, and the registry rejects two adapters that claim the
 same type — a declarative `Engine` and a Go adapter can't both answer for one
 add-on. Whether that single adapter is a declarative `Engine` or a Go type is
-your call. Of the sixteen built-ins, **CoreDNS** (DNS-resolution probe pod),
+your call. Of the seventeen built-ins, **CoreDNS** (DNS-resolution probe pod),
 **NodeLocal DNSCache** (`node-local-dns`; per-node coverage + a probe pod
 pinned to the cache's resolver), **kube-state-metrics** (metrics-scrape probe
 pod), and **cert-manager** (admission dry-run `create`) are Go;
 **External Secrets**,
 **Cilium**, **external-dns**, **metrics-server**, **Envoy Gateway**, **Istio**,
-**KEDA**, **VPA**, **descheduler**, **kured**, **Argo CD**, and
-**azure-workload-identity** are declarative. Default to
-Path A and only reach for Go when a check genuinely can't be a
+**KEDA**, **VPA**, **descheduler**, **kured**, **Argo CD**,
+**azure-workload-identity**, and **Prometheus Operator** are declarative.
+Default to Path A and only reach for Go when a check genuinely can't be a
 read-and-compare.
 
 ---

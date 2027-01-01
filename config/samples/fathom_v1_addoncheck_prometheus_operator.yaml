@@ -1,0 +1,31 @@
+apiVersion: fathom.skaphos.io/v1
+kind: AddonCheck
+metadata:
+  labels:
+    app.kubernetes.io/name: fathom
+    app.kubernetes.io/managed-by: kustomize
+  name: prometheus-operator-sample
+spec:
+  addonType: prometheus-operator
+  interval: 5m
+  timeout: 30s
+  policy:
+    system_health:
+      enabled: true
+      namespaces:
+        - monitoring
+      thresholds:
+        # These names match a kube-prometheus-stack Helm release called
+        # "kube-prometheus-stack". Other release names change both.
+        # For kube-prometheus and the upstream bundle, drop deploymentName (the
+        # default is "prometheus-operator"). The bundle also installs into the
+        # "default" namespace, so list that above instead of "monitoring".
+        # A wrong deploymentName is a Fail. A wrong webhookConfigurationName is
+        # only Skipped, because the webhook is optional.
+        deploymentName: "kube-prometheus-stack-operator"
+        webhookConfigurationName: "kube-prometheus-stack-admission"
+        restartWarnCount: "3"
+    crd_health:
+      enabled: true
+    instance_health:
+      enabled: true

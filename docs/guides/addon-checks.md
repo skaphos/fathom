@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 An `AddonCheck` validates one platform add-on. It picks a built-in **adapter**
 with `spec.addonType` and enables one or more **check families** under
-`spec.policy`. This guide is the working reference for the sixteen built-in
+`spec.policy`. This guide is the working reference for the seventeen built-in
 adapters, their families, and the threshold knobs you'll actually set.
 
 New to the model? Start with [Concepts](concepts.md) and
@@ -21,7 +21,7 @@ metadata:
   name: <name>
   namespace: <where you keep your checks, e.g. fathom-system>
 spec:
-  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity>
+  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity | prometheus-operator>
   interval: 5m          # periodic adapter run cadence; defaults to 5m
   timeout: 30s          # per-run bound; defaults to 30s
   historyLimit: 10      # HealthReports kept per check (min 1)
@@ -145,6 +145,7 @@ runs.
 | [`kured`](#kured) | `system_health`, `reboot_state` | kured DaemonSet, and whether the reboot lock is wedged or a node has waited too long for a reboot |
 | [`argocd`](#argocd) | `system_health`, `sync_health` | Argo CD control-plane workloads and CRDs, and every Application's sync/health state |
 | [`azure-workload-identity`](#azure-workload-identity) | `system_health`, `webhook_wiring`, `projection_sanity` | Azure Workload Identity webhook Deployment, its mutating-admission wiring, and whether opted-in pods actually carry the injected federated-token projection |
+| [`prometheus-operator`](#prometheus-operator) | `system_health`, `crd_health`, `instance_health` | The Prometheus Operator, its optional admission webhook, its CRDs, and the state of every Prometheus, Alertmanager, PrometheusAgent, and ThanosRuler |
 
 ### cert-manager
 
@@ -680,6 +681,125 @@ created *without* their federated identity and nothing else in the cluster
 ever flags them. Everything here is read-only against the Kubernetes API;
 whether the projected token actually exchanges for an Entra ID credential is
 a cloud-side concern the adapter deliberately does not claim to verify.
+
+### prometheus-operator
+
+```yaml
+spec:
+  addonType: prometheus-operator
+  policy:
+    system_health:
+      enabled: true
+      namespaces:
+        - monitoring
+      thresholds:
+        # Names for a kube-prometheus-stack release called "kube-prometheus-stack".
+        deploymentName: "kube-prometheus-stack-operator"
+        webhookConfigurationName: "kube-prometheus-stack-admission"
+        restartWarnCount: "3"
+    crd_health:
+      enabled: true
+    instance_health:
+      enabled: true
+```
+
+| Family | Checks | Key thresholds |
+| --- | --- | --- |
+| `system_health` | The operator Deployment (`prometheus-operator` in `monitoring` by default) and its pods. When present: the standalone webhook Deployment and its pods, and a populated `caBundle` in the validating and mutating webhook configurations. | `deploymentName`, `webhookDeploymentName`, `webhookConfigurationName`, `restartWarnCount` |
+| `crd_health` | The `ServiceMonitor`, `PodMonitor`, and `Probe` CRDs are Established. `Prometheus`, `PrometheusAgent`, `Alertmanager`, `AlertmanagerConfig`, `ThanosRuler`, `PrometheusRule`, and `ScrapeConfig` are checked when installed and `Skipped` when not. | — |
+| `instance_health` | Every `Prometheus`, `Alertmanager`, `PrometheusAgent`, and `ThanosRuler` (all namespaces unless `namespaces` narrows the scan) reports `Reconciled=True` and `Available=True`. | — |
+
+**Set the names for your install.** The default Deployment name fits the upstream
+bundle and kube-prometheus; the bundle installs into `default`, so set
+`namespaces` for it. kube-prometheus-stack builds its names from the Helm
+release. A release called `prometheus`, for example, gets
+`prometheus-kube-prometheus-operator` and `prometheus-kube-prometheus-admission`.
+A wrong `deploymentName` is a `Fail`.
+
+**The webhook is optional**, so a wrong webhook name is only `Skipped`: Fathom
+cannot tell it from a webhook that is not installed. Check the report after you
+set one.
+
+- `webhookConfigurationName` (default `kube-prometheus-stack-admission`) is used
+  for both the validating and the mutating configuration, which
+  kube-prometheus-stack names alike. The upstream examples use three names:
+  `prometheus-operator-rulesvalidation`, `prometheus-operator-rulesmutation`, and
+  `prometheus-operator-alertmanager-config-validation`. One check covers one of
+  them; add another `AddonCheck` with only `system_health` enabled for each of
+  the others.
+- `webhookDeploymentName` (default `prometheus-operator-admission-webhook`, the
+  upstream name) is for a webhook that runs apart from the operator. With
+  `admissionWebhooks.deployment.enabled`, kube-prometheus-stack names it after
+  the operator Deployment plus `-webhook`.
+
+**CRDs follow the operator.** It runs only the controllers whose kind is
+installed, so an agent-only install or one without Alertmanager is not a `Fail`.
+The cost is that a CRD you need but lost is `Skipped` too. Look for the `Skipped`
+CRD entry in the report, or for a rise in `status.absent`. The count is rarely
+zero: a normal kube-prometheus-stack install already has 1, for the standalone
+webhook Deployment it does not use.
+
+Two of these CRDs matter more than `Skipped` suggests:
+
+- If you run Prometheus, a `Skipped` `PrometheusRule` CRD is a real fault: the
+  operator cannot start that controller. The same goes for ThanosRuler.
+- If you run Alertmanager, a `Skipped` `AlertmanagerConfig` CRD is a real fault
+  for the same reason.
+
+`instance_health` may not show either one, because conditions written before the
+CRD was lost still `Pass`.
+
+How `instance_health` scores a condition:
+
+| Condition | Result |
+| --- | --- |
+| `True` for the current generation | `Pass` |
+| `True`, but for an older generation (`reason=StaleObservedGeneration`) | `Warn`: the operator has not evaluated the latest spec |
+| `Reconciled=False` | `Fail`: the last reconciliation returned an error |
+| `Available=False` | `Fail`: in at least one shard no pod is ready, or its StatefulSet is missing or being deleted |
+| `Available=Degraded` | `Warn`: some pods are not ready, as in any rolling update or node drain of a replicated instance |
+| Either is `Unknown` | `Warn`: normal after an operator restart, until the first sync |
+| The condition is missing | `Warn`: the operator has not processed the object, does not watch its namespace, or is too old to report it (before 0.65 for some kinds) |
+
+The observed status is in the report entry's `details.status`. A kind with no
+objects, or whose API is not installed, is `Skipped`.
+
+**Single-replica instances report `Fail` while their pod is replaced**, until the
+new pod is ready, because nothing is serving in that time.
+
+To tolerate a few broken instances in a large fleet, set
+[`failRatio`](#ratio-rollups-tolerating-isolated-failures) on `instance_health`.
+Each instance counts twice, once per condition, so one unavailable instance out
+of ten is 1 of 20 checks, or 5%.
+
+Limits to know about:
+
+- **Paused resources are not flagged.** The operator reports `Reconciled=True`
+  for a resource with `spec.paused: true` but does not apply its spec changes.
+  `Available` still reflects the running pods.
+- **`PrometheusAgent` in DaemonSet mode** (an upstream feature gate) reports
+  `Available=False` in operator v0.96.0, because the operator only looks for
+  StatefulSets. Put a label of your choice on those agents and exclude it:
+
+  ```yaml
+  instance_health:
+    enabled: true
+    labelSelector:
+      matchExpressions:
+        - key: example.com/daemonset-agent
+          operator: DoesNotExist
+  ```
+
+  The selector filters all four kinds, not only agents.
+- **No detected version.** kube-prometheus-stack labels the Deployment with the
+  chart version, so Fathom leaves `status.detectedVersion` empty rather than
+  report the wrong number.
+
+This adapter reads only the Kubernetes API. It does not query Prometheus, and it
+cannot read the Secrets these resources refer to. It is separate from the
+[`kube-state-metrics`](#kube-state-metrics) adapter and from the chart's
+`ServiceMonitor` and `PrometheusRule` options, which expose
+[Fathom's own metrics](monitoring.md).
 
 ## Probe image
 

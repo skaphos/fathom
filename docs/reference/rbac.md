@@ -185,6 +185,18 @@ ServiceAccount: `fathom-addon-node-local-dns` (namespace `fathom-system`)
 | core | nodes | list | List Nodes for per-node gap detection: naming the schedulable nodes that lack a ready cache pod, not just a count mismatch. list only — node names are not known in advance; only node metadata and spec.unschedulable are read. |
 | core | pods | create, delete | WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check, its resolver pinned to the node-local cache's listen address, to measure resolution through the cache from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe the node-local DNS data path. The Pod is deleted as soon as it completes — no update, no long-lived workload. |
 
+## prometheus-operator
+
+ServiceAccount: `fathom-addon-prometheus-operator` (namespace `fathom-system`)
+
+| API group | Resources | Verbs | Justification (why this, and why not less) |
+| --- | --- | --- | --- |
+| apps | deployments | get | Get the Prometheus Operator Deployment and the optional standalone webhook Deployment by name to score readiness. get only — the names and namespace are policy-overridable but each resolves to a single named Get; read-only. |
+| core | pods | list | List the operator and webhook Pods by label selector for restart counts and readiness behind their Deployments. list (not get) because Pod names are dynamic; read-only. |
+| admissionregistration.k8s.io | validatingwebhookconfigurations, mutatingwebhookconfigurations | get | Get the operator's ValidatingWebhookConfiguration and MutatingWebhookConfiguration by name to verify each caBundle is populated. get only — one named configuration of each kind, never a list. resourceNames would break the webhookConfigurationName override; read-only. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get each monitoring.coreos.com CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched by name, never listed; read-only. |
+| monitoring.coreos.com | prometheuses, alertmanagers, prometheusagents, thanosrulers | list | List the four kinds the operator runs as workloads to score their Reconciled and Available conditions. list only — instance names and namespaces are not known in advance. RBAC cannot limit a read to status, so the response carries each spec; the adapter reads only status.conditions. Deliberately excludes the Secrets those specs reference and the configuration kinds (ServiceMonitor, PodMonitor, Probe, ScrapeConfig, PrometheusRule, AlertmanagerConfig); read-only. |
+
 ## vpa
 
 ServiceAccount: `fathom-addon-vpa` (namespace `fathom-system`)

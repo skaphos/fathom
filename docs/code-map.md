@@ -146,10 +146,11 @@ The public, importable contract (see
 - `certmanager/`, `coredns/`, `nodelocaldns/`, `kubestatemetrics/`, and
   declarative definitions for `external-secrets`, `cilium`, `external-dns`,
   `metrics-server`, `envoy-gateway`, `istio`, `keda`, `vpa`, `descheduler`,
-  `kured`, `argocd`, and `azure-workload-identity` — built-in adapters. Each
-  exposes or is wrapped by `New()` and implements the contract; families are
-  listed in [architecture.md](architecture.md#built-in-adapters). The CoreDNS
-  and node-local-dns (`dns_resolution`) and kube-state-metrics
+  `kured`, `argocd`, `azure-workload-identity`, and `prometheus-operator` —
+  built-in adapters. Each exposes or is wrapped by `New()` and implements the
+  contract; families are listed in
+  [architecture.md](architecture.md#built-in-adapters). The CoreDNS and
+  node-local-dns (`dns_resolution`) and kube-state-metrics
   (`metrics_endpoint`) adapters are the ones that launch probe pods; each owns
   a `resolveProbeImage`.
 - `crdutil/` — shared helper for adapters that verify an add-on's CRDs are

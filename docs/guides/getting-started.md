@@ -26,7 +26,7 @@ this guide top-to-bottom and pick up the model as you go.
   standard in v3.8 and later).
 - At least one add-on Fathom can check. This guide uses
   [cert-manager](https://cert-manager.io/); the same shape applies to the
-  other fifteen built-in adapters (see [Add-on checks](addon-checks.md)).
+  other sixteen built-in adapters (see [Add-on checks](addon-checks.md)).
 - Permission to install CRDs and a cluster-scoped operator (typically
   cluster-admin for the install step).
 
@@ -262,7 +262,7 @@ AddonCheck ──runs──▶ status + HealthReport (history)
 
 - **[Concepts](concepts.md)** — the full mental model: the resource kinds,
   what drives work vs. aggregates, and result severity.
-- **[Add-on checks](addon-checks.md)** — all sixteen built-in adapters,
+- **[Add-on checks](addon-checks.md)** — all seventeen built-in adapters,
   their families, and the threshold knobs.
 - **[Node certificate checks](node-certificate-checks.md)** — *(newer kind;
   see its Availability note)* scan on-disk X.509 certificates on every node and

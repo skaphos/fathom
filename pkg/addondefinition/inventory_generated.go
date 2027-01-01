@@ -25,6 +25,7 @@ func BuiltinNames() []string {
 		"kured",
 		"metrics-server",
 		"node-local-dns",
+		"prometheus-operator",
 		"vpa",
 	}
 }

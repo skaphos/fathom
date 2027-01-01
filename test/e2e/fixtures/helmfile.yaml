@@ -396,3 +396,69 @@ releases:
         # Single-node kind cluster: one replica (chart default is 2) keeps the
         # PDB satisfiable and the footprint small.
         replicaCount: 1
+
+  # kube-prometheus-stack, trimmed to the operator, its admission webhook, one
+  # Prometheus and one Alertmanager. The instances are real, so Fathom's
+  # instance_health family asserts Reconciled and Available on live objects;
+  # no ThanosRuler or PrometheusAgent is created, which covers the
+  # empty-list Skipped contract.
+  #
+  # Names keep the chart defaults for this release name, so the sample also
+  # exercises the deploymentName and webhookConfigurationName overrides. The
+  # bundled exporters are off: kube-state-metrics has its own release above,
+  # and the control-plane scrape Services would land in kube-system.
+  - name: kube-prometheus-stack
+    namespace: monitoring
+    labels:
+      addon: prometheus-operator
+    chart: prometheus-community/kube-prometheus-stack
+    # Ships prometheus-operator v0.96.0, the version whose condition semantics
+    # the adapter documents.
+    version: 97.3.1
+    needs:
+      - kube-system/cilium
+    createNamespace: true
+    wait: true
+    timeout: 600
+    values:
+      - defaultRules:
+          create: false
+        grafana:
+          enabled: false
+        kubeStateMetrics:
+          enabled: false
+        nodeExporter:
+          enabled: false
+        kubeApiServer:
+          enabled: false
+        kubelet:
+          enabled: false
+        kubeControllerManager:
+          enabled: false
+        coreDns:
+          enabled: false
+        kubeEtcd:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeProxy:
+          enabled: false
+        prometheusOperator:
+          kubeletService:
+            enabled: false
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+        prometheus:
+          prometheusSpec:
+            resources:
+              requests:
+                cpu: 10m
+                memory: 128Mi
+        alertmanager:
+          alertmanagerSpec:
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi

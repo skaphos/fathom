@@ -80,6 +80,13 @@ func TestE2EShardPlannerClassifiesPaths(t *testing.T) {
 		// Anchors on either side of the DNSCheck rows.
 		{path: "test/e2e/externaldns_test.go", want: "external-dns"},
 		{path: "test/e2e/coredns_test.go", want: "core"},
+		// The Prometheus Operator adapter is not the kube-state-metrics adapter,
+		// nor the chart's own ServiceMonitor and PrometheusRule support.
+		{path: "internal/adapter/declarative/prometheusoperator.go", want: "prometheus-operator"},
+		{path: "test/e2e/prometheusoperator_test.go", want: "prometheus-operator"},
+		{path: "config/samples/fathom_v1_addoncheck_prometheus_operator.yaml", want: "prometheus-operator"},
+		{path: "internal/adapter/kubestatemetrics/adapter.go", want: "kube-state-metrics"},
+		{path: "config/components/prometheus-rule/prometheusrule.yaml", want: "all"},
 		{path: "docs/guides/dns-checks.md", want: ""},
 		{path: "scripts/e2e-shards.sh", want: "all"},
 		// The fathomctl lifecycle shard owns its spec and fixtures; the verbs

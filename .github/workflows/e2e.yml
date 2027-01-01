@@ -171,7 +171,7 @@ jobs:
           # Controller + addon pod logs (current and, where present, previous).
           # Opt-in addon namespaces are listed unconditionally: on shards where
           # they don't exist the pod loop simply finds nothing.
-          for ns in fathom-system cert-manager external-secrets kube-system external-dns envoy-gateway-system istio-system; do
+          for ns in fathom-system cert-manager external-secrets kube-system external-dns envoy-gateway-system istio-system monitoring; do
             mkdir -p "$out/logs/$ns"
             for pod in $(kubectl get pods -n "$ns" -o name 2>/dev/null); do
               name=$(basename "$pod")
