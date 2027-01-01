@@ -62,16 +62,18 @@ func operatorCreatedLists() []client.ObjectList {
 
 // operatorCreatedObjects lists every object the operator created: labelled
 // objects in any namespace (check namespaces and kube-system probe Pods),
-// the shared admission policy and binding, and the leader-election Lease.
-func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) ([]client.Object, error) {
-	var objs []client.Object
+// the shared admission policy and binding, and the leader-election Lease. It
+// also names the kinds this cluster does not serve, which can hold nothing:
+// uninstall must work on clusters older than Fathom supports, and Kubernetes
+// before 1.30 has no v1 admission policies.
+func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) (objs []client.Object, unserved []string, err error) {
 	for _, list := range operatorCreatedLists() {
 		if err := c.List(ctx, list, client.MatchingLabels{nodecert.LabelManagedBy: nodecert.ManagedByValue}); err != nil {
-			return nil, fmt.Errorf("list %T: %w", list, err)
+			return nil, nil, fmt.Errorf("list %T: %w", list, err)
 		}
 		items, err := meta.ExtractList(list)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, item := range items {
 			objs = append(objs, item.(client.Object))
@@ -90,11 +92,13 @@ func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) (
 		case err == nil:
 			objs = append(objs, obj)
 		case apierrors.IsNotFound(err):
+		case meta.IsNoMatchError(err):
+			unserved = append(unserved, kindOf(obj))
 		default:
-			return nil, fmt.Errorf("get %T %s: %w", obj, obj.GetName(), err)
+			return nil, nil, fmt.Errorf("get %T %s: %w", obj, obj.GetName(), err)
 		}
 	}
-	return objs, nil
+	return objs, unserved, nil
 }
 
 // leaderElectionID is the release's configured Lease name.
@@ -110,13 +114,14 @@ func leaderElectionID(in *install) string {
 // deleteOperatorCreated removes every operator-created object and waits,
 // bounded by timeout, until they are gone (FR-030). It runs after the
 // release is uninstalled and its manager has stopped (waitManagerGone), so
-// nothing recreates them.
-func deleteOperatorCreated(ctx context.Context, f *factory, c client.Client, in *install, timeout time.Duration) (int, error) {
-	objs, err := operatorCreatedObjects(ctx, c, in)
+// nothing recreates them. It returns how many it removed and the kinds the
+// cluster does not serve.
+func deleteOperatorCreated(ctx context.Context, f *factory, c client.Client, in *install, timeout time.Duration) (int, []string, error) {
+	objs, unserved, err := operatorCreatedObjects(ctx, c, in)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return len(objs), deleteAndWait(ctx, f, c, objs, timeout)
+	return len(objs), unserved, deleteAndWait(ctx, f, c, objs, timeout)
 }
 
 // waitManagerGone waits, bounded by timeout, until the release's manager
@@ -186,12 +191,17 @@ func deleteAndWait(ctx context.Context, f *factory, c client.Client, objs []clie
 	return err
 }
 
-func describeObject(obj client.Object) string {
-	kind := obj.GetObjectKind().GroupVersionKind().Kind
-	if kind == "" {
-		kind = strings.TrimPrefix(fmt.Sprintf("%T", obj), "*")
-		kind = kind[strings.LastIndex(kind, ".")+1:]
+// kindOf is obj's kind, from its Go type when a typed client left it empty.
+func kindOf(obj client.Object) string {
+	if kind := obj.GetObjectKind().GroupVersionKind().Kind; kind != "" {
+		return kind
 	}
+	kind := fmt.Sprintf("%T", obj)
+	return kind[strings.LastIndex(kind, ".")+1:]
+}
+
+func describeObject(obj client.Object) string {
+	kind := kindOf(obj)
 	if obj.GetNamespace() == "" {
 		return kind + " " + obj.GetName()
 	}

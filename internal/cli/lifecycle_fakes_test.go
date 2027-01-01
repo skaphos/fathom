@@ -322,6 +322,8 @@ type lifecycleEnv struct {
 	listForbidden map[string]bool
 	// listNoMatch lists list kinds a stale REST mapping does not resolve.
 	listNoMatch map[string]bool
+	// getNoMatch lists kinds the cluster does not serve, for reads by name.
+	getNoMatch map[string]bool
 	// alpha serves unstructured lists at fathom.skaphos.io/v1alpha1 by list
 	// kind, the way a 0.6.x cluster answers a v1 CLI's inventory (the fake
 	// client's scheme no longer knows those kinds).
@@ -344,7 +346,7 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &lifecycleEnv{log: &eventLog{}, denied: map[string]bool{}, listForbidden: map[string]bool{}, listNoMatch: map[string]bool{}, alpha: map[string][]unstructured.Unstructured{}}
+	env := &lifecycleEnv{log: &eventLog{}, denied: map[string]bool{}, listForbidden: map[string]bool{}, listNoMatch: map[string]bool{}, getNoMatch: map[string]bool{}, alpha: map[string][]unstructured.Unstructured{}}
 	logWrite := func(op string, obj client.Object) {
 		kind := fmt.Sprintf("%T", obj)
 		kind = kind[strings.LastIndex(kind, ".")+1:]
@@ -358,6 +360,12 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 	env.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).
 		WithStatusSubresource(&fathomv1.HealthCheck{}).
 		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if gvk, err := apiutil.GVKForObject(obj, c.Scheme()); err == nil && env.getNoMatch[gvk.Kind] {
+					return &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
 			List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 				if gvk, err := apiutil.GVKForObject(list, c.Scheme()); err == nil && gvk.Group == "fathom.skaphos.io" {
 					env.fathomLists = append(env.fathomLists, gvk.Version+"/"+gvk.Kind)

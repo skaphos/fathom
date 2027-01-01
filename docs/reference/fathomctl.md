@@ -501,7 +501,8 @@ operator-created objects left behind instead of reporting nothing to remove:
   node-agent DaemonSets, Pods (including unowned probe Pods in `kube-system`),
   ServiceAccounts, Roles, RoleBindings, NetworkPolicies and ConfigMaps;
 - the cluster-scoped ValidatingAdmissionPolicy and ValidatingAdmissionPolicyBinding
-  `fathom-node-report-authenticity`;
+  `fathom-node-report-authenticity` (skipped, and reported as such, where the
+  cluster does not serve those kinds, as before Kubernetes 1.30);
 - the leader-election Lease in the release namespace (the release's
   `leaderElectionID` value, default `2d3dbc4f.skaphos.io`).
 
