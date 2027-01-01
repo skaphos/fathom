@@ -104,9 +104,11 @@ type AddonDefinitionReconciler struct {
 // The reconciler never writes a definition or binding spec, never creates a
 // grant, never issues a SubjectAccessReview and never reads a Lease: an
 // administrator grants authority out of band and this controller only observes
-// it. The binding grants are declared on the binding reconciler.
+// it. Bindings and their reader ServiceAccounts are watched and read.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 
 // Reconcile is bounded and idempotent: one definition read, one service-account
 // read, three indexed binding lists, at most one bounded compilation and one

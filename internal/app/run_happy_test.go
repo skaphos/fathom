@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -28,6 +29,10 @@ var envtestCfg *rest.Config
 // adapterName, disableHTTP2, NewRootCommand wiring) don't touch envtestCfg
 // and pay nothing for this setup beyond TestMain's startup cost.
 func TestMain(m *testing.M) {
+	// controller-runtime accepts one global logger per process, and the first
+	// Run would otherwise claim it for whatever writer its test chose.
+	ctrl.SetLogger(zap.New())
+
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
