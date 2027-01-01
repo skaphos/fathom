@@ -118,7 +118,7 @@ the viper key by the rule above.
 > package and are **not** routed through viper — they have no env var or config
 > key. See the `Zap` field comment in `options.go`.
 
-> The `--webhook-cert-*` flags are deprecated and ignored. See
+> The `--webhook-cert-*` flags were removed in 1.0.0. See
 > [Webhook options removal](../../RELEASE.md#webhook-options-removal).
 
 ## Validation
