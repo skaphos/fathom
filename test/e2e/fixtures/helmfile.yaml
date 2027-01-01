@@ -176,7 +176,7 @@ releases:
     labels:
       addon: kube-state-metrics
     chart: prometheus-community/kube-state-metrics
-    version: 9.0.0
+    version: 9.2.0
     needs:
       - kube-system/cilium
     wait: true
