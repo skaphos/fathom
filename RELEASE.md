@@ -8,7 +8,7 @@ node-agent, bundle, and catalog images plus the Helm chart to GHCR.
 ## Prerequisites
 
 - Push access to `main`.
-- The `skaphos-release-bot` GitHub App must be installed with `RELEASE_BOT_APP_ID`
+- The `skaphos-release-bot` GitHub App must be installed with `RELEASE_BOT_CLIENT_ID`
   (repo/org variable) and `RELEASE_BOT_PRIVATE_KEY` (secret) configured. The
   Release Please workflow mints a short-lived app token from these to open the
   release PR and push the release tag. This is not optional: a tag pushed by the
@@ -40,7 +40,9 @@ Release Please maintains the release PR from commits merged to `main`.
 
 When Release Please detects releasable commits, it opens or updates a release
 PR. Review the changelog and version bump, then merge when correct. Merging
-creates the `vX.Y.Z` tag.
+creates the `vX.Y.Z` tag. Do not edit the release PR title when merging: the
+release workflow accepts only the exact `chore(main): release X.Y.Z` subject, so
+an edited title means the release is not published.
 
 ### Upgrade-path upkeep
 
@@ -72,45 +74,71 @@ the unreleased entry carries the version being cut.
 
 Tag creation triggers `.github/workflows/release.yml`, which:
 
-1. Builds and pushes the operator image (`fathom-operator:vX.Y.Z`) to GHCR as a
+1. Runs `scripts/check-release-commit.sh` and stops, before anything is built,
+   pushed or signed, unless the tagged commit is a release commit on `main` (see
+   [Who can trigger a release](#who-can-trigger-a-release)).
+2. Builds and pushes the operator image (`fathom-operator:vX.Y.Z`) to GHCR as a
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-2. Builds and pushes the probe image (`fathom-probe:vX.Y.Z`) to GHCR as a
+3. Builds and pushes the probe image (`fathom-probe:vX.Y.Z`) to GHCR as a
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-3. Builds and pushes the node-agent image (`fathom-node-agent:vX.Y.Z`) to GHCR
+4. Builds and pushes the node-agent image (`fathom-node-agent:vX.Y.Z`) to GHCR
    as a multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-4. Generates `dist/install.yaml` from `config/default`.
-5. Builds and pushes the OLM bundle image.
-6. Builds and pushes the OLM catalog image (via `opm`).
-7. Packages and pushes the Helm chart to `oci://ghcr.io/skaphos/charts`.
-8. Cross-compiles the `fathomctl` CLI for `linux`, `darwin`, and `windows` on
+5. Generates `dist/install.yaml` from `config/default`.
+6. Builds and pushes the OLM bundle image.
+7. Builds and pushes the OLM catalog image (via `opm`).
+8. Packages and pushes the Helm chart to `oci://ghcr.io/skaphos/charts`.
+9. Cross-compiles the `fathomctl` CLI for `linux`, `darwin`, and `windows` on
    `amd64` and `arm64` (`scripts/fathomctl-dist.sh` via the `fathomctl-dist`
    task) into one archive per platform plus
    `fathomctl_X.Y.Z_checksums.txt`. The CLI is a client tool and ships as
    archives only; it is never published as a container image. The "Build
    fathomctl release archives" step passes the digests of the operator, probe
-   and node-agent images pushed in steps 1–3 as `FATHOM_OPERATOR_DIGEST`,
+   and node-agent images pushed in steps 2–4 as `FATHOM_OPERATOR_DIGEST`,
    `FATHOM_PROBE_DIGEST` and `FATHOM_NODE_AGENT_DIGEST`; the script rejects a
    value that is not a `sha256:` digest, and rejects one or two digests (all
    three or none, so a release never ships tag-pinned by accident), and links all three into the binary,
    so `fathomctl install` and `upgrade` deploy this release's images by
    digest. A binary built without them is a development build that installs
    by tag.
-9. Signs every published image and the chart with keyless cosign signatures and
+10. Generates one SPDX SBOM per platform for the operator, probe, and
+   node-agent images (six in all) with `scripts/generate-sboms.sh`, each from
+   the platform's immutable manifest digest. Attests each SBOM to the platform
+   digest it describes (`actions/attest`) and pushes that attestation to GHCR
+   next to the image. Both happen before the images are signed, so an SBOM
+   failure leaves no signed image.
+11. Signs every published image and the chart with keyless cosign signatures and
    records SLSA build provenance (`actions/attest-build-provenance`) for the
    operator image, probe image, node-agent image, OLM bundle, OLM catalog, and
    Helm chart. Signs the `fathomctl` checksums file with `cosign sign-blob`
    (bundle `fathomctl_X.Y.Z_checksums.txt.sigstore.json`) and records build
-   provenance for every `fathomctl` archive.
-10. Generates SPDX SBOMs for the operator, probe, and node-agent images.
-11. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
+   provenance for every `fathomctl` archive, `install.yaml`, and the SBOM
+   files.
+12. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
    `fathomctl` archives, checksums, and signature bundle attached, plus
    auto-generated release notes.
-12. In a follow-up `verify-public` job, runs `scripts/check-ghcr-public.sh`
+13. In a follow-up `verify-public` job, runs `scripts/check-ghcr-public.sh`
    against `fathom-operator`, `fathom-probe`, `fathom-node-agent`,
    `charts/fathom-operator`, `fathom-operator-bundle`, and
    `fathom-operator-catalog` and fails the release if any of them cannot be
    pulled anonymously (see
    [First publish of a new GHCR package](#first-publish-of-a-new-ghcr-package)).
+
+### Who can trigger a release
+
+The repository's tag ruleset controls who can create release tags. A
+repository admin must keep it active, targeting **all tags**, with **Restrict
+creations**, **Restrict updates** and **Restrict deletions** enabled
+(**Settings → Rules → Rulesets**). Keep its bypass list to the
+`skaphos-release-bot` GitHub App and the administrators who need it.
+
+`scripts/check-release-commit.sh` then checks the tag itself. The commit must
+be on `main`, carry the release PR's `chore(main): release X.Y.Z` subject, and
+change `.release-please-manifest.json` to the tag's version. This catches
+mistaken tags; the ruleset matters as well because a tag-triggered workflow
+runs from the tagged commit.
+
+Releases are cut from `main` only. Backport releases from other branches are
+not supported: the check rejects them.
 
 ## 5. Verify the Release
 
@@ -129,7 +157,10 @@ Tag creation triggers `.github/workflows/release.yml`, which:
   and `linux/arm64` (`docker buildx imagetools inspect …`).
 - Confirm `ghcr.io/skaphos/fathom-node-agent:vX.Y.Z` advertises both
   `linux/amd64` and `linux/arm64` (`docker buildx imagetools inspect …`).
-- Confirm the GitHub Release exists with `install.yaml` attached.
+- Confirm the GitHub Release exists with `install.yaml` and six
+  `*_linux_<arch>.spdx.json` SBOMs attached, and that the SBOM attestations
+  verify for both platforms of each runtime image (see
+  [Verify the SBOM](#verify-the-sbom)).
 - Confirm the six `fathomctl_X.Y.Z_<os>_<arch>` archives,
   `fathomctl_X.Y.Z_checksums.txt`, and its `.sigstore.json` bundle are
   attached, and that a downloaded binary reports `vX.Y.Z` from
@@ -189,24 +220,29 @@ gates every package the workflow publishes today, including the OLM bundle
 Every published artifact — the operator image, probe image, node-agent image,
 OLM bundle, OLM catalog, and the Helm chart — is signed with [cosign] keyless
 signatures and carries SLSA build provenance generated by
-`actions/attest-build-provenance`. SPDX SBOMs for the operator, probe, and
-node-agent images are attached to the GitHub
-Release. There are no long-lived signing keys: the signing identity is the
-release workflow's GitHub OIDC token, bound to this repository and the
-`Release` workflow (`.github/workflows/release.yml`).
+`actions/attest-build-provenance`. The operator, probe, and node-agent images
+also carry a signed SPDX SBOM attestation per platform; the same SBOM files are
+attached to the GitHub Release. There are no long-lived signing keys: the
+signing identity is the release workflow's GitHub OIDC token, bound to this
+repository and the `Release` workflow (`.github/workflows/release.yml`).
+
+The commands below check that exact identity, including the release tag.
+`install.yaml` and the SBOM files on the GitHub Release carry build provenance
+after 0.7.0.
 
 Pick the artifact to check. Prefer the immutable digest in production; the tag
 is shown here for brevity:
 
 ```bash
-IMAGE=ghcr.io/skaphos/fathom-operator:vX.Y.Z
+VERSION=X.Y.Z
+IMAGE="ghcr.io/skaphos/fathom-operator:v${VERSION}"
 ```
 
 ### Verify the cosign signature
 
 ```bash
 cosign verify \
-  --certificate-identity-regexp '^https://github.com/skaphos/fathom/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity "https://github.com/skaphos/fathom/.github/workflows/release.yml@refs/tags/v${VERSION}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "${IMAGE}"
 ```
@@ -217,11 +253,15 @@ The same command verifies `fathom-probe`, `fathom-node-agent`,
 
 ### Verify build provenance
 
-Provenance is pushed to the registry alongside each artifact, so the GitHub CLI
-verifies it directly against the registry:
+Provenance is recorded with GitHub and pushed to the registry alongside each
+artifact. The GitHub CLI looks it up through GitHub; add `--bundle-from-oci` to
+read the registry's copy instead:
 
 ```bash
-gh attestation verify "oci://${IMAGE}" --owner skaphos
+gh attestation verify "oci://${IMAGE}" \
+  --repo skaphos/fathom \
+  --signer-workflow skaphos/fathom/.github/workflows/release.yml \
+  --source-ref "refs/tags/v${VERSION}"
 ```
 
 Or with cosign, matching the SLSA v1 predicate type:
@@ -229,7 +269,7 @@ Or with cosign, matching the SLSA v1 predicate type:
 ```bash
 cosign verify-attestation \
   --type 'https://slsa.dev/provenance/v1' \
-  --certificate-identity-regexp '^https://github.com/skaphos/fathom/' \
+  --certificate-identity "https://github.com/skaphos/fathom/.github/workflows/release.yml@refs/tags/v${VERSION}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "${IMAGE}"
 ```
@@ -246,13 +286,16 @@ gh release download "v${VERSION}" --repo skaphos/fathom --pattern 'fathomctl_*'
 
 cosign verify-blob \
   --bundle "fathomctl_${VERSION}_checksums.txt.sigstore.json" \
-  --certificate-identity-regexp '^https://github.com/skaphos/fathom/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity "https://github.com/skaphos/fathom/.github/workflows/release.yml@refs/tags/v${VERSION}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "fathomctl_${VERSION}_checksums.txt"
 
 sha256sum --check --ignore-missing "fathomctl_${VERSION}_checksums.txt"
 
-gh attestation verify "fathomctl_${VERSION}_linux_amd64.tar.gz" --repo skaphos/fathom
+gh attestation verify "fathomctl_${VERSION}_linux_amd64.tar.gz" \
+  --repo skaphos/fathom \
+  --signer-workflow skaphos/fathom/.github/workflows/release.yml \
+  --source-ref "refs/tags/v${VERSION}"
 ```
 
 Then extract and confirm the binary reports the release version:
@@ -262,19 +305,82 @@ tar -xzf "fathomctl_${VERSION}_linux_amd64.tar.gz"
 "fathomctl_${VERSION}_linux_amd64/fathomctl" version --client   # prints vX.Y.Z
 ```
 
-### Inspect the SBOM
+### Verify install.yaml
 
-Download the SPDX SBOMs attached to the GitHub Release:
+Releases after 0.7.0 record build provenance for `install.yaml`. Verify the
+file before applying it:
 
 ```bash
-gh release download "vX.Y.Z" --repo skaphos/fathom --pattern '*.spdx.json'
+gh release download "v${VERSION}" --repo skaphos/fathom --pattern install.yaml
+
+gh attestation verify install.yaml \
+  --repo skaphos/fathom \
+  --signer-workflow skaphos/fathom/.github/workflows/release.yml \
+  --source-ref "refs/tags/v${VERSION}" &&
+  kubectl apply -f install.yaml
 ```
 
-You can also regenerate an SBOM from the published image with [syft] and
-compare:
+This covers the manifest, not the images it names. It references the operator
+image by tag, so verify that image separately as shown above.
+
+### Verify the SBOM
+
+Releases after 0.7.0 attach a signed SBOM to the operator, probe, and
+node-agent images. `fathom-operator:vX.Y.Z` and the digest it resolves to are a
+multi-arch **index**; an SBOM describes the contents of one platform's image.
+So each SBOM is attested to its **platform manifest digest**, and looking one
+up on the index digest finds nothing. Verify the index signature as above, then
+take the platform digest from that index:
 
 ```bash
-syft "${IMAGE}" -o spdx-json
+REPO=ghcr.io/skaphos/fathom-operator
+ARCH=amd64   # or arm64
+PLATFORM_DIGEST=$(docker buildx imagetools inspect --raw "${IMAGE}" |
+  jq -r --arg arch "${ARCH}" \
+    '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest')
+
+gh attestation verify "oci://${REPO}@${PLATFORM_DIGEST}" \
+  --repo skaphos/fathom \
+  --signer-workflow skaphos/fathom/.github/workflows/release.yml \
+  --source-ref "refs/tags/v${VERSION}" \
+  --predicate-type https://spdx.dev/Document/v2.3
+```
+
+Add `--format json --jq '.[0].verificationResult.statement.predicate'` to print
+the verified SBOM itself. Or with cosign, which reads the attestation from the
+registry rather than the GitHub API:
+
+```bash
+cosign tree "${REPO}@${PLATFORM_DIGEST}"   # lists what is attached
+cosign verify-attestation \
+  --type https://spdx.dev/Document/v2.3 \
+  --certificate-identity "https://github.com/skaphos/fathom/.github/workflows/release.yml@refs/tags/v${VERSION}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "${REPO}@${PLATFORM_DIGEST}"
+```
+
+The attestation proves that the release workflow produced this SBOM for this
+image. The SBOM lists what Syft detected in it, which is not a proof of
+completeness. The OLM bundle, the OLM catalog, and the Helm chart have no SBOM.
+
+The same files are on the GitHub Release, named
+`<image>-X.Y.Z_linux_<arch>.spdx.json`. Each has build provenance, so a
+downloaded file verifies with the same `gh attestation verify` command as
+`install.yaml`:
+
+```bash
+gh release download "v${VERSION}" --repo skaphos/fathom --pattern '*.spdx.json'
+```
+
+The file names changed after 0.7.0. Up to and including 0.7.0 there is one file
+per image, `fathom-operator-X.Y.Z.spdx.json`, `fathom-probe-X.Y.Z.spdx.json` and
+`fathom-node-agent-X.Y.Z.spdx.json`. Those cover `linux/amd64` only and have no
+attestation.
+
+You can also regenerate an SBOM with [syft] and compare:
+
+```bash
+syft "registry:${REPO}@${PLATFORM_DIGEST}" -o spdx-json
 ```
 
 [cosign]: https://github.com/sigstore/cosign
@@ -454,11 +560,21 @@ either path.
 
 ## Rollback / Fix Forward
 
-- If the release workflow fails after the tag lands, fix the workflow and
-  re-run. Images are idempotent by tag; rerunning is safe.
+- If the release workflow fails after the tag lands for a transient reason, use
+  **Re-run failed jobs**. If the `release` job itself failed partway, this
+  rebuilds it and replaces any images it had already pushed. Do not use
+  **Re-run all jobs** once the `release` job has published: it builds again and
+  points the published tags at new digests.
+- A re-run uses the workflow from the tagged commit, so a fix merged to `main`
+  afterwards does not reach it. Cut a patch release instead. Moving the tag to
+  the fix fails the release-commit check.
+- If the release PR merged but no tag appeared, re-run the Release Please
+  workflow run for that release commit. It tags the commit the run belongs to,
+  and skips tagging if the tag already exists.
 - If Release Please generated the wrong version or notes, fix the underlying
   commits and let it regenerate the next release PR.
-- Manual tag creation should be reserved for emergency recovery only.
+- Manual tag creation should be reserved for emergency recovery only. Tag the
+  release commit itself; the check rejects any other.
 
 ## Default Deployment Topology
 
