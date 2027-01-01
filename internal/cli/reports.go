@@ -238,7 +238,7 @@ func reportChange(newer, older *fathomv1.HealthReport) string {
 // checkKeyDetails are the details that tell apart results sharing a family and
 // target. Each names what was checked, never what was found, so a key does not
 // move when a result changes. An evaluator that can emit several results for one
-// target must put what distinguishes them here.
+// target must put what distinguishes them here, and set it on every outcome.
 var checkKeyDetails = []string{
 	"type", "path", // NodeHealthCheck items; NodeCertificateCheck files
 	"source",                 // certificates inside one kubeconfig

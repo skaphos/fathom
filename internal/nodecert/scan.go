@@ -72,6 +72,12 @@ func Scan(opts ScanOptions) []CertResult {
 }
 
 func scanPath(p string, th Thresholds, now time.Time) []CertResult {
+	// The source of a result about the whole file, the same whether the file
+	// cannot be reached here or cannot be read by its scanner.
+	source := "file"
+	if isKubeconfigFile(p) {
+		source = "kubeconfig"
+	}
 	info, err := os.Stat(p)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -83,9 +89,9 @@ func scanPath(p string, th Thresholds, now time.Time) []CertResult {
 			// The parent directory is not searchable by the non-root agent, so
 			// we cannot even stat the path. That is a permission verdict, not a
 			// certificate error: Skipped, consistent with scanDir/scanCertFile.
-			return []CertResult{skippedResult(p, "file", permissionDeniedSummary)}
+			return []CertResult{skippedResult(p, source, permissionDeniedSummary)}
 		}
-		return []CertResult{errorResult(p, "file", fmt.Sprintf("cannot stat path: %v", err))}
+		return []CertResult{errorResult(p, source, fmt.Sprintf("cannot stat path: %v", err))}
 	}
 	if info.IsDir() {
 		return scanDir(p, th, now)
@@ -93,7 +99,7 @@ func scanPath(p string, th Thresholds, now time.Time) []CertResult {
 	if isKubeconfigFile(p) {
 		return scanKubeconfig(p, th, now)
 	}
-	return scanCertFile(p, "file", th, now)
+	return scanCertFile(p, source, th, now)
 }
 
 func scanDir(root string, th Thresholds, now time.Time) []CertResult {

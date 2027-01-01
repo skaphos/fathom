@@ -106,6 +106,9 @@ func TestHeadroomStatfsFailures(t *testing.T) {
 			if got.PercentFree != nil {
 				t.Fatal("a failed measurement must not carry a percentage")
 			}
+			if got.Type != item.Type || got.Path != item.Path {
+				t.Fatalf("result identity = %s/%s, want %s/%s", got.Type, got.Path, item.Type, item.Path)
+			}
 		})
 	}
 
@@ -173,6 +176,25 @@ func TestKubeletHealthz(t *testing.T) {
 			t.Fatalf("got %s %q", got.Outcome, got.Summary)
 		}
 	})
+}
+
+// Every outcome names the check it came from and no path, so report history can
+// follow one check across its results.
+func TestKubeletHealthzIdentityIsStable(t *testing.T) {
+	t.Parallel()
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer srv.Close()
+	results := []CheckResult{kubeletHealthz(context.Background(), srv.Client(), srv.URL, time.Second)}
+	status = http.StatusInternalServerError
+	results = append(results,
+		kubeletHealthz(context.Background(), srv.Client(), srv.URL, time.Second),
+		kubeletHealthz(context.Background(), srv.Client(), "http://\x7f", time.Second))
+	for i, want := range []Outcome{OutcomePass, OutcomeFail, OutcomeError} {
+		if got := results[i]; got.Outcome != want || got.Type != TypeKubeletHealthz || got.Path != "" {
+			t.Errorf("got %s from %s/%q, want %s from %s with no path", got.Outcome, got.Type, got.Path, want, TypeKubeletHealthz)
+		}
+	}
 }
 
 func TestContainerRuntime(t *testing.T) {

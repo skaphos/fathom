@@ -245,6 +245,71 @@ func TestScanPermissionDeniedIsSkippedNotError(t *testing.T) {
 	}
 }
 
+// Report history tells the certificates of one path apart by Source, so a result
+// about the same certificate, or about a whole file, must keep its Source
+// whatever the outcome.
+func TestScanSourceIsStableAcrossOutcomes(t *testing.T) {
+	th := Thresholds{WarnDays: 30, CriticalDays: 7}
+	cert := func(days int) []byte {
+		return makeCertPEM(t, "x", fixedNow.Add(time.Duration(days)*24*time.Hour), nil)
+	}
+	kubeconfig := func(data string) []byte {
+		return []byte("users:\n- name: admin\n  user:\n    client-certificate-data: " + data + "\n")
+	}
+	encoded := func(days int) []byte { return kubeconfig(base64.StdEncoding.EncodeToString(cert(days))) }
+
+	for _, tc := range []struct {
+		name, file, source string
+		content            map[Outcome][]byte
+	}{
+		{"certificate file", "a.crt", "file", map[Outcome][]byte{
+			OutcomePass: cert(90), OutcomeWarn: cert(20), OutcomeFail: cert(3), OutcomeError: []byte("junk")}},
+		{"kubeconfig entry", "admin.conf", "kubeconfig:client:admin", map[Outcome][]byte{
+			OutcomePass: encoded(90), OutcomeWarn: encoded(20), OutcomeFail: encoded(3), OutcomeError: kubeconfig("'%%%'")}},
+	} {
+		for outcome, content := range tc.content {
+			p := writeFile(t, t.TempDir(), tc.file, content)
+			got := Scan(ScanOptions{Paths: []string{p}, Thresholds: th, Now: fixedNow})
+			if len(got) != 1 || got[0].Outcome != outcome || got[0].Source != tc.source || got[0].Path != p {
+				t.Errorf("%s: got %+v, want one %s from %s", tc.name, got, outcome, tc.source)
+			}
+		}
+	}
+
+	t.Run("whole kubeconfig", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root cannot exercise permission-denied")
+		}
+		dir := t.TempDir()
+		p := writeFile(t, dir, "locked/admin.conf", encoded(90))
+		assertSource := func(name string, want Outcome) {
+			t.Helper()
+			got := Scan(ScanOptions{Paths: []string{p}, Thresholds: th, Now: fixedNow})
+			if len(got) != 1 || got[0].Outcome != want || got[0].Source != "kubeconfig" {
+				t.Errorf("%s: got %+v, want one %s from kubeconfig", name, got, want)
+			}
+		}
+		if err := os.Chmod(p, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		assertSource("file not readable", OutcomeSkipped)
+		parent := filepath.Dir(p)
+		if err := os.Chmod(parent, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+		assertSource("parent not searchable", OutcomeSkipped)
+		_ = os.Chmod(parent, 0o755)
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("a: ["), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		assertSource("not YAML", OutcomeError)
+	})
+}
+
 // TestIsUnreadable pins the operator-side classification of permission-denied
 // results (#334), including the summary an older agent wrote, so an all-Skipped
 // roll-up during an upgrade is still explained correctly.
