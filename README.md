@@ -125,7 +125,8 @@ Full documentation lives in [`docs/`](docs/README.md).
 - [RBAC reference](docs/reference/rbac.md) — generated least-privilege adapter
   permission matrix.
 - [Operator RBAC](docs/reference/operator-rbac.md) — per-rule justification of
-  the operator's own ClusterRole and the namespace-scoping analysis.
+  the operator's own ClusterRole, the namespace-scoping analysis, and the
+  trust boundary.
 - [Network policies](docs/reference/network-policies.md) — operator, node-agent,
   and probe-pod NetworkPolicy posture, and the `metrics: enabled` label
   contract.

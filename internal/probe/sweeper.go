@@ -37,7 +37,7 @@ const (
 )
 
 // The Sweeper needs to list candidate probe pods cluster-wide (probes run in
-// the checked workload's namespace, or wherever the probeNamespace threshold
+// the check's own namespace by default, or wherever the probeNamespace threshold
 // points) and delete the orphans. The label scoping below cannot be expressed
 // in RBAC, so the grant is list+delete on all pods cluster-wide. Note that
 // `list` returns full Pod objects — spec and status, not just metadata — so

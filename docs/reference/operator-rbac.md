@@ -14,10 +14,11 @@ widened, or removed without updating the table below, so this page cannot
 silently drift from the manifest.
 
 The operator ServiceAccount is `fathom-controller-manager` (namespace
-`fathom-system`). It deliberately holds **no read access to addon workloads and
-no Secret access of any kind**: addon checks run through per-addon impersonated
-ServiceAccounts (see [Addon adapter RBAC](rbac.md)), so each addon's blast
-radius is its own declared rules, not the operator's.
+`fathom-system`). It deliberately holds **no addon-specific read rule and no
+Secret rule**: addon checks run through per-addon impersonated ServiceAccounts
+(see [Addon adapter RBAC](rbac.md)), so an adapter's requests are limited to its
+own declared rules. These rules do not limit what someone holding the operator's
+token can reach. See [Trust boundary](#trust-boundary).
 
 ## Why these grants are cluster-scoped
 
@@ -43,10 +44,10 @@ rule in `config/rbac/role.yaml`.
 | API group | Resources | Verbs | Justification (why this, and why not less) |
 | --- | --- | --- | --- |
 | core | configmaps, serviceaccounts | create, get, list, update, watch | ConfigMaps: node-agents publish one report ConfigMap per node in the check's namespace; the controller lists and watches them **by Fathom labels only** to roll reports up into a HealthReport, and updates them to stamp the owner reference that garbage-collects them with the check. On clusters running the `OwnerReferencesPermissionEnforcement` admission plugin (OpenShift does), that stamp also needs `delete` on the ConfigMap. This rule deliberately does not grant it, because cluster-wide it would let the operator delete any ConfigMap in any namespace; the namespaced `leader-election-role` grants it in the operator namespace only. In every other namespace those clusters refuse the adoption: the failure is non-fatal and logged at V(1), the verdict is unaffected, and the report ConfigMap is not garbage-collected with its check. The Helm chart renders that Role only when `leaderElect` is true, so with `leaderElect=false` those clusters refuse adoption in the operator namespace as well. The operator never creates a report ConfigMap itself, but `create` is required by RBAC escalation prevention because it creates each check's Role granting the agent `create`, `get`, and `update`; the API server requires a grantor to hold every verb it confers. ServiceAccounts: the per-check node-agent ServiceAccount is created/converged via CreateOrUpdate (owner-referenced; deletion rides garbage collection), and AddonCheck reconciliation lists the static per-addon impersonation ServiceAccounts by label. No `patch`, no `delete` on either kind in this rule; the shared informer only caches objects labeled `fathom.skaphos.io/managed-by=fathom`, so foreign ConfigMaps are never cached or read in practice. ConfigMaps are not Secrets — the operator holds no Secret grant anywhere. |
-| core | pods | create, delete, get, list | Two distinct consumers. **The leader-elected probe sweeper** (ADR-0003, #163) lists pods cluster-wide by the reserved probe labels and deletes only pods that also match the probe pod shape (single `probe` container); `list` cannot be namespaced because probes follow the addon under check. **`DNSCheck` resolution** (#266) needs `create` and `get`: a `DNSCheck` resolves from its own namespace so that a check author's reach is exactly their existing reach and the namespace's own NetworkPolicy governs the query — running it from the operator's namespace would let the author borrow that namespace's egress posture. The operator must therefore place a pod in a namespace it does not own, and `get` is required because the launcher polls the pod it created. **Why nothing narrower:** the grant cannot be namespaced — a `DNSCheck` may be created in any namespace and the set is unknown when this manifest is rendered. Distributing narrower Roles would require provisioning and binding access in every unknown target namespace while preserving equivalent lifecycle cleanup. The AddonCheck impersonation pattern does not transfer either: it needs a ServiceAccount in the target namespace, which the operator would also have to create. This cost is **inherited, not introduced**: the planned reachability checks (#181, #208) require the identical grant with neither endpoint in the operator's namespace; DNSCheck is the first consumer, not the reason. Adapter probe pods are unchanged and still created by the impersonated per-addon ServiceAccounts, never by the operator. **Not granted:** no `watch` (the launcher polls, and a cluster-wide Pod watch would expose far more than placement requires — it is also why the manager's informer cache carries no Pod, see #164), no `update`/`patch`, and none of the `pods/exec`, `pods/log`, or `pods/portforward` subresources. |
+| core | pods | create, delete, get, list | Two distinct consumers. **The leader-elected probe sweeper** (ADR-0003, #163) lists pods cluster-wide by the reserved probe labels and deletes only pods that also match the probe pod shape (single `probe` container); `list` cannot be namespaced because probes run in the check's own namespace by default, and a check can be in any namespace. **`DNSCheck` resolution** (#266) needs `create` and `get`: a `DNSCheck` resolves from its own namespace so that a check author's reach is exactly their existing reach and the namespace's own NetworkPolicy governs the query — running it from the operator's namespace would let the author borrow that namespace's egress posture. The operator must therefore place a pod in a namespace it does not own, and `get` is required because the launcher polls the pod it created. **Why nothing narrower:** the grant cannot be namespaced — a `DNSCheck` may be created in any namespace and the set is unknown when this manifest is rendered. Distributing narrower Roles would require provisioning and binding access in every unknown target namespace while preserving equivalent lifecycle cleanup. The AddonCheck impersonation pattern does not transfer either: it needs a ServiceAccount in the target namespace, which the operator would also have to create. This cost is **inherited, not introduced**: the planned reachability checks (#181, #208) require the identical grant with neither endpoint in the operator's namespace; DNSCheck is the first consumer, not the reason. Adapter probe pods are unchanged and still created by the impersonated per-addon ServiceAccounts, never by the operator. **Not granted:** no `watch` (the launcher polls, and a cluster-wide Pod watch would expose far more than placement requires — it is also why the manager's informer cache carries no Pod, see #164), no `update`/`patch`, and none of the `pods/exec`, `pods/log`, or `pods/portforward` subresources. |
 | core | namespaces, nodes | get | **Namespaces:** the HealthReport retention sweep (ADR-0010) reads one Namespace by name, through an uncached reader, only when a namespace it sweeps holds no reports, to learn whether the namespace is gone; only then does it drop that namespace's `fathom_healthreports_pruned_total` series, which would otherwise accumulate for every namespace ever pruned. No `list` and no `watch`: the operator never enumerates namespaces and keeps no Namespace informer. **Nodes:** `NodeHealthCheck` `NodeCondition` items (#206) grade a node's own status conditions (Ready, MemoryPressure, DiskPressure, PIDPressure, …), which live only on the cluster-scoped Node object. The operator reads **one node at a time, by name, through an uncached reader**, and only the nodes its agent pods are actually scheduled on — so the read surface is exactly the fleet a check already covers. **Why not less:** the condition values exist nowhere else, and the node-agent must not carry a Node grant of its own (it runs on every node with a ServiceAccount token; a per-agent read would be a cluster-wide read from the least-trusted process). **Why not more:** no `list` and no `watch` — the operator never enumerates nodes and never starts a Node informer, so a compromised operator token gains no fleet reconnaissance through this grant (compare the deliberate refusal of a node read for `NodeCertificateCheck` coverage, which uses agent pods instead). A `Forbidden` read produces `Ready=False / EvaluationFailed` and `CoverageComplete=Unknown / EvaluationFailed`; the last complete verdict remains frozen until evaluation succeeds. |
 | core, events.k8s.io | events | create, patch | The Kubernetes Events contract (#154): check-result transitions and operational failures are recorded as Events on the check resources. `patch` is how the recorder folds repeats into an EventSeries instead of minting a new object per occurrence. Both API groups are required because the events.k8s.io recorder resolves through either depending on cluster version (#243). |
-| admissionregistration.k8s.io | validatingadmissionpolicies, validatingadmissionpolicybindings | create, get, list, update, watch | The report-authenticity policy (#155): a cluster-scoped CEL policy requires the exact ServiceAccount derived from each report's immutable source kind/name labels and binds the report's node annotation to that writer's ServiceAccount-token node claim. A different principal cannot impersonate a check, and a compromised node cannot forge or suppress another node's verdict. Created at runtime (not shipped statically) so kustomize namePrefix and OLM transforms cannot rename the policy out from under its binding. Creating a VAP confers no privilege of its own, so this does not trip the RBAC escalation check. No `delete`: the policy is a stable singleton that stays correct across check churn. |
+| admissionregistration.k8s.io | validatingadmissionpolicies, validatingadmissionpolicybindings | create, get, list, update, watch | The report-authenticity policy (#155): a cluster-scoped CEL policy requires the exact ServiceAccount derived from each report's immutable source kind/name labels and binds the report's node annotation to that writer's ServiceAccount-token node claim. A principal that cannot obtain that ServiceAccount's token cannot impersonate a check, and a compromised node cannot forge or suppress another node's verdict. Created at runtime (not shipped statically) so kustomize namePrefix and OLM transforms cannot rename the policy out from under its binding. Creating a VAP confers no privilege of its own, so this does not trip the RBAC escalation check. No `delete`: the policy is a stable singleton that stays correct across check churn. |
 | apps | daemonsets | create, delete, get, list, update, watch | The per-check node-agent DaemonSet is provisioned and converged at runtime in the check's namespace. `delete` is used exactly once: when the agent's report-authenticity policy or RBAC cannot be provisioned for a generation, the existing DaemonSet is revoked (`revokeNodeCertAgent`) so no agent runs without those guarantees, while RBAC and reports stay in place. `watch` (via Owns) repairs drift and deletion; no `patch` — all writes are CreateOrUpdate. The informer cache is label-scoped to `fathom.skaphos.io/managed-by=fathom`, so only Fathom's own DaemonSets are cached. |
 | fathom.skaphos.io | addonchecks, addondefinitionbindings, addondefinitions, clusterhealths, dnschecks, healthchecks, nodecertificatechecks, nodehealthchecks | get, list, watch | The operator's own primary resources. The reconcilers read these objects and write only their `/status` subresource (granted separately below); they never create, update, patch, or delete the objects themselves (checks and ClusterHealths are authored by users/GitOps, not materialized by the operator). Owner references are written on the dependents, not on the check, and no finalizer is set, so no metadata write is needed either. Read-only access plus the status grant is the full set the controllers exercise. **AddonDefinitions and AddonDefinitionBindings** (runtime addon definitions, default-off) are read-only here by design and that is the security property, not an implementation detail: a binding is the administrator's authorization that a definition may borrow a dedicated ServiceAccount, so the operator must never be able to author or amend one. Deliberately **no `create`/`update`/`patch`/`delete` on either kind** — the operator cannot enable a disabled binding, retarget it at another identity, or widen its namespace scope, which is what keeps `enabled=false` a decision only a human or GitOps can reverse. The binding is namespaced to the operator namespace and only that namespace carries authority, so the cluster-wide `list`/`watch` is wider than strictly required; it comes from the shared controller-gen marker rather than from a read the code performs, and the reconciler refuses any binding outside the configured operator namespace. AddonDefinition is cluster-scoped and genuinely requires the ClusterRole. **Not granted:** no Lease access is added for this feature — the drain path's Lease read is namespaced and rides the existing leader-election Role — and no SubjectAccessReview grant, because `requestedReads` is a bounded manifest and diagnostic, never an effective-permission oracle. |
 | fathom.skaphos.io | dnschecks/finalizers, nodecertificatechecks/finalizers, nodehealthchecks/finalizers | update | These three kinds are controller owners of objects the operator creates: probe pods for DNSCheck; the node-agent ServiceAccount, Role, RoleBinding, NetworkPolicy and DaemonSet for the two node-scoped kinds, which also own the report ConfigMaps the operator adopts. Each owner reference sets `blockOwnerDeletion: true`, and on clusters running the `OwnerReferencesPermissionEnforcement` admission plugin (OpenShift does) the API server refuses to create such a dependent unless the writer may `update` the owner's `/finalizers`. Fathom sets no finalizer of its own. **Why not less:** dropping the grant would leave these checks unable to provision anything on those clusters. **Why not more:** AddonCheck, HealthCheck and ClusterHealth own nothing (HealthReports carry no owner reference, ADR-0010), so they have no such grant. The plugin has a second check, which this rule does not satisfy: changing the owner references of an **existing** object also needs `delete` on that object. Report adoption is such a write; see the ConfigMap row above for where it is refused. |
@@ -69,11 +70,10 @@ DaemonSet, and NetworkPolicy grants exist for `NodeCertificateCheck` and
 created in `check.Namespace` so they are garbage-collected with the check and
 so multiple teams can own their own checks. Scoping those grants to
 `fathom-system` would make every check outside `fathom-system` fail RBAC at
-reconcile time. The `pods` grant follows probe pods into whatever namespace the
-question is being asked about — the addon under check for adapter probes
-(ADR-0003), and the check's own namespace for `DNSCheck` (#266). That is
-precisely the property that makes the signal representative: a probe answers
-from where the workload lives, not from where the operator lives.
+reconcile time. The `pods` grant follows probe pods into the check's own
+namespace: by default for adapter probes (ADR-0003), and always for `DNSCheck`
+(#266). That keeps the signal representative: a probe answers from the namespace
+the check was created in, not from where the operator lives.
 
 For `DNSCheck` it is also a security property rather than only a fidelity one.
 Resolving from the check's own namespace makes a check author's reach exactly
@@ -85,9 +85,9 @@ borrow the operator namespace's egress posture.
 **What bounds the blast radius instead:**
 
 - **Verb minimalism.** No `patch`/`delete` on ServiceAccounts, RoleBindings,
-  or NetworkPolicies; no ClusterRole grant at all; no
-  write verb on user checks beyond `/status`, plus `update` on `/finalizers` for
-  the three kinds that own dependents; no Secret access at all. On pods
+  or NetworkPolicies; no ClusterRole grant at all; no write verb on user checks
+  beyond `/status`, plus `update` on `/finalizers` for the three kinds that own
+  dependents; no Secret rule (but see [Trust boundary](#trust-boundary)). On pods
   specifically: no `watch` (probe pods are polled, so nothing needs one), no
   `update`/`patch`, and none of the `pods/exec`, `pods/log`, or
   `pods/portforward` subresources.
@@ -110,14 +110,125 @@ borrow the operator namespace's egress posture.
   ServiceAccounts the operator may only `impersonate`
   ([Addon adapter RBAC](rbac.md)), never through the operator's own role.
 
-**Restricted installs.** A cluster that runs checks only in `fathom-system`
-can tighten further by replacing the ClusterRole rules for
-`configmaps`/`serviceaccounts`/`daemonsets`/`rolebindings`/`networkpolicies`
-with an equivalent Role + RoleBinding in `fathom-system` via a kustomize
-overlay. The operator degrades loudly, not silently: a check in another
-namespace surfaces `Forbidden` errors in its `Ready` condition. This overlay is
-deliberately not the default because it changes the CRD's documented contract;
-if you want it shipped as a supported variant, please open an issue.
+**Restricted installs.** If your node-scoped checks all live in one dedicated
+namespace, you can limit the provisioning writes to it with a kustomize overlay.
+Move `create` and `update` on `configmaps`, `serviceaccounts`, `daemonsets`,
+`roles`, `rolebindings` and `networkpolicies`, and `delete` on `daemonsets`, from
+the ClusterRole to a Role and RoleBinding in that namespace. Keep `get`, `list`
+and `watch` in the ClusterRole, because the operator's caches watch these kinds
+cluster-wide. On clusters running the `OwnerReferencesPermissionEnforcement`
+admission plugin, also grant `delete` on `configmaps` in that Role, or the
+operator cannot adopt the reports there and they are not garbage-collected with
+their check.
+
+Before you apply the overlay, move every node-scoped check into that namespace:
+delete each check elsewhere, confirm its DaemonSet is gone, and recreate the
+check. A new node-scoped check in any other namespace fails with `Forbidden`
+errors in its `Ready` condition. A check that was already provisioned elsewhere
+can look healthy until its next write, and the operator can no longer update or
+remove its agents.
+
+Fathom does not ship or test this overlay; if you want it as a supported variant,
+please open an issue. It does not change the [trust boundary](#trust-boundary),
+because `pods` stays cluster-wide.
+
+## Trust boundary
+
+Each rule above is justified on its own. This section covers the rules
+combined. **Treat the operator ServiceAccount as equivalent to cluster-admin**,
+and protect its namespace accordingly.
+
+### What a holder of the operator's token can do
+
+- **Run pods in any namespace.** The `pods` and `daemonsets` rules are
+  cluster-wide. Whoever can create a pod in a namespace can run it as any
+  ServiceAccount there and mount any Secret there
+  ([workload creation](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation)).
+- **Get root on nodes.** This works wherever Pod Security allows privileged or
+  `hostPath` pods, which is the Kubernetes default for an unlabelled namespace.
+  It can include control-plane nodes. Root on a node also exposes the tokens of
+  the pods running there.
+- **Change or delete any DaemonSet, and read or delete any pod.** This includes
+  networking and other system components.
+- **Create or change any ConfigMap or ServiceAccount.** Some ConfigMaps
+  configure cluster DNS or authentication. ServiceAccount annotations can map to
+  cloud identities. The token can also delete any ConfigMap in the operator
+  namespace. The `managed-by=fathom` label filter limits what the operator
+  caches, not what RBAC allows.
+- **Change admission and network controls.** A changed or added
+  ValidatingAdmissionPolicy can weaken other controls or block writes
+  cluster-wide. Any NetworkPolicy can be changed too.
+- **Falsify Fathom's results.** The token can write check status and create or
+  delete HealthReports.
+- **Act as the addon reader ServiceAccounts.** This adds their reads, and
+  `create` on cert-manager `Certificate` and `Issuer` objects. No shipped reader
+  has a Secret rule, but three can create pods in any namespace, with the same
+  consequence as above. Readers you add for runtime definitions count as well.
+
+The operator has no rule for Secrets, ClusterRoles, ClusterRoleBindings or
+`pods/exec`, and it cannot edit Namespaces. Those are limits on direct API calls
+only. The paths above go around them.
+
+### Why the grants stay broad
+
+The [rule table](#operator-clusterrole-rules) justifies each grant. These limits
+apply to all of them:
+
+- Checks can be created in any namespace, so the target namespaces are not known
+  at install time.
+- RBAC cannot filter by label or pod shape, and it cannot restrict `create` by
+  object name.
+- Escalation prevention means the operator must itself hold every permission it
+  grants to a node-agent. It also stops the operator granting permissions it does
+  not hold.
+
+One grant could be narrower: `update` on admission policies and bindings can be
+limited to Fathom's own objects.
+[#432](https://github.com/skaphos/fathom/issues/432) tracks that.
+
+### How to protect the operator
+
+- **Give the operator its own namespace.** Do not run other workloads in it. Put
+  node-scoped checks in
+  [a separate namespace](../guides/node-certificate-checks.md#protect-the-checks-namespace).
+- **Let only cluster administrators act in that namespace.** Each of these leads
+  to the operator's identity: creating or changing pods or workloads, using
+  `pods/exec` or `pods/ephemeralcontainers`, creating ServiceAccount tokens,
+  impersonating ServiceAccounts, and creating a token Secret and reading it
+  back. The built-in `edit` and `admin` ClusterRoles allow most of these, so do
+  not bind them there. Check for ClusterRoleBindings that grant them everywhere.
+- **Enforce the `restricted` Pod Security Standard on the operator namespace.**
+  The operator pod meets it.
+- **Enforce Pod Security on other namespaces where you can.** This raises the
+  cost of host access, but it does not contain a token holder. Namespaces that
+  must allow privileged pods stay open to one.
+- **Keep the operator on trusted nodes.** Root on its node can read its token.
+  The chart has `nodeSelector`, `tolerations` and `affinity` values.
+- **Audit the operator's writes.** See below.
+
+### What to alert on
+
+Take the operator's identity from the `serviceAccountName` of its Deployment. It
+is `fathom-controller-manager` in the kustomize install. In the Helm install it
+follows the release name, for example `fathom-fathom-operator` for a release
+named `fathom`. Requests made through a reader log the operator as `user` and
+the reader as `impersonatedUser`, so match on `user`.
+
+Log request bodies for these writes, and alert on:
+
+- Any pod the operator creates that does not look like a Fathom probe. Probe pods
+  always set `automountServiceAccountToken: false`, have no volumes, run as
+  non-root, and use no host namespaces or privileged settings.
+- Any DaemonSet it writes that is not a Fathom node-agent. Those are named
+  `<check>-node-agent` or `<check>-node-health-agent` and run your configured
+  node-agent image.
+- Any Role, RoleBinding or admission policy write outside Fathom's own. Those are
+  the [per-check report-access objects](#runtime-created-rbac) and the
+  `fathom-node-report-authenticity` policy and binding. Upgrading from an old
+  version also clears the legacy per-check RoleBindings, so this alert fires once
+  per check.
+- Any ConfigMap, ServiceAccount or NetworkPolicy it writes outside the namespaces
+  that hold your node-scoped checks.
 
 ## Auxiliary roles shipped alongside the operator
 
@@ -218,3 +329,12 @@ to match the report's node annotation.
 the operator applies only when a check of that type is present, and the check's
 `AgentPrivileged` condition reports exactly which are in effect. See
 [Node health checks](../guides/node-health-checks.md#what-each-check-costs).
+
+### Who can act as a node-agent
+
+Admission proves which ServiceAccount token wrote a report, not that Fathom's
+agent image did. Any principal that can create pods using the node-agent
+ServiceAccount, or mint tokens for it that carry a node claim, can obtain that
+identity. RBAC cannot prevent this, and Fathom does not add an admission policy
+that does. **The check's namespace is part of the trust boundary.** See
+[Protect the check's namespace](../guides/node-certificate-checks.md#protect-the-checks-namespace).

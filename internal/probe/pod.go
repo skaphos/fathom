@@ -97,10 +97,10 @@ type Request struct {
 	// Only a caller that places the pod in the *same namespace* as its owner may
 	// set this: Kubernetes rejects a namespaced owner in another namespace, and
 	// a cross-namespace reference is silently treated as a dangling one, which
-	// makes the pod eligible for immediate GC. That rules it out for adapter
-	// probes, whose pods follow the addon under check into its own namespace —
-	// they rely on the label-based Sweeper instead. DNSCheck resolves inside the
-	// check's own namespace, so it can and does set this.
+	// makes the pod eligible for immediate GC. Adapter probes run in the check's
+	// own namespace by default but do not set this; they rely on the label-based
+	// Sweeper instead. DNSCheck always resolves inside the check's own namespace,
+	// so it can and does set this.
 	//
 	// Ownership does not replace the Sweeper. Kubernetes does not garbage-collect
 	// a terminated pod whose owner still exists, so an operator that dies between
