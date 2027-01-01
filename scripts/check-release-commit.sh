@@ -11,7 +11,10 @@
 #   2. the commit is reachable from origin/main;
 #   3. its subject is the release PR's, for the tag's version;
 #   4. .release-please-manifest.json at the commit carries the tag's version,
-#      and a lower one at the commit's parent.
+#      and a different one at the commit's parent.
+# It does not check that the version is higher than the previous one: choosing
+# the next version is release-please's job, reviewed in the release PR.
+#
 # Releases come from squash-merged release PRs, the only merge method this
 # repository allows. A merge commit has a different subject and is rejected.
 #
@@ -28,7 +31,10 @@ set -euo pipefail
 manifest=".release-please-manifest.json"
 main_ref="refs/remotes/origin/main"
 number='(0|[1-9][0-9]*)'
-version_re="^${number}\.${number}\.${number}(-[0-9A-Za-z.-]+)?$"
+# A semver prerelease identifier: a number without a leading zero, or anything
+# containing a letter or hyphen.
+identifier="(${number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+version_re="^${number}\.${number}\.${number}(-${identifier}(\.${identifier})*)?$"
 
 fail() {
   echo "error: $1" >&2
@@ -46,12 +52,6 @@ manifest_version() {
     sed -n 's/.*"\."[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p') || return 1
   [[ "${found}" =~ ${version_re} ]] || return 1
   echo "${found}"
-}
-
-# highest prints the higher of two versions. sort -V orders "~" before the end
-# of the string, which puts 1.0.0-rc.1 below 1.0.0 as semver requires.
-highest() {
-  printf '%s\n' "$@" | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/'
 }
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
@@ -96,8 +96,8 @@ fi
 
 previous=$(manifest_version "${commit}^") ||
   fail "no valid version in ${manifest} at the parent of ${commit}"
-if [[ "${previous}" == "${version}" || "$(highest "${previous}" "${version}")" != "${version}" ]]; then
-  fail "commit ${commit} does not raise the version: ${previous} -> ${version}"
+if [[ "${previous}" == "${version}" ]]; then
+  fail "commit ${commit} does not change the version: its parent already carries ${version}"
 fi
 
 echo "ok: ${tag} is the release commit ${commit} on main (${previous} -> ${version})"

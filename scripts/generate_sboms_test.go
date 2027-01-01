@@ -113,7 +113,11 @@ func TestReleaseWorkflowAttestsEverySBOM(t *testing.T) {
 			}
 		}
 	}
-	if sboms, sign := strings.Index(workflow, "./scripts/generate-sboms.sh"), strings.Index(workflow, "cosign sign "); sboms < 0 || sign < sboms {
-		t.Error("SBOMs must be generated before anything is signed")
+	generate := strings.Index(workflow, "./scripts/generate-sboms.sh")
+	firstAttest := strings.Index(workflow, "uses: actions/attest@")
+	lastAttest := strings.LastIndex(workflow, "uses: actions/attest@")
+	sign := strings.Index(workflow, "cosign sign ")
+	if generate < 0 || firstAttest < generate || sign < lastAttest {
+		t.Error("SBOMs must be generated, then attested, before the images are signed")
 	}
 }

@@ -102,16 +102,17 @@ Tag creation triggers `.github/workflows/release.yml`, which:
    by tag.
 10. Generates one SPDX SBOM per platform for the operator, probe, and
    node-agent images (six in all) with `scripts/generate-sboms.sh`, each from
-   the platform's immutable manifest digest. This runs before any signing, so
-   an SBOM failure leaves nothing signed.
+   the platform's immutable manifest digest. Attests each SBOM to the platform
+   digest it describes (`actions/attest`) and pushes that attestation to GHCR
+   next to the image. Both happen before the images are signed, so an SBOM
+   failure leaves no signed image.
 11. Signs every published image and the chart with keyless cosign signatures and
    records SLSA build provenance (`actions/attest-build-provenance`) for the
    operator image, probe image, node-agent image, OLM bundle, OLM catalog, and
    Helm chart. Signs the `fathomctl` checksums file with `cosign sign-blob`
    (bundle `fathomctl_X.Y.Z_checksums.txt.sigstore.json`) and records build
    provenance for every `fathomctl` archive, `install.yaml`, and the SBOM
-   files. Attests each SBOM to the platform digest it describes
-   (`actions/attest`) and pushes that attestation to GHCR next to the image.
+   files.
 12. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
    `fathomctl` archives, checksums, and signature bundle attached, plus
    auto-generated release notes.
@@ -132,7 +133,7 @@ creations**, **Restrict updates** and **Restrict deletions** enabled
 
 `scripts/check-release-commit.sh` then checks the tag itself. The commit must
 be on `main`, carry the release PR's `chore(main): release X.Y.Z` subject, and
-raise `.release-please-manifest.json` to the tag's version. This catches
+change `.release-please-manifest.json` to the tag's version. This catches
 mistaken tags; the ruleset matters as well because a tag-triggered workflow
 runs from the tagged commit.
 

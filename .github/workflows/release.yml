@@ -247,8 +247,8 @@ jobs:
           syft-version: v1.58.0
 
       - name: Generate SBOMs for the runtime images
-        # Before any signing, so an SBOM failure leaves nothing signed. One
-        # SBOM per platform; the outputs are the platform digests they describe.
+        # Before any signing, so a failure here leaves nothing signed. One SBOM
+        # per platform; the outputs are the platform digests they describe.
         id: sboms
         env:
           SYFT: ${{ steps.syft.outputs.cmd }}
@@ -260,6 +260,66 @@ jobs:
           set -euo pipefail
           ./scripts/generate-sboms.sh "${VERSION}" dist/sbom \
             "${OPERATOR_REF}" "${PROBE_REF}" "${NODE_AGENT_REF}" >> "$GITHUB_OUTPUT"
+
+      # actions/attest is the successor of the deprecated actions/attest-sbom
+      # and what attest-build-provenance wraps, so an SBOM is stored, looked up
+      # and verified exactly like the provenance below. create-storage-record
+      # is off because it would need an extra artifact-metadata:write scope.
+      # These run before the images are signed, so a failed upload leaves no
+      # signed image without its SBOM.
+      - name: Attest operator image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.img_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-operator_amd64 }}
+          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest operator image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.img_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-operator_arm64 }}
+          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest probe image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.probe_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-probe_amd64 }}
+          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest probe image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.probe_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-probe_arm64 }}
+          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest node-agent image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.node_agent_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_amd64 }}
+          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest node-agent image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.node_agent_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_arm64 }}
+          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -348,64 +408,6 @@ jobs:
           subject-name: ${{ steps.vars.outputs.chart_name }}
           subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true
-
-      # actions/attest is the successor of the deprecated actions/attest-sbom
-      # and what attest-build-provenance wraps, so an SBOM is stored, looked up
-      # and verified exactly like the provenance above. create-storage-record
-      # is off because it would need an extra artifact-metadata:write scope.
-      - name: Attest operator image SBOM (linux/amd64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.img_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-operator_amd64 }}
-          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest operator image SBOM (linux/arm64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.img_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-operator_arm64 }}
-          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest probe image SBOM (linux/amd64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.probe_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-probe_amd64 }}
-          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest probe image SBOM (linux/arm64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.probe_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-probe_arm64 }}
-          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest node-agent image SBOM (linux/amd64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.node_agent_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_amd64 }}
-          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-
-      - name: Attest node-agent image SBOM (linux/arm64)
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ steps.vars.outputs.node_agent_name }}
-          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_arm64 }}
-          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
-          push-to-registry: true
-          create-storage-record: false
 
       - name: Create GitHub release with install.yaml, SBOMs, and fathomctl archives
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1

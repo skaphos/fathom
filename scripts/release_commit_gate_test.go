@@ -151,11 +151,11 @@ func TestReleaseCommitRejectsMergeCommit(t *testing.T) {
 	r.wantRejected("its subject is", "v0.2.0")
 }
 
-// TestReleaseCommitAcceptsVersionIncreases covers orderings a plain string
-// comparison gets wrong.
-func TestReleaseCommitAcceptsVersionIncreases(t *testing.T) {
+func TestReleaseCommitAcceptsValidVersions(t *testing.T) {
 	r := newReleaseRepo(t)
-	for _, version := range []string{"0.9.0", "0.10.0", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0", "1.0.1"} {
+	for _, version := range []string{
+		"0.10.0", "1.0.0-0", "1.0.0-rc.1", "1.0.0-rc10", "1.0.0-rc-1.x--y", "1.0.0-0a", "1.0.0",
+	} {
 		r.commit("chore(main): release "+version, version)
 		r.publishMain()
 		r.wantAccepted("v" + version)
@@ -194,20 +194,6 @@ func TestReleaseCommitRejectsOtherSubjects(t *testing.T) {
 	}
 }
 
-// TestReleaseCommitRejectsVersionDecrease: going back to an older version is
-// not a release of it, whatever the subject says.
-func TestReleaseCommitRejectsVersionDecrease(t *testing.T) {
-	for _, versions := range [][2]string{
-		{"0.3.0", "0.2.0"}, {"0.10.0", "0.9.0"}, {"1.0.0", "1.0.0-rc.1"},
-	} {
-		r := newReleaseRepo(t)
-		r.commit("chore(main): release "+versions[0], versions[0])
-		r.commit("chore(main): release "+versions[1], versions[1])
-		r.publishMain()
-		r.wantRejected("does not raise the version", "v"+versions[1])
-	}
-}
-
 // TestReleaseCommitRejectsLaterCommit: the manifest still says 0.1.0 on every
 // commit up to the next release, but only one of them is the 0.1.0 release.
 func TestReleaseCommitRejectsLaterCommit(t *testing.T) {
@@ -216,13 +202,14 @@ func TestReleaseCommitRejectsLaterCommit(t *testing.T) {
 	r := newReleaseRepo(t)
 	r.commit("chore(main): release 0.1.0", "")
 	r.publishMain()
-	r.wantRejected("does not raise the version", "v0.1.0")
+	r.wantRejected("does not change the version", "v0.1.0")
 }
 
 func TestReleaseCommitRejectsMalformedTag(t *testing.T) {
 	r := newReleaseRepo(t)
 	for _, tag := range []string{
 		"", "v", "v1", "v0.2", "0.2.0", "v0.2.0.1", "v01.2.0", "v0.2.0-", "v0.2.0+build",
+		"v1.0.0-01", "v1.0.0-rc.01", "v1.0.0-.rc", "v1.0.0-rc.", "v1.0.0-rc..1", "v1.0.0-rc_1",
 		"v0.2.0 ", "v0.2.0/x", "v0.2.0\nv0.1.0", "--help",
 	} {
 		r.wantRejected("malformed release tag", tag)
