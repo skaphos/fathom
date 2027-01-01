@@ -76,10 +76,12 @@ const (
 )
 
 // walkBuiltInPages is walkPages for compiled-in definitions. They are trusted,
-// so there is no run budget: the context's deadline bounds the walk.
+// so there is no run budget: the context's deadline bounds the walk. There is no
+// cap on pages, because reaching one would turn a large collection into an Error.
 func (ec EvalContext) walkBuiltInPages(prototype client.ObjectList, consume func(client.ObjectList) error, reset func(), opts ...client.ListOption) error {
 	options := new(client.ListOptions).ApplyOptions(opts)
 	options.Limit = builtInPageSize
+	seen := map[string]bool{} // One short token for each page read.
 	for restarts := 0; ; {
 		if err := ec.Ctx.Err(); err != nil {
 			return err
@@ -93,18 +95,20 @@ func (ec EvalContext) walkBuiltInPages(prototype client.ObjectList, consume func
 			restarts++
 			reset()
 			options.Continue = ""
+			clear(seen)
 			continue
+		}
+		token := page.GetContinue()
+		if seen[token] {
+			return errors.New("the API server repeated a continue token")
 		}
 		if err := consume(page); err != nil {
 			return err
 		}
-		token := page.GetContinue()
 		if token == "" {
 			return nil
 		}
-		if token == options.Continue {
-			return errors.New("the API server returned the same continue token twice")
-		}
+		seen[token] = true
 		options.Continue = token
 	}
 }

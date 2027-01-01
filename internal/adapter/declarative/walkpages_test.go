@@ -161,12 +161,28 @@ func TestWalkPages_StopsWhenContextEnds(t *testing.T) {
 	}
 }
 
+// A token that comes back, at once or later, would walk the same pages until the
+// run times out. TestWalkPages_ResetsOnExpiredToken covers the legitimate case: a
+// restarted listing may see the same tokens again.
 func TestWalkPages_RejectsRepeatedToken(t *testing.T) {
-	_, err := walkNames(podReader(t, func(out *corev1.PodList, _ *client.ListOptions) error {
-		out.SetContinue("same")
-		return nil
-	}))
-	if err == nil || !strings.Contains(err.Error(), "same continue token") {
-		t.Errorf("walkPages = %v, want an error rather than an endless walk", err)
+	for name, cycle := range map[string][]string{"consecutive": {"A"}, "later": {"A", "B"}} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			names, err := walkNames(podReader(t, func(out *corev1.PodList, _ *client.ListOptions) error {
+				if calls > 10 {
+					return errors.New("still walking")
+				}
+				out.Items = []corev1.Pod{*podInNamespace(strconv.Itoa(calls), "app", "ns")}
+				out.SetContinue(cycle[calls%len(cycle)])
+				calls++
+				return nil
+			}))
+			if err == nil || !strings.Contains(err.Error(), "repeated a continue token") {
+				t.Errorf("walkPages = %v after %d calls, want it to reject the repeat", err, calls)
+			}
+			if calls != len(cycle)+1 || len(names) != len(cycle) {
+				t.Errorf("made %d calls and consumed %v, want to stop at the repeat without consuming it", calls, names)
+			}
+		})
 	}
 }
