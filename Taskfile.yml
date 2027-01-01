@@ -10,6 +10,10 @@ vars:
   GOVULNCHECK_RUNNER: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
   CRD_REF_DOCS: go -C tools tool github.com/elastic/crd-ref-docs
   ENVTEST_K8S_VERSION: "1.37"
+  # The oldest Kubernetes Fathom supports: the minor above minus two (ADR
+  # 0011). Move both in the same change. AGENTS.md lists the places that state
+  # it, and scripts/kubernetes_floor_gate_test.go checks them.
+  ENVTEST_MIN_K8S_VERSION: "1.35.0"
   IMG: '{{.IMG | default "controller:latest"}}'
   PLATFORMS: '{{.PLATFORMS | default "linux/amd64,linux/arm64"}}'
   PROBE_IMG: '{{.PROBE_IMG | default "fathom-probe:latest"}}'
@@ -256,6 +260,21 @@ tasks:
         set -euo pipefail
         ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_K8S_VERSION}} -p path)"
         KUBEBUILDER_ASSETS="$ASSETS" go test ./api/v1 ./api/v1alpha1 ./pkg/addondefinition -count=1
+
+  test:min-k8s:
+    desc: Install every CRD and the objects the operator creates on the oldest supported Kubernetes (ENVTEST_MIN_K8S_VERSION)
+    cmds:
+      # Both suites install all of config/crd/bases before their first test.
+      # A CRD or policy that needs an API server newer than the minimum fails
+      # here. ./api/v1 then exercises the DNSCheck CEL rules. The specs
+      # labelled min-k8s create the other objects the operator makes: the
+      # ValidatingAdmissionPolicy, both node agents and the probe Pods.
+      - |
+        set -euo pipefail
+        ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_MIN_K8S_VERSION}} -p path)"
+        export KUBEBUILDER_ASSETS="$ASSETS"
+        go test ./api/v1 -count=1
+        go test ./internal/controller -count=1 -run '^TestControllers$' -ginkgo.label-filter=min-k8s -ginkgo.fail-on-empty
 
   test-e2e:
     desc: Run the Ginkgo e2e suite against a Kind cluster (kind + docker + helm + helmfile required); E2E_ADDONS scopes the stack and specs
@@ -623,6 +642,7 @@ tasks:
       - task: crd-compat
       - task: lint
       - task: test
+      - task: test:min-k8s
       - task: staticcheck
       - task: vuln
       - task: build

@@ -16,9 +16,8 @@ this guide top-to-bottom and pick up the model as you go.
 
 ## Prerequisites
 
-- A Kubernetes cluster you can reach with `kubectl`. Fathom is tested against
-  the Kubernetes version pinned in the repo's e2e fixtures (currently v1.37);
-  recent releases are expected to work.
+- A cluster running Kubernetes 1.35 or later that you can reach with `kubectl`
+  (see [Kubernetes version](#kubernetes-version)).
 - `kubectl` configured for that cluster's context.
 - [`fathomctl`](fathomctl.md#install) from the Fathom release you want to
   install, or [Helm](https://helm.sh/) v3.8+ if you install the chart
@@ -34,6 +33,21 @@ this guide top-to-bottom and pick up the model as you go.
 > documentation covers this) or substitute one of the other built-in adapters
 > from [Add-on checks](addon-checks.md). Fathom validates add-ons; it does not
 > install them.
+
+### Kubernetes version
+
+Fathom supports Kubernetes 1.35 to 1.37: the version it is built and tested
+against and the two before it
+([ADR 0011](../adr/0011-supported-kubernetes-versions.md)). CI installs the CRDs
+and the objects the operator creates on 1.35, and runs the end-to-end suite on
+v1.37.
+
+Older versions are not supported, and the chart and `fathomctl` refuse them.
+For 1.31 to 1.34 that is a support decision, not a known fault. On 1.30 and
+older the `DNSCheck` CRD cannot be installed at all.
+
+Newer versions are not blocked, but are not supported until Fathom moves to
+them. The minimum moves up at the same time, and the release notes say so.
 
 ## 1. Install the operator
 
@@ -69,7 +83,26 @@ them from its output afterwards — see
 
 ### With Helm
 
-Installing the chart with Helm directly is equivalent:
+First check that the server version is 1.35 or later:
+
+```sh
+kubectl version
+```
+
+`helm install` creates the chart's CRDs before it compares versions, so on an
+older cluster it fails but leaves CRDs behind. (`fathomctl install` refuses
+before it changes anything.) Without an operator those CRDs do nothing: leave
+them in place until you have upgraded Kubernetes, then run the install again.
+If you install another Fathom version by then, use `fathomctl install`, because
+Helm does not update CRDs that already exist.
+
+To remove them instead, run `fathomctl uninstall --purge-crds` and read its
+prompt before you confirm. It also removes a Fathom release it finds, and
+deletes every Fathom check in the cluster, so make sure that you are on the
+right cluster and that every count it prints is zero.
+
+On a supported cluster, installing the chart with Helm directly is equivalent
+to `fathomctl install`:
 
 ```sh
 helm install fathom oci://ghcr.io/skaphos/charts/fathom-operator \

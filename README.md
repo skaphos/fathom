@@ -131,13 +131,19 @@ Full documentation lives in [`docs/`](docs/README.md).
   and probe-pod NetworkPolicy posture, and the `metrics: enabled` label
   contract.
 - [Code map](docs/code-map.md) — internal package tour for contributors.
-- [Architecture Decision Records](docs/adr/) — ADR-0001 … ADR-0008.
+- [Architecture Decision Records](docs/adr/) — ADR-0001 … ADR-0011.
 
 **Automating Fathom?** If you are pointing an AI agent or automation at a
 cluster to install or operate Fathom, see the prescriptive
 [agent operations runbook](docs/guides/agent-operations.md).
 
 ## Installation details
+
+Fathom supports Kubernetes 1.35 to 1.37: the version it is built and tested
+against and the two before it
+([ADR 0011](docs/adr/0011-supported-kubernetes-versions.md)). The chart and
+`fathomctl` refuse older clusters; see
+[Kubernetes version](docs/guides/getting-started.md#kubernetes-version).
 
 The chart carries the nine `fathom.skaphos.io` CRDs in its native `crds/`
 directory. Helm installs CRDs on first install only and never upgrades or
