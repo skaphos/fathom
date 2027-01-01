@@ -648,7 +648,10 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 
 	// Decided before the runner is entered, so a wake with nothing to do cannot
 	// record a refused admission or a failed fence either. The pool admits one
-	// run per check, so no other run can answer the check after this point.
+	// run per check, so no other run in this process can answer the check after
+	// this point. Another operator process still can, for example an old leader
+	// finishing its run; the cost is one redundant evaluation, never a skipped
+	// one, because "not due" is only read from a completed run's status.
 	due, err := r.runtimeWorkDue(ctx, &check)
 	if err != nil {
 		log.Error(err, "decide whether the AddonCheck still wants a runtime run")
