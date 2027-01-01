@@ -174,7 +174,8 @@ existing e2e suite.
   can probe is fine while `active-probes` is not listed; it is then unused.
 - **A kustomize overlay that lets one adapter probe and denies it to another**: the build
   fails. Active probes are one setting for the whole install.
-- **A selection the chart cannot see**, such as in `config.data` or `extraEnv`: the
+- **A selection made outside the chart's `capabilities` values**: a separately mounted
+  config file has no effect. In `config.data`, `extraEnv` or `extraArgs`, the
   chart rejects it, because the roles would not follow.
 - **A turned-off adapter's name** stays reserved; a runtime definition cannot take it.
 - **A capability turned back on**: its checks run at the first reconcile.

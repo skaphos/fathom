@@ -52,12 +52,18 @@ capabilities:
 - One template helper computes the effective state; the flags and every role come from
   it. Each capability's own default is generated into the chart's data file, so the chart
   and the manager cannot differ.
-- When the values differ from the shipped ones, the chart passes every capability as a flag
-  with the **declared** value, empty for the ones not listed. Flags outrank environment and
-  config file, and the manager can still tell "listed as enabled" from "on by default": only
+- The chart **always** passes `--capability-unlisted` and every capability as a flag, with
+  the **declared** value, empty for the ones not listed. That includes the shipped values. A
+  flag that is given outranks environment and config file even when it is empty, so no
+  config file, wherever it is mounted, can change the selection behind the roles. The manager
+  can still tell "listed as enabled" from "on by default": only
   the first makes `active-probes` without a usable adapter an error.
-- The schema rejects unknown keys and adapter names. Rendering fails if `config.data`,
-  `extraArgs` or `extraEnv` sets a capability.
+- The schema rejects unknown keys and adapter names. Rendering fails, naming `capabilities`
+  as the place to set it, when a capability is set in:
+  - `extraArgs`: any `--capability-` flag. `extraArgs` comes after the chart's own flags, and
+    the last of two equal flags wins, so this one would take effect;
+  - `extraEnv` (`FATHOM_CAPABILITIES_*`) and `config.data`: the chart's flags would win, and
+    the setting would be ignored without a word.
 - With `rbac.create=false` only the flags are rendered. The administrator keeps the
   roles in step using the reference table.
 - While a node check is off, the chart notes say: delete the checks of that kind
