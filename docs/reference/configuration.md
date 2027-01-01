@@ -75,13 +75,10 @@ the viper key by the rule above.
 | `--metrics-cert-path` | `metrics.cert_path` | `FATHOM_METRICS_CERT_PATH` | _(empty)_ | Directory containing the metrics server certificate. |
 | `--metrics-cert-name` | `metrics.cert_name` | `FATHOM_METRICS_CERT_NAME` | `tls.crt` | Metrics server certificate file name. |
 | `--metrics-cert-key` | `metrics.cert_key` | `FATHOM_METRICS_CERT_KEY` | `tls.key` | Metrics server key file name. |
-| `--webhook-cert-path` | `webhook.cert_path` | `FATHOM_WEBHOOK_CERT_PATH` | _(empty)_ | Directory containing the webhook certificate. |
-| `--webhook-cert-name` | `webhook.cert_name` | `FATHOM_WEBHOOK_CERT_NAME` | `tls.crt` | Webhook certificate file name. |
-| `--webhook-cert-key` | `webhook.cert_key` | `FATHOM_WEBHOOK_CERT_KEY` | `tls.key` | Webhook key file name. |
 | `--health-probe-bind-address` | `health_probe_bind_address` | `FATHOM_HEALTH_PROBE_BIND_ADDRESS` | `:8081` | Address the health probe endpoint (`/healthz`, `/readyz`) binds to. `0` disables it. |
 | `--leader-elect` | `leader_elect` | `FATHOM_LEADER_ELECT` | `true` | Enable leader election so only one manager replica is active. On by default; set `--leader-elect=false` for single-process local runs. |
 | `--leader-election-id` | `leader_election_id` | `FATHOM_LEADER_ELECTION_ID` | `2d3dbc4f.skaphos.io` | Name of the lease resource used for leader election (must be a DNS-1123 subdomain). |
-| `--enable-http2` | `enable_http2` | `FATHOM_ENABLE_HTTP2` | `false` | Enable HTTP/2 for the metrics and webhook servers. Off by default to mitigate CVE-2023-44487 / CVE-2023-39325. |
+| `--enable-http2` | `enable_http2` | `FATHOM_ENABLE_HTTP2` | `false` | Enable HTTP/2 for the metrics server. Off by default to mitigate CVE-2023-44487 / CVE-2023-39325. |
 | `--probe-image` | `probe_image` | `FATHOM_PROBE_IMAGE` | `ghcr.io/skaphos/fathom-probe:v0.7.0` <!-- x-release-please-version --> | Container image used by adapters that launch probe pods. See [Probe image default](#probe-image-default). |
 | `--node-agent-image` | `node_agent_image` | `FATHOM_NODE_AGENT_IMAGE` | `ghcr.io/skaphos/fathom-node-agent:v0.7.0` <!-- x-release-please-version --> | Container image used by the `NodeCertificateCheck` controller for the managed node-agent DaemonSet. See [Node-agent image default](#node-agent-image-default). |
 | `--namespace` | `namespace` | `FATHOM_NAMESPACE` | _(empty)_ | Operator namespace where per-addon ServiceAccounts live for adapter impersonation. In-cluster deployments set it from the pod namespace via downward API; empty disables impersonation for local out-of-cluster runs. |
@@ -98,6 +95,9 @@ the viper key by the rule above.
 > package and are **not** routed through viper — they have no env var or config
 > key. See the `Zap` field comment in `options.go`.
 
+> The `--webhook-cert-*` flags are deprecated and ignored. See
+> [Webhook options removal](../../RELEASE.md#webhook-options-removal).
+
 ## Validation
 
 `Options.Validate` runs before the manager starts and rejects internally
@@ -108,7 +108,7 @@ inconsistent configuration, including:
 - A `metrics.projected_labels` allowlist with more than 10 keys, a key that is
   not a valid Kubernetes label key, or two keys that sanitize to the same
   metric label (`a.b` and `a_b` are both `label_a_b`).
-- A `*.cert_path` set without the corresponding `cert_name` / `cert_key`.
+- A `metrics.cert_path` set without `metrics.cert_name` / `metrics.cert_key`.
 - A `metrics.bind_address` or `health_probe_bind_address` that is not a valid
   `host:port` (use `0` to disable; SKA-299).
 - A `leader_election_id` that is not a valid DNS-1123 subdomain.
