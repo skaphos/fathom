@@ -264,6 +264,10 @@ tasks:
   test:min-k8s:
     desc: Submit every CRD, the chart and the objects the operator creates to the oldest supported Kubernetes (ENVTEST_MIN_K8S_VERSION)
     cmds:
+      # The specs read config/crd/bases and the embedded chart, so regenerate
+      # both (helm:sync runs manifests).
+      - task: helm:sync
+      - task: generate
       # Both suites install all of config/crd/bases before their first test.
       # A CRD or policy that needs an API server newer than the minimum fails
       # here. ./api/v1 then exercises the DNSCheck CEL rules. The specs
