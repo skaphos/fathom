@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -249,19 +250,32 @@ func TestReleaseCommitFailsClosed(t *testing.T) {
 	})
 }
 
-// releaseWorkflowProblems reports changes to release.yml that could bypass the
-// gate. It allows only the keys known to be harmless, so a new one has to be
-// considered here.
+// releaseWorkflowProblems reports changes to release.yml that could bypass
+// either gate: the release commit check, or the wait for CI and e2e. It allows
+// only the keys known to be harmless, so a new one has to be considered here.
+//
+// The shape it holds the workflow to: it runs for v* tag pushes only; a
+// read-only checks job runs both gates and nothing else; the release job needs
+// it and runs the commit gate again before anything else; every other job
+// needs the release job. Environment variables are set only where listed
+// here, because one such as BASH_ENV or PATH changes what a gate step runs.
+//
+// It reads the file strictly. A repeated key, a second YAML document or both
+// spellings of "on" would leave it checking one reading of the file while
+// GitHub might run another.
 func releaseWorkflowProblems(t *testing.T, raw string) []string {
 	t.Helper()
-	var workflow struct {
-		Defaults any                       `json:"defaults"`
-		Jobs     map[string]map[string]any `json:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(raw), &workflow); err != nil {
-		t.Fatal(err)
-	}
 	var problems []string
+	for _, line := range strings.Split(raw, "\n") {
+		if line == "---" || line == "..." || strings.HasPrefix(line, "--- ") {
+			problems = append(problems, "workflow holds a YAML document marker")
+		}
+	}
+	var workflow map[string]any
+	if err := yaml.UnmarshalStrict([]byte(raw), &workflow); err != nil {
+		t.Logf("release.yml: %v", err)
+		return append(problems, "workflow is not strict YAML")
+	}
 	allowOnly := func(what string, got map[string]any, allowed ...string) {
 		for key := range got {
 			if !slices.Contains(allowed, key) {
@@ -269,35 +283,92 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 			}
 		}
 	}
-	if workflow.Defaults != nil {
-		problems = append(problems, "workflow sets defaults")
+	// checkCommitGate holds the first two steps of a job to the checkout of
+	// the tagged commit and the release commit gate.
+	checkCommitGate := func(job string, steps []any) {
+		checkout, _ := steps[0].(map[string]any)
+		gate, _ := steps[1].(map[string]any)
+		if uses, _ := checkout["uses"].(string); !strings.HasPrefix(uses, "actions/checkout@") {
+			problems = append(problems, job+" job: first step is not the checkout")
+		}
+		allowOnly(job+" checkout step", checkout, "name", "uses", "with")
+		with, _ := checkout["with"].(map[string]any)
+		allowOnly(job+" checkout input", with, "fetch-depth", "persist-credentials")
+		if gate["run"] != "./scripts/"+releaseCommitGate+` "${GITHUB_REF_NAME}" HEAD` {
+			problems = append(problems, job+" job: second step is not the commit gate")
+		}
+		allowOnly(job+" commit gate step", gate, "name", "run")
 	}
-	for name, job := range workflow.Jobs {
+
+	// YAML 1.1 reads the bare key on as the boolean true, and a quoted "on"
+	// as the string. Only one of them may be there.
+	allowOnly("workflow", workflow, "name", "on", "true", "permissions", "env", "jobs")
+	triggers, quoted := workflow["on"]
+	if bare, found := workflow["true"]; found {
+		if quoted {
+			problems = append(problems, "workflow sets on twice")
+		}
+		triggers = bare
+	}
+	if !reflect.DeepEqual(triggers, map[string]any{"push": map[string]any{"tags": []any{"v*"}}}) {
+		problems = append(problems, "workflow is not triggered by v* tag pushes alone")
+	}
+	// Names the build steps use. None of them changes how a step is run.
+	env, _ := workflow["env"].(map[string]any)
+	allowOnly("workflow env", env, "REGISTRY", "IMAGE_NAMESPACE", "IMAGE_NAME", "PROBE_NAME",
+		"NODE_AGENT_NAME", "BUNDLE_NAME", "CATALOG_NAME")
+
+	jobs := map[string]map[string]any{}
+	rawJobs, _ := workflow["jobs"].(map[string]any)
+	for name, job := range rawJobs {
+		jobs[name], _ = job.(map[string]any)
+	}
+	for name, job := range jobs {
+		// A job has no env of its own, and runs on a GitHub-hosted runner.
 		allowed := []string{"name", "permissions", "runs-on", "steps", "timeout-minutes"}
-		if name != "release" {
+		if job["runs-on"] != "ubuntu-latest" {
+			problems = append(problems, name+" job does not run on ubuntu-latest")
+		}
+		if name != "checks" {
 			allowed = append(allowed, "needs")
-			if job["needs"] != "release" {
-				problems = append(problems, name+" job does not need the release job")
+			needs := "release"
+			if name == "release" {
+				needs = "checks"
+			}
+			if job["needs"] != needs {
+				problems = append(problems, name+" job does not need the "+needs+" job")
 			}
 		}
 		allowOnly(name+" job", job, allowed...)
 	}
-	steps, _ := workflow.Jobs["release"]["steps"].([]any)
-	if len(steps) < 2 {
-		return append(problems, "release job lacks the checkout and the gate")
+
+	checks := jobs["checks"]
+	// The job that waits holds no write scope, and the job that can write
+	// does not start until it has passed.
+	if !reflect.DeepEqual(checks["permissions"], map[string]any{"contents": "read", "actions": "read"}) {
+		problems = append(problems, "checks job permissions are not contents: read and actions: read")
 	}
-	checkout, _ := steps[0].(map[string]any)
-	gate, _ := steps[1].(map[string]any)
-	if uses, _ := checkout["uses"].(string); !strings.HasPrefix(uses, "actions/checkout@") {
-		problems = append(problems, "first step is not the checkout")
+	if steps, _ := checks["steps"].([]any); len(steps) != 3 {
+		problems = append(problems, "checks job is not the checkout and the two gates")
+	} else {
+		checkCommitGate("checks", steps)
+		gate, _ := steps[2].(map[string]any)
+		if gate["run"] != "./scripts/"+releaseCIGate+" HEAD" {
+			problems = append(problems, "checks job: third step is not the CI gate")
+		}
+		allowOnly("checks CI gate step", gate, "name", "run", "env")
+		// The script's other settings only change how long it waits; they
+		// still have no place here.
+		if !reflect.DeepEqual(gate["env"], map[string]any{"GH_TOKEN": "${{ github.token }}"}) {
+			problems = append(problems, "checks CI gate step env is not GH_TOKEN alone")
+		}
 	}
-	allowOnly("checkout step", checkout, "name", "uses", "with")
-	with, _ := checkout["with"].(map[string]any)
-	allowOnly("checkout input", with, "fetch-depth", "persist-credentials")
-	if gate["run"] != "./scripts/"+releaseCommitGate+` "${GITHUB_REF_NAME}" HEAD` {
-		problems = append(problems, "second step is not the gate")
+
+	if steps, _ := jobs["release"]["steps"].([]any); len(steps) < 2 {
+		problems = append(problems, "release job lacks the checkout and the commit gate")
+	} else {
+		checkCommitGate("release", steps)
 	}
-	allowOnly("gate step", gate, "name", "run")
 	return problems
 }
 
@@ -310,45 +381,126 @@ func readReleaseWorkflow(t *testing.T) string {
 	return string(raw)
 }
 
-// TestReleaseWorkflowRunsCommitGateFirst: the gate only helps if nothing but
-// the checkout precedes it and its failure stops everything.
-func TestReleaseWorkflowRunsCommitGateFirst(t *testing.T) {
+// TestReleaseWorkflowRunsGatesFirst: the gates only help if nothing but a
+// checkout precedes them and their failure stops everything.
+func TestReleaseWorkflowRunsGatesFirst(t *testing.T) {
 	if problems := releaseWorkflowProblems(t, readReleaseWorkflow(t)); len(problems) > 0 {
-		t.Fatalf("release.yml does not enforce the release commit gate:\n%s", strings.Join(problems, "\n"))
+		t.Fatalf("release.yml does not enforce the release gates:\n%s", strings.Join(problems, "\n"))
 	}
+}
+
+// editJob applies one replacement inside the text of one job of a workflow,
+// because the checks and release jobs share several lines. An empty job means
+// anywhere in the workflow.
+func editJob(t *testing.T, workflow, job, old, replacement string) string {
+	t.Helper()
+	start := 0
+	if job != "" {
+		start = strings.Index(workflow, "\n  "+job+":\n")
+	}
+	if start < 0 {
+		t.Fatalf("release.yml has no %s job", job)
+	}
+	at := strings.Index(workflow[start:], old)
+	if at < 0 {
+		t.Fatalf("the %s job of release.yml does not contain %q", job, old)
+	}
+	at += start
+	return workflow[:at] + replacement + workflow[at+len(old):]
 }
 
 // TestReleaseWorkflowCheckDetectsBypasses edits the real workflow in each way
 // the check above must catch.
 func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 	const (
-		jobs     = "\njobs:\n"
-		release  = "\n  release:\n"
-		public   = "\n  verify-public:\n"
-		gateName = "      - name: Check the tag is a release commit on main\n"
-		fetch    = "          fetch-depth: 0\n"
+		jobs       = "\njobs:\n"
+		env        = "\nenv:\n"
+		runner     = "    runs-on: ubuntu-latest\n"
+		checks     = "\n  checks:\n"
+		release    = "\n  release:\n"
+		public     = "\n  verify-public:\n"
+		commitGate = "      - name: Check the tag is a release commit on main\n"
+		ciGate     = "      - name: Wait for CI and the full e2e suite to pass on this commit\n"
+		fetch      = "          fetch-depth: 0\n"
+		ciRun      = "        run: ./scripts/check-release-ci.sh HEAD\n"
+		token      = "          GH_TOKEN: ${{ github.token }}\n"
+
+		notTagsAlone = "workflow is not triggered by v* tag pushes alone"
+		notStrict    = "workflow is not strict YAML"
 	)
-	for _, tc := range []struct{ name, old, new, want string }{
-		{"workflow defaults", jobs, "\ndefaults: {run: {shell: sh}}\n" + jobs, "workflow sets defaults"},
-		{"job defaults", release, release + "    defaults: {run: {shell: sh}}\n", "release job sets defaults"},
-		{"job continue-on-error", release, release + "    continue-on-error: true\n", "release job sets continue-on-error"},
-		{"dependent job if", public, public + "    if: always()\n", "verify-public job sets if"},
-		{"independent job", "    needs: release\n", "", "verify-public job does not need the release job"},
-		{"checkout ref", fetch, fetch + "          ref: main\n", "checkout input sets ref"},
-		{"gate if", gateName, gateName + "        if: false\n", "gate step sets if"},
-		{"gate continue-on-error", gateName, gateName + "        continue-on-error: true\n", "gate step sets continue-on-error"},
-		{"gate shell", gateName, gateName + "        shell: bash {0} || true\n", "gate step sets shell"},
-		{"step before gate", gateName, "      - run: echo early\n" + gateName, "second step is not the gate"},
+	for _, tc := range []struct{ name, job, old, new, want string }{
+		{"workflow defaults", "", jobs, "\ndefaults: {run: {shell: sh}}\n" + jobs, "workflow sets defaults"},
+		{"workflow concurrency", "", jobs, "\nconcurrency: {group: release, cancel-in-progress: true}\n" + jobs, "workflow sets concurrency"},
+		{"workflow env BASH_ENV", "", env, env + "  BASH_ENV: ./scripts/env.sh\n", "workflow env sets BASH_ENV"},
+		{"workflow env PATH", "", env, env + "  PATH: ./bin\n", "workflow env sets PATH"},
+		{"workflow env PYTHONPATH", "", env, env + "  PYTHONPATH: ./hack\n", "workflow env sets PYTHONPATH"},
+		{"workflow env LD_PRELOAD", "", env, env + "  LD_PRELOAD: ./hook.so\n", "workflow env sets LD_PRELOAD"},
+		{"manual trigger", "", "\non:\n", "\non:\n  workflow_dispatch:\n", notTagsAlone},
+		{"branch trigger", "", "    tags:\n", "    branches: [main]\n    tags:\n", notTagsAlone},
+		{"other tags", "", "      - \"v*\"\n", "      - \"v*\"\n      - \"*\"\n", notTagsAlone},
+		{"second on", "", jobs, "\n\"on\": {workflow_dispatch: {}}\n" + jobs, "workflow sets on twice"},
+		{"second env block", "", jobs, "\nenv:\n  BASH_ENV: ./scripts/env.sh\n" + jobs, notStrict},
+		{"second jobs block", "", "\n  verify-public:\n", "\njobs:\n  verify-public:\n", notStrict},
+		{"second document", "", jobs, "\n---\n" + jobs, "workflow holds a YAML document marker"},
+		{"second run in a gate step", "checks", ciRun, ciRun + "        run: echo skipped\n", notStrict},
+		{"second run in the commit gate", "release", commitGate, commitGate + "        run: echo skipped\n", notStrict},
+
+		{"release env", "release", release, release + "    env: {BASH_ENV: ./scripts/env.sh}\n", "release job sets env"},
+		{"release runner", "release", runner, "    runs-on: self-hosted\n", "release job does not run on ubuntu-latest"},
+		{"release gate env", "release", commitGate, commitGate + "        env: {BASH_ENV: ./scripts/env.sh}\n", "release commit gate step sets env"},
+
+		{"release defaults", "release", release, release + "    defaults: {run: {shell: sh}}\n", "release job sets defaults"},
+		{"release continue-on-error", "release", release, release + "    continue-on-error: true\n", "release job sets continue-on-error"},
+		{"release if", "release", release, release + "    if: always()\n", "release job sets if"},
+		{"release without the checks", "release", "    needs: checks\n", "", "release job does not need the checks job"},
+		{"release needs another job", "release", "    needs: checks\n", "    needs: verify-public\n", "release job does not need the checks job"},
+		{"release checkout ref", "release", fetch, fetch + "          ref: main\n", "release checkout input sets ref"},
+		{"release gate if", "release", commitGate, commitGate + "        if: false\n", "release commit gate step sets if"},
+		{"release gate continue-on-error", "release", commitGate, commitGate + "        continue-on-error: true\n", "release commit gate step sets continue-on-error"},
+		{"release gate shell", "release", commitGate, commitGate + "        shell: bash {0} || true\n", "release commit gate step sets shell"},
+		{"release step before gate", "release", commitGate, "      - run: echo early\n" + commitGate, "release job: second step is not the commit gate"},
+
+		{"dependent job if", "verify-public", public, public + "    if: always()\n", "verify-public job sets if"},
+		{"independent job", "verify-public", "    needs: release\n", "", "verify-public job does not need the release job"},
+		{"job that skips the release", "verify-public", "    needs: release\n", "    needs: checks\n", "verify-public job does not need the release job"},
+
+		{"checks if", "checks", checks, checks + "    if: false\n", "checks job sets if"},
+		{"checks env", "checks", checks, checks + "    env: {BASH_ENV: ./scripts/env.sh}\n", "checks job sets env"},
+		{"checks runner", "checks", runner, "    runs-on: self-hosted\n", "checks job does not run on ubuntu-latest"},
+		{"checks commit gate env", "checks", commitGate, commitGate + "        env: {PATH: ./bin}\n", "checks commit gate step sets env"},
+		{"checks continue-on-error", "checks", checks, checks + "    continue-on-error: true\n", "checks job sets continue-on-error"},
+		{"checks needs", "checks", checks, checks + "    needs: verify-public\n", "checks job sets needs"},
+		{"checks with a write scope", "checks", "      actions: read\n", "      actions: read\n      packages: write\n", "checks job permissions are not contents: read and actions: read"},
+		{"checks checkout ref", "checks", fetch, fetch + "          ref: main\n", "checks checkout input sets ref"},
+		{"checks commit gate if", "checks", commitGate, commitGate + "        if: false\n", "checks commit gate step sets if"},
+		{"checks step before gates", "checks", commitGate, "      - run: echo early\n" + commitGate, "checks job is not the checkout and the two gates"},
+		{"checks step between gates", "checks", ciGate, "      - run: echo between\n" + ciGate, "checks job is not the checkout and the two gates"},
+		{"CI gate result ignored", "checks", ciRun, "        run: ./scripts/check-release-ci.sh HEAD || true\n", "checks job: third step is not the CI gate"},
+		{"CI gate on another commit", "checks", ciRun, "        run: ./scripts/check-release-ci.sh origin/main\n", "checks job: third step is not the CI gate"},
+		{"CI gate if", "checks", ciGate, ciGate + "        if: false\n", "checks CI gate step sets if"},
+		{"CI gate continue-on-error", "checks", ciGate, ciGate + "        continue-on-error: true\n", "checks CI gate step sets continue-on-error"},
+		{"CI gate shell", "checks", ciGate, ciGate + "        shell: bash {0} || true\n", "checks CI gate step sets shell"},
+		{"CI gate setting", "checks", token, token + "          RELEASE_CI_TIMEOUT: 0\n", "checks CI gate step env is not GH_TOKEN alone"},
+		{"CI gate pointed elsewhere", "checks", token, token + "          GITHUB_API_URL: https://example.test\n", "checks CI gate step env is not GH_TOKEN alone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			original := readReleaseWorkflow(t)
-			edited := strings.Replace(original, tc.old, tc.new, 1)
-			if edited == original {
-				t.Fatalf("release.yml does not contain %q", tc.old)
-			}
+			edited := editJob(t, readReleaseWorkflow(t), tc.job, tc.old, tc.new)
 			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, tc.want) {
 				t.Errorf("problems = %q, want %q", problems, tc.want)
 			}
 		})
 	}
+
+	t.Run("CI gate removed", func(t *testing.T) {
+		workflow := readReleaseWorkflow(t)
+		start, end := strings.Index(workflow, ciGate), strings.Index(workflow, ciRun)
+		if start < 0 || end < start {
+			t.Fatal("release.yml does not contain the CI gate step")
+		}
+		edited := workflow[:start] + workflow[end+len(ciRun):]
+		const want = "checks job is not the checkout and the two gates"
+		if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, want) {
+			t.Errorf("problems = %q, want %q", problems, want)
+		}
+	})
 }
