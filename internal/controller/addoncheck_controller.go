@@ -73,6 +73,11 @@ type AddonCheckReconciler struct {
 	Scheme   *runtime.Scheme
 	Adapters addonAdapterLookup
 
+	// APIReader reads the check where the manager cache may lag behind a status
+	// write this process just made. Nil falls back to Client, for tests without
+	// a cache.
+	APIReader client.Reader
+
 	// ProbeImage is the operator-level default container image surfaced to
 	// adapters that launch probe pods. Forwarded verbatim into adapter.Request.
 	// Empty when no operator default is configured; adapters then fall back to
@@ -604,7 +609,8 @@ func (r *AddonCheckReconciler) forgetRuntimeWork(key types.NamespacedName) {
 // admission at a time per check. The order is fixed and each step is load
 // bearing:
 //
-//  1. read the check to verify the queued work still applies;
+//  1. read the check uncached to verify the queued work still applies and is
+//     still due;
 //  2. run — the runner owns resolution, admission, both fences and publication;
 //  3. use the exact PUBLISHED check and its previous evidence returned by the
 //     runner; the manager cache may still hold an older status;
@@ -622,8 +628,10 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		return execution.MissingInput
 	}
 
+	// Uncached, because a wake queued during the previous run is admitted as
+	// soon as that run ends, often before the cache has seen its result.
 	var check fathomv1.AddonCheck
-	if err := r.Get(ctx, work.Check, &check); err != nil {
+	if err := r.liveReader().Get(ctx, work.Check, &check); err != nil {
 		if apierrors.IsNotFound(err) {
 			return execution.Completed
 		}
@@ -638,7 +646,19 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		return execution.Completed
 	}
 
-	attempt, err := r.Runtime.RunIf(ctx, &check, r.runtimeWorkDue)
+	// Decided before the runner is entered, so a wake with nothing to do cannot
+	// record a refused admission or a failed fence either. The pool admits one
+	// run per check, so no other run can answer the check after this point.
+	due, err := r.runtimeWorkDue(ctx, &check)
+	if err != nil {
+		log.Error(err, "decide whether the AddonCheck still wants a runtime run")
+		return execution.Retry
+	}
+	if !due {
+		return execution.Completed
+	}
+
+	attempt, err := r.Runtime.Run(ctx, &check)
 	if err != nil {
 		if errors.Is(err, errNotRuntimeAddonType) {
 			// The identity became a built-in (an upgrade registered it). The
@@ -647,10 +667,6 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		}
 		log.Error(err, "runtime AddonCheck execution failed")
 		return execution.Retry
-	}
-
-	if attempt.NotDue {
-		return execution.Completed
 	}
 
 	if attempt.Completed && attempt.Published {
@@ -679,10 +695,12 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 	return runtimeDisposition(attempt)
 }
 
-// runtimeWorkDue reports whether live, read uncached just before the run, still
-// wants one. Everything that makes a check due stays true until a run
-// completes, so a reconcile during a run queues a second wake that the first
-// run has already answered.
+// runtimeWorkDue reports whether live, read uncached, still wants a run. An
+// error means that could not be decided: the caller retries without evaluating.
+//
+// Everything that makes a check due stays true until a run completes, so a
+// reconcile during a run queues a second wake that the first run has already
+// answered.
 //
 // Any new reason to enqueue a run must therefore be readable from status here.
 // Otherwise its wake is dropped.
@@ -691,26 +709,34 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 // the generation is judged by the Ready condition instead: only a completed run
 // sets it True, at the generation it ran under, and a failed attempt sets it
 // False, which keeps that attempt's retry due.
-func (r *AddonCheckReconciler) runtimeWorkDue(ctx context.Context, live *fathomv1.AddonCheck) bool {
+func (r *AddonCheckReconciler) runtimeWorkDue(ctx context.Context, live *fathomv1.AddonCheck) (bool, error) {
 	ready := apiMeta.FindStatusCondition(live.Status.Conditions, addonCheckConditionReady)
 	if ready == nil || ready.Status != metav1.ConditionTrue || ready.Reason != reasonRunCompleted ||
 		ready.ObservedGeneration != live.Generation {
-		return true
+		return true, nil
 	}
 	if live.Status.LastRunTime == nil || r.Runtime.now().Sub(live.Status.LastRunTime.Time) >= addonCheckInterval(live) {
-		return true
+		return true, nil
 	}
 	if _, due := runTriggerDue(live.Annotations, live.Status.LastRunTrigger); due {
-		return true
+		return true, nil
 	}
 	// A run whose verdict was published but whose history write failed is
 	// retried to repair that history.
 	evidence := live.Status.LastSuccessfulEvaluation
 	if evidence == nil {
-		return true
+		return true, nil
 	}
 	_, repair, err := r.backfillRuntimeTransition(ctx, live, evidence.Verdict)
-	return err != nil || repair
+	return repair, err
+}
+
+// liveReader reads past the manager cache when APIReader is set.
+func (r *AddonCheckReconciler) liveReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // runtimeDisposition maps a run that published no completed evidence onto the

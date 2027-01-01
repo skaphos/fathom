@@ -255,9 +255,6 @@ type RuntimeAttempt struct {
 	Evidence  adapter.Result
 	Completed bool
 	Published bool
-	// NotDue means the check no longer wanted this run when it was about to
-	// start, so nothing was evaluated or recorded. See RunIf.
-	NotDue bool
 	// publication is the exact status object accepted by the API server and
 	// the evidence it replaced. The report path must not reconstruct either
 	// from the manager cache, which can lag behind this publication.
@@ -340,21 +337,9 @@ type AddonCheckRuntimeRunner struct {
 // and the omission would look exactly like a healthy check that simply has not
 // run yet.
 func (r *AddonCheckRuntimeRunner) Run(ctx context.Context, check *fathomv1.AddonCheck) (RuntimeAttempt, error) {
-	return r.RunIf(ctx, check, nil)
-}
-
-// RunIf is Run for work that may no longer be wanted. due is asked once, with
-// the uncached check the pre-run fence read; when it declines, nothing is
-// evaluated or recorded and the attempt says NotDue. A nil due always runs.
-func (r *AddonCheckRuntimeRunner) RunIf(
-	ctx context.Context, check *fathomv1.AddonCheck, due func(context.Context, *fathomv1.AddonCheck) bool,
-) (RuntimeAttempt, error) {
-	attempt, err := r.execute(ctx, check, due)
+	attempt, err := r.execute(ctx, check)
 	if err != nil {
 		return attempt, err
-	}
-	if attempt.NotDue {
-		return attempt, nil
 	}
 	if attempt.Completed {
 		// A completed run has already been through publish, which is the only
@@ -372,9 +357,7 @@ func (r *AddonCheckRuntimeRunner) RunIf(
 }
 
 // execute is the run itself: resolve, admit, fence, evaluate, fence, publish.
-func (r *AddonCheckRuntimeRunner) execute(
-	ctx context.Context, check *fathomv1.AddonCheck, due func(context.Context, *fathomv1.AddonCheck) bool,
-) (RuntimeAttempt, error) {
+func (r *AddonCheckRuntimeRunner) execute(ctx context.Context, check *fathomv1.AddonCheck) (RuntimeAttempt, error) {
 	if r == nil || r.Client == nil || r.Registry == nil || r.Session == nil || r.Clients == nil ||
 		r.OperatorNamespace == "" || r.ManagerServiceAccount == "" {
 		return RuntimeAttempt{}, errRuntimeRunnerUnwired
@@ -472,9 +455,6 @@ func (r *AddonCheckRuntimeRunner) execute(
 		// "failed validation prevents publication": nothing has executed and
 		// nothing is written.
 		return r.discarded(budget, err), nil
-	}
-	if due != nil && !due(budget.Context(), fenced) {
-		return RuntimeAttempt{Fence: fence, NotDue: true}, nil
 	}
 	if policyErrs := validateAddonCheckPolicy(fenced, resolution.Adapter); len(policyErrs) > 0 {
 		return RuntimeAttempt{

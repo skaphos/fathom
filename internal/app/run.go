@@ -229,6 +229,7 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 	tracer := otel.Tracer(controller.TracerScope)
 	addonCheck := &controller.AddonCheckReconciler{
 		Client:       mgr.GetClient(),
+		APIReader:    mgr.GetAPIReader(),
 		Scheme:       mgr.GetScheme(),
 		Adapters:     adapterRegistry,
 		ProbeImage:   opts.ProbeImage,

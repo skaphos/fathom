@@ -492,7 +492,7 @@ func TestRuntimeWorkerPoolRunsOnlyInsideAnAdmissibleSession(t *testing.T) {
 // "nothing runtime-related was registered" is OBSERVED rather than asserted
 // from the shape of the code.
 //
-// Its cache and its client are recording wrappers, because two of this file's
+// Its cache and its API reader are recording wrappers, because two of this file's
 // properties are about IDENTITY rather than shape: the cache-sync gate handed
 // to the session and to both runtime reconcilers must be THE MANAGER'S cache
 // (a constant-true stand-in satisfies every non-nil assertion while promising a
@@ -506,7 +506,7 @@ type recordingManager struct {
 	indexes []string
 
 	syncCache *recordingCache
-	recClient *recordingClient
+	recReader *recordingReader
 }
 
 func (m *recordingManager) Add(r manager.Runnable) error {
@@ -522,7 +522,7 @@ func (m *recordingManager) GetFieldIndexer() client.FieldIndexer {
 
 func (m *recordingManager) GetCache() cache.Cache { return m.syncCache }
 
-func (m *recordingManager) GetClient() client.Client { return m.recClient }
+func (m *recordingManager) GetAPIReader() client.Reader { return m.recReader }
 
 // recordingCache makes the manager's own cache-sync gate observable. The wiring
 // must hand the session and both runtime reconcilers this cache's
@@ -546,26 +546,26 @@ func (c *recordingCache) syncCalls() int {
 	return c.calls
 }
 
-// recordingClient records the AddonCheck reads made through the manager's
-// client. RunRuntimeWork opens with exactly one of them, so a worker pool
+// recordingReader records the AddonCheck reads made through the manager's
+// uncached reader. RunRuntimeWork opens with exactly one of them, so a worker pool
 // draining the shared queue with the reconciler's own handler leaves a trace
 // no stand-in handler can forge.
-type recordingClient struct {
-	client.Client
+type recordingReader struct {
+	client.Reader
 	mu   sync.Mutex
 	gets []types.NamespacedName
 }
 
-func (c *recordingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+func (c *recordingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	if _, ok := obj.(*fathomv1.AddonCheck); ok {
 		c.mu.Lock()
 		c.gets = append(c.gets, key)
 		c.mu.Unlock()
 	}
-	return c.Client.Get(ctx, key, obj, opts...)
+	return c.Reader.Get(ctx, key, obj, opts...)
 }
 
-func (c *recordingClient) readAddonCheck(key types.NamespacedName) bool {
+func (c *recordingReader) readAddonCheck(key types.NamespacedName) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Contains(c.gets, key)
@@ -616,7 +616,7 @@ func newRecordingManager(t *testing.T) *recordingManager {
 	return &recordingManager{
 		Manager:   mgr,
 		syncCache: &recordingCache{Cache: mgr.GetCache()},
-		recClient: &recordingClient{Client: mgr.GetClient()},
+		recReader: &recordingReader{Reader: mgr.GetAPIReader()},
 	}
 }
 
@@ -749,6 +749,9 @@ func TestRuntimeWiringAttachesEverySeam(t *testing.T) {
 	}
 	if addonCheck.Runtime == nil {
 		t.Fatal("the AddonCheck reconciler has no runtime runner, so no runtime-backed check can execute")
+	}
+	if addonCheck.APIReader == nil || addonCheck.APIReader != mgr.GetAPIReader() {
+		t.Errorf("the AddonCheck reconciler reads queued checks through %T, want the manager's uncached APIReader", addonCheck.APIReader)
 	}
 	// Shared pool: the reconciler enqueues into the very scheduler the elected
 	// worker pool drains, not into one of its own.
@@ -1187,7 +1190,7 @@ func TestAttachedGateAndPoolDriveDispatchAndExecution(t *testing.T) {
 
 	// 2. Work enqueued through the reconciler's OWN queue reaches the
 	// reconciler's OWN handler on the elected pool: RunRuntimeWork opens by
-	// reading the enqueued AddonCheck through the manager's client.
+	// reading the enqueued AddonCheck through the manager's uncached reader.
 	work := execution.Work{
 		Definition: gateAddonType,
 		Check:      types.NamespacedName{Namespace: opts.Namespace, Name: "runtime-check"},
@@ -1196,7 +1199,7 @@ func TestAttachedGateAndPoolDriveDispatchAndExecution(t *testing.T) {
 		t.Fatalf("enqueue runtime work: %v", err)
 	}
 	waitFor(t, "the elected worker pool to execute the reconciler's runtime handler", func() bool {
-		return mgr.recClient.readAddonCheck(work.Check)
+		return mgr.recReader.readAddonCheck(work.Check)
 	})
 
 	// 3. The session's informer-sync gate is the manager's own cache: it
