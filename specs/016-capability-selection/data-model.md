@@ -21,7 +21,11 @@ that explains the two values.
 
 Validation, in the chart and in `Options.Validate`: known keys and states only;
 explicitly enabled `active-probes` needs coredns, node-local-dns, kube-state-metrics or
-cert-manager enabled. When it is on only by default, it is simply unused.
+cert-manager enabled. "Explicitly" means listed: the chart passes the declared value, not the
+effective one. When it is on only by default, it is simply unused.
+
+**Condition `ActiveProbes`** on `AddonCheck`: `False / CapabilityDisabled` while the adapter can
+probe and active probes are off, otherwise absent. No schema change.
 
 **Check state**: evaluated ⇄ not run (`Ready=False/CapabilityDisabled`, result `Unknown`,
 history kept). Both changes happen at the first reconcile after the manager restarts; on

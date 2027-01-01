@@ -95,7 +95,8 @@ PR 4.
 | **`rbac.create=false`**: no role is rendered; with a copy of 0.7.x's roles the manager starts and checks run, with and without a selection | render test, envtest | 3 |
 | **Custom name prefix and namespace**: kustomize prefix and Helm's `fullnameOverride`; impersonation targets the renamed accounts; names stay unique at Helm's 63-character limit | render tests | 2, 4 |
 | **0.7.x to a narrow selection in one step**: Helm removes the old objects; with `kubectl apply`, following the guide leaves none | kind, from the published 0.7.x | 3, 4 |
-| Node checks withdrawn in the right and the wrong order | kind | 3 |
+| Node checks withdrawn in the right and the wrong order, in a namespace other than the operator's | kind | 3 |
+| The guide's deletions leave a second install's objects alone | kind | 4 |
 | Active probes off: no API call from the active part | adapter tests | 3 |
 | A fake capability that ships off: absent from `config/default`, the bundle input and default chart output; on only when listed | generator, render and option tests | 2, 3, 4 |
 | The restricted overlay from `operator-rbac.md` grants no node-check write cluster-wide | render test | 2 |

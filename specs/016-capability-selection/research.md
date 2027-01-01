@@ -20,6 +20,9 @@ Read at `2de0fda`. "Tested" means tried in a throwaway directory for this spec.
   through `probe.Launcher`, and kube-state-metrics reads its Service only in
   `metrics_endpoint`. Their passive rules grant these today. CoreDNS's Service read is
   passive.
+- **Passive although it looks active**: cert-manager reads its webhook Service and webhook
+  configurations only when `webhookProbe` is on. They are plain reads with their own results,
+  so they keep running without active probes and stay with the adapter.
 
 So the split must be proved by running it. `owner_reference_permission_test.go` already
 impersonates an identity holding exactly the shipped roles in envtest. PR 1 extends that
@@ -58,6 +61,11 @@ environment variable lands on the prefixed Deployment and the binding names the 
 ServiceAccount. With a second `namePrefix` the base's objects are renamed again, for example
 to `fathom-fathom-controller-manager`.
 
+A mix of read-only and active variants can be refused at build time (tested, in both orders):
+each variant's JSON patch tests an annotation that the other kind sets. Two of the same kind
+pass. An `-active` variant must therefore include the adapter's role directory, not its
+read-only component.
+
 The cost is more objects in the default install, and the old impersonation Role left
 behind by plain `kubectl apply`.
 
@@ -92,13 +100,17 @@ watch those kinds. `Unknown` is the API's word for no evidence, and every `lastR
 accepts it, so `v1` does not change.
 
 Adapters must know not to probe. `adapter.Request` gains a field, `PolicyRule` the tag,
-and outcomes gain `Unknown`: additive, contract 1.2.0. Letting the create call fail would
+and outcomes gain `Unknown`: additive, contract 1.2.0. `Outcome.Valid`, `FamilyOutcome` and
+`FamilyRatioVerdict` must all know it: today each of the last two ignores unknown outcomes, so a
+family's `Pass` would hide it. Letting the create call fail would
 show the permission error the issue rules out.
 
 ## R8. Turning off node checks
 
 Each check owns its ServiceAccount, Role, RoleBinding, NetworkPolicy and DaemonSet, so
-deleting it removes them without the operator, before or after the switch. Of these, the
+deleting it removes them without the operator, before or after the switch. Report ConfigMaps
+are the exception: they are created without an owner and adopted later, which can be refused
+(#430). The guide says how to remove them; fixing it belongs to #430. Of these, the
 operator itself may delete only the DaemonSet. The admission policy has no owner and the
 operator cannot delete it; a cluster-wide delete grant to support giving up grants would
 be backwards.

@@ -135,7 +135,8 @@ up node agents.
 
 1. **Given** node checks exist, **When** they are deleted, their agents are gone, and
    the capability is then turned off, **Then** nothing the agents used remains except
-   the shared admission policy, which the guide removes last.
+   the shared admission policy and any report ConfigMaps without an owner (#430), which
+   the guide shows how to remove.
 2. **Given** the capability was turned off first, **When** the administrator reads a
    remaining check or the metrics, **Then** both show that checks are affected. The
    check warns that agents may still run, and deleting it removes them.
@@ -166,8 +167,11 @@ existing e2e suite.
 
 - **No adapters selected**: no impersonation grant may be rendered. An empty
   `resourceNames` list means every ServiceAccount, not none.
-- **A misspelled capability, or `active-probes` on with no adapter that can use it**:
-  rejected by the chart and by the manager.
+- **A misspelled capability, or `active-probes` listed as enabled with no adapter that
+  can use it**: rejected by the chart and by the manager. Turning off all adapters that
+  can probe is fine while `active-probes` is not listed; it is then unused.
+- **A kustomize overlay that lets one adapter probe and denies it to another**: the build
+  fails. Active probes are one setting for the whole install.
 - **A selection the chart cannot see**, such as in `config.data` or `extraEnv`: the
   chart rejects it, because the roles would not follow.
 - **A turned-off adapter's name** stays reserved; a runtime definition cannot take it.
@@ -209,9 +213,7 @@ existing e2e suite.
 - **FR-009**: The manager MUST NOT start anything belonging to a capability that is
   off, and MUST take the selection from configuration only.
 - **FR-010**: A check that needs a capability that is off MUST report it as in User
-  Story 3, never as a permission error. History MUST stay readable. One exception: a
-  kustomize overlay that mixes the read-only and active variants of the probing adapters
-  contradicts itself, and the read-only ones fail with a permission error.
+  Story 3, never as a permission error. History MUST stay readable.
 - **FR-011**: `HealthCheck`, `ClusterHealth` and retention MUST keep working for
   disabled kinds. All CRDs stay installed.
 - **FR-012**: Metrics MUST show which capabilities are on, and how many existing checks
@@ -240,7 +242,8 @@ existing e2e suite.
   permissions by exactly its exclusive rows in the table, in Helm and kustomize.
 - **SC-003**: The enabled checks run using only the rendered permissions.
 - **SC-004**: The check alone tells its reader which capability is off.
-- **SC-005**: After the withdrawal guide, nothing from a withdrawn capability is left.
+- **SC-005**: After the withdrawal guide, nothing from a withdrawn capability is left, and
+  nothing of another install was touched.
 - **SC-006**: An upgrade without a selection changes no effective permission.
 
 ## Assumptions

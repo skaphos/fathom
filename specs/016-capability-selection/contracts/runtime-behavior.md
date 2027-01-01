@@ -9,7 +9,7 @@ SPDX-License-Identifier: MIT
 | Off | Not started |
 |---|---|
 | `dns-check` | the `DNSCheck` controller |
-| `dns-check` and `active-probes` | the leftover-pod cleanup |
+| `dns-check`, and either `active-probes` or all of coredns, node-local-dns and kube-state-metrics | the leftover-pod cleanup |
 | a node check | that kind's controller. With both off, there is no cache for the kinds they manage, and the ServiceAccount cache covers the operator namespace only |
 | `addon-<name>` | the adapter is not registered |
 
@@ -26,7 +26,8 @@ runtime-definition path that would otherwise claim the name.
 | `lastResult` | `Unknown` |
 | `lastRunTime`, `lastReportName`, `lastRunTrigger` | unchanged |
 | `NodeHealthCheck` `summary` | cleared, so its wrapper shows the message |
-| `AgentReady`, `CoverageComplete`, `ReportsAuthentic`, and `AgentPrivileged` on `NodeHealthCheck` | `Unknown / CapabilityDisabled`: nobody is watching the agents |
+| `AgentReady`, `CoverageComplete`, `ReportsAuthentic`, on both node kinds | `Unknown / CapabilityDisabled`: nobody is watching the agents |
+| `AgentPrivileged`, which only `NodeHealthCheck` has | the same |
 
 If the status shows that agents had been scheduled, the message adds `Its node agents may
 still be running. Deleting this check removes them.`
@@ -41,6 +42,19 @@ With `active-probes` off, an adapter's active part makes no API call:
 |---|---|
 | does not mention it | `Skipped`, naming the capability |
 | enables the family, or sets cert-manager's `webhookProbe` to `true` | `Unknown`, naming the capability |
+
+For cert-manager the active part is the dry run only. The webhook checks that
+`webhookProbe` also enables are reads, and still run.
+
+Within a family, `Unknown` ranks below `Fail` and above `Warn`, as it does in the API. With
+ratio thresholds it is left out of the population, like `Error`, and a family that would
+otherwise be `Warn` or `Pass` becomes `Unknown`.
+
+While active probes are off, every `AddonCheck` whose adapter can use them carries a condition
+`ActiveProbes`, `False / CapabilityDisabled`. It is removed when they are back. A check whose
+condition does not match the current setting is due at the next reconcile, so neither an old
+`Pass` nor an old `Unknown` outlives the switch. An install that never turns them off never
+has the condition.
 
 **Check run requests** (spec 015): a request for a check whose capability is off is
 rejected with `CapabilityDisabled`. It is not accepted and left to time out.
@@ -63,7 +77,7 @@ deleted.
 
 1. Delete the checks of that kind, in Git first if they live there. Do not use
    `--cascade=orphan`.
-2. Wait until this lists nothing (for certificate checks, use
+2. Wait until this lists nothing for the checks you deleted (for certificate checks, use
    `source-kind=NodeCertificateCheck`):
 
    ```sh
@@ -73,22 +87,35 @@ deleted.
 
 3. Turn the capability off.
 4. Once no enabled capability uses it, delete the policy that protected the reports.
-   Today that means both node checks are off:
+   Today that means both node checks are off. Skip this if another Fathom install in the
+   cluster still runs node checks; its name is the same everywhere:
 
    ```sh
    kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy \
      fathom-node-report-authenticity
    ```
 
+**What can stay behind: report ConfigMaps.** Agents create them without an owner and the
+operator adds one afterwards. Clusters that enforce owner-reference permissions, such as
+OpenShift, refuse that outside the operator's namespace
+([#430](https://github.com/skaphos/fathom/issues/430)), and a report written just before the
+check was deleted may not have one yet. They hold the last results and grant nothing. Once the
+agents are gone, for each check you deleted:
+
+```sh
+kubectl -n <check-namespace> delete configmap \
+  -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/source-kind=NodeHealthCheck,fathom.skaphos.io/source-name=<check-name>
+```
+
 **If you skip steps 1 and 2**, the agents keep running, with their host mounts, root or
 host network if the check used them, and a token that can write their reports. Nothing
 reads the reports, repairs the agents or updates their image. The check and
-`fathom_capability_blocked_checks` show it. Deleting the checks still removes everything,
-because Kubernetes does it, not the operator. If a check was already deleted with
-`--cascade=orphan`, delete what the command in step 2 lists.
+`fathom_capability_blocked_checks` show it. Deleting the checks still removes the agents and
+their permissions, because Kubernetes does it, not the operator. If a check was already
+deleted with `--cascade=orphan`, delete by name the objects from step 2 that carry its name.
 
-**Probes.** Turn the capability off. If both probe capabilities are off, delete finished
-pods the old manager could not:
+**Probes.** Turn the capability off. If no cleanup runs any more, look for finished pods the
+old manager could not delete, and delete them by name in the namespaces of your checks:
 
 ```sh
 kubectl get pods -A -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/probe
@@ -102,19 +129,26 @@ Helm, and Argo CD or Flux with pruning on, delete what is no longer rendered, in
 the way from 0.7.x. Helm deletes it right after it updates the Deployment, so the old
 manager can miss a permission for the last seconds of its life.
 
-Plain `kubectl apply` deletes nothing. After applying the new overlay, delete by label. For
-an adapter that was turned off, this includes its active-probe roles:
+Plain `kubectl apply` deletes nothing. After applying the new overlay, delete by **exact
+name**. Labels and adapter names are the same in every install, so a deletion by label could
+remove another install's roles and accounts. (Fathom supports one install per cluster, and
+`fathomctl` refuses a second, but these commands must be safe anyway.)
+
+`<p>` is your name prefix, `fathom-` by default, and `<ns>` the operator namespace.
+
+| Turned off | ClusterRole and ClusterRoleBinding | In `<ns>` |
+|---|---|---|
+| an adapter | `<p>addon-<name>` | ServiceAccount `<p>addon-<name>`; Role and RoleBinding `<p>addon-impersonator-<name>` |
+| active probes, or an adapter that used them | `<p>addon-<name>-active`, `<p>manager-active-probes-<name>` | |
+| `dns-check` | `<p>manager-dns-check` | |
+| a node check | `<p>manager-<capability>` | Role and RoleBinding `<p>manager-<capability>` |
+
+For example, cilium:
 
 ```sh
-kubectl delete clusterrole,clusterrolebinding,role,rolebinding,serviceaccount -A \
-  -l fathom.skaphos.io/addon=cilium
-```
-
-For any other capability, `active-probes` included:
-
-```sh
-kubectl delete clusterrole,clusterrolebinding,role,rolebinding -A \
-  -l fathom.skaphos.io/capability=node-health-check
+kubectl delete clusterrole,clusterrolebinding fathom-addon-cilium
+kubectl -n fathom-system delete serviceaccount fathom-addon-cilium
+kubectl -n fathom-system delete role,rolebinding fathom-addon-impersonator-cilium
 ```
 
 To go from **0.7.x** straight to a narrow selection:
@@ -126,11 +160,11 @@ To go from **0.7.x** straight to a narrow selection:
 3. Delete what 0.7.x had and the overlay does not. Names assume the prefix `fathom-`;
    replace it if yours differs.
 
-   | Object | When | How |
-   |---|---|---|
-   | Role and RoleBinding `fathom-addon-impersonator` | always: it allows impersonating all 16 reader accounts | by name; it has neither label |
-   | ServiceAccount, ClusterRole and ClusterRoleBinding `fathom-addon-<name>` | for every adapter that is off | by the `addon` label, which 0.7.x already sets on these three |
-   | ValidatingAdmissionPolicy and ValidatingAdmissionPolicyBinding `fathom-node-report-authenticity` | when both node checks are off and no agent is left | by name, as in the withdrawal order |
+   | Object | When |
+   |---|---|
+   | Role and RoleBinding `fathom-addon-impersonator` | always: it allows impersonating all 16 reader accounts |
+   | ServiceAccount, ClusterRole and ClusterRoleBinding `fathom-addon-<name>` | for every adapter that is off |
+   | ValidatingAdmissionPolicy and ValidatingAdmissionPolicyBinding `fathom-node-report-authenticity` | when both node checks are off and no agent is left, in any install |
 
    The adapter names are `argocd`, `azure-workload-identity`, `cert-manager`, `cilium`,
    `coredns`, `descheduler`, `envoy-gateway`, `external-dns`, `external-secrets`, `istio`,

@@ -32,6 +32,7 @@ error.
 | `node_health_check=disabled` | everything else |
 | `unlisted=disabled`, `addon_envoy_gateway=enabled` | Envoy Gateway only, also after upgrades |
 | `unlisted=disabled`, `active_probes=enabled` | error: no selected adapter can use it |
+| coredns, node-local-dns, kube-state-metrics and cert-manager `disabled` | everything else; `active-probes` is on by default but unused, which is no error |
 | `unlisted=disabled` | starts, and logs that nothing will be checked |
 
 ## Helm
@@ -50,8 +51,11 @@ capabilities:
 
 - One template helper computes the effective state; the flags and every role come from
   it. Each capability's own default is generated into the chart's data file, so the chart
-  and the manager cannot differ. When the values differ from the shipped ones, the state of all capabilities is
-  passed as flags, which outrank environment and config file.
+  and the manager cannot differ.
+- When the values differ from the shipped ones, the chart passes every capability as a flag
+  with the **declared** value, empty for the ones not listed. Flags outrank environment and
+  config file, and the manager can still tell "listed as enabled" from "on by default": only
+  the first makes `active-probes` without a usable adapter an error.
 - The schema rejects unknown keys and adapter names. Rendering fails if `config.data`,
   `extraArgs` or `extraEnv` sets a capability.
 - With `rbac.create=false` only the flags are rendered. The administrator keeps the
@@ -86,11 +90,13 @@ The component's own roles then have no prefix; their bindings still find the man
 
 A component cannot react to another one, so `active-probes` has none. coredns,
 node-local-dns, kube-state-metrics and cert-manager come as `addon-<name>` (reads) and
-`addon-<name>-active` (the same plus its active probes); list one. The setting is
-global, so use the same variant for all of the four you select. In a mix, the
-reads-only ones would try to probe and fail for lack of permission. This is the one case
-where a check shows a permission error instead of `CapabilityDisabled`. Listing both
-variants of one adapter fails the build.
+`addon-<name>-active` (the same plus its active probes, and
+`FATHOM_CAPABILITIES_ACTIVE_PROBES=enabled`); list one.
+
+The setting is global, so use the same variant for all of the four you select. **A mix fails
+the build**: each variant tests and sets an annotation on the manager Deployment that
+`config/selective` provides, and the second kind finds the wrong value. Listing both variants
+of one adapter fails too.
 
 ## OLM
 

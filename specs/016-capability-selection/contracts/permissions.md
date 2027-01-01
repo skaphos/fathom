@@ -48,7 +48,8 @@ A row disappears with the last enabled capability marked in it.
 | `validatingadmissionpolicies`, `validatingadmissionpolicybindings` | `c g l u w` | | | x | x |
 
 `active-probes` creates pods through the reader accounts; the operator needs only
-`list` and `delete`, for the leftover-pod cleanup. The node markers also declare `get`
+`list` and `delete`, for the leftover-pod cleanup, and only while coredns, node-local-dns or
+kube-state-metrics is on. cert-manager starts no pods. The node markers also declare `get`
 on pods, but those controllers only list them.
 
 ## Reader accounts
@@ -65,6 +66,10 @@ These rules belong to `active-probes`, and need the adapter as well:
 | `kube-state-metrics` | `pods` | `c d g` | `metrics_endpoint` |
 | `kube-state-metrics` | `services` | `g` | `metrics_endpoint` |
 | `cert-manager` | `certificates`, `issuers` | `c` | admission dry run; RBAC cannot limit `create` to dry runs |
+
+cert-manager's reads of its webhook Service and webhook configurations stay passive. The
+`webhookProbe` threshold also turns on those plain read checks, and they keep running when
+active probes are off; only the dry run stops.
 
 Splitting a rule moves only the verbs above. All other verbs stay on the passive side, so
 the split changes no account's total. CoreDNS has one rule for pods and Services today: its
@@ -91,10 +96,13 @@ adapter uses; this table assumes it has landed.
   one `resourceNames` entry.
 - For `active-probes`, each of the four adapters gets a ClusterRole
   `addon-<name>-active`. The cleanup permission is `manager-active-probes-<name>`, one
-  per adapter that needs probe pods, so that kustomize can add each on its own.
+  per adapter that needs probe pods, so that kustomize can add each on its own. The marker
+  names a single `manager-active-probes`; the generator copies its rules into these three and
+  does not write that one.
 - Every object of a capability, ServiceAccounts included, carries the label
   `fathom.skaphos.io/capability`.
 - Every object that exists for one adapter also carries `fathom.skaphos.io/addon: <name>`:
   its ServiceAccount, its ClusterRole and binding, its impersonation Role and binding, and
-  its `-active` and `manager-active-probes-<name>` roles and bindings. Turning an adapter
-  off removes everything with that label.
+  its `-active` and `manager-active-probes-<name>` roles and bindings.
+- The labels are for finding objects. They are the same in every install, so nothing may be
+  deleted by label alone.
