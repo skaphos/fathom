@@ -1,0 +1,100 @@
+<!--
+SPDX-FileCopyrightText: 2026 Rillan AI LLC
+SPDX-License-Identifier: MIT
+-->
+# Contract: permissions per capability
+
+Built at `2de0fda` from the markers, the adapters' `RBACRules()`, the hand-written
+Roles and the client calls. PR 2 generates this table as
+`docs/reference/capabilities.md`.
+
+Verbs: `c` create, `d` delete, `g` get, `l` list, `p` patch, `u` update, `w` watch.
+
+> The operator token's power drops materially only when `dns-check`, `active-probes`
+> and both node checks are all off. The generated page carries this note too.
+
+## Core
+
+| Resource | Verbs | Used by |
+|---|---|---|
+| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers; `HealthCheck` and retention watch the check kinds; reporting `CapabilityDisabled` |
+| `addondefinitions`, `addondefinitionbindings` | `g l w`; `/status` `g p u` | runtime addon loading |
+| `healthreports` | `c d g l p w` | checks, history, retention |
+| `namespaces` | `g` | retention |
+| `events`, both groups | `c p` | all controllers |
+| `serviceaccounts`, operator namespace | `g l w` | finding reader accounts; runtime addon loading. Not declared today |
+| `leases`, operator namespace | `c g u` | leader election |
+| `events`, operator namespace | `c p` | leader election |
+| `tokenreviews`, `subjectaccessreviews` | `c` | metrics endpoint |
+
+## Operator, per capability
+
+A row disappears with the last enabled capability marked in it.
+
+| Resource | Verbs | `dns-check` | `active-probes` | `node-certificate-check` | `node-health-check` |
+|---|---|:-:|:-:|:-:|:-:|
+| `dnschecks/finalizers` | `u` | x | | | |
+| `nodecertificatechecks/finalizers` | `u` | | | x | |
+| `nodehealthchecks/finalizers` | `u` | | | | x |
+| `nodes` | `g` | | | | x |
+| `pods` | `c g` | x | | | |
+| `pods` | `d` | x | x | | |
+| `pods` | `l` | x | x | x | x |
+| `daemonsets` | `c d g l u w` | | | x | x |
+| `serviceaccounts`, all namespaces | `c g l u w` | | | x | x |
+| `configmaps` | `c g l u w` | | | x | x |
+| `configmaps`, operator namespace | `d` | | | x | x |
+| `roles`, `rolebindings`, `networkpolicies` | `c g l u w` | | | x | x |
+| `validatingadmissionpolicies`, `validatingadmissionpolicybindings` | `c g l u w` | | | x | x |
+
+`active-probes` creates pods through the reader accounts; the operator needs only
+`list` and `delete`, for the leftover-pod cleanup. The node markers also declare `get`
+on pods, but those controllers only list them.
+
+## Reader accounts
+
+Each `addon-<name>` owns one ServiceAccount, its ClusterRole, and `impersonate` on that
+one account. Reads are listed in
+[docs/reference/rbac.md](../../../docs/reference/rbac.md). Accounts are not shared.
+
+These rules belong to `active-probes`, and need the adapter as well:
+
+| Account | Resource | Verbs | Used for |
+|---|---|---|---|
+| `coredns`, `node-local-dns` | `pods` | `c d g` | `dns_resolution` |
+| `kube-state-metrics` | `pods` | `c d g` | `metrics_endpoint` |
+| `kube-state-metrics` | `services` | `g` | `metrics_endpoint` |
+| `cert-manager` | `certificates`, `issuers` | `c` | admission dry run; RBAC cannot limit `create` to dry runs |
+
+Splitting a rule moves only the verbs above. All other verbs stay on the passive side, so
+the split changes no account's total. CoreDNS has one rule for pods and Services today: its
+pod `get` moves, and its pod `list` and Service reads stay passive. #440 trims verbs that no
+adapter uses; this table assumes it has landed.
+
+## Who can run pods
+
+| Off | Directly | Through a DaemonSet |
+|---|---|---|
+| nothing | operator, three reader accounts | operator |
+| `dns-check` | three reader accounts | operator |
+| `dns-check`, `active-probes` | nobody | operator |
+| both node checks | operator, three reader accounts | nobody |
+| all four (the read-only example) | nobody | nobody |
+
+## Rendering rules
+
+- One ClusterRole and binding per operator capability, `manager-<capability>`. The core
+  keeps `manager-role` and `manager-rolebinding`, so an upgrade narrows them in place.
+  Each role is complete; shared permissions repeat. Namespaced permissions get a Role
+  and RoleBinding.
+- One impersonation Role per adapter, `addon-impersonator-<name>`, always with exactly
+  one `resourceNames` entry.
+- For `active-probes`, each of the four adapters gets a ClusterRole
+  `addon-<name>-active`. The cleanup permission is `manager-active-probes-<name>`, one
+  per adapter that needs probe pods, so that kustomize can add each on its own.
+- Every object of a capability, ServiceAccounts included, carries the label
+  `fathom.skaphos.io/capability`.
+- Every object that exists for one adapter also carries `fathom.skaphos.io/addon: <name>`:
+  its ServiceAccount, its ClusterRole and binding, its impersonation Role and binding, and
+  its `-active` and `manager-active-probes-<name>` roles and bindings. Turning an adapter
+  off removes everything with that label.

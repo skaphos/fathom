@@ -1,0 +1,197 @@
+<!--
+SPDX-FileCopyrightText: 2026 Rillan AI LLC
+SPDX-License-Identifier: MIT
+-->
+# Tasks: Capability Selection
+
+**Input**: Design documents from `specs/016-capability-selection/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/
+
+**Tests**: Included. The constitution requires direct coverage, and the plan lists the
+required proofs.
+
+**Organization**: One phase per pull request in the plan, instead of one per user story.
+Every phase ends in a state that can be released. Story labels show what each task serves;
+tasks in PRs 1 and 2 that serve every story have none.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: can run in parallel with other tasks of its phase (different files, nothing
+  unfinished it depends on)
+- **[Story]**: US1 no write access, US2 one capability off, US3 explain a check that does
+  not run, US4 withdraw, US5 upgrade unnoticed
+
+`task` means `go -C tools tool task`. Chart paths are under `deploy/helm/fathom-operator/`.
+
+---
+
+## Phase 1: Declare what the code uses (PR 1)
+
+**Goal**: The markers name every permission the code uses. Nothing is selectable and no
+effective permission changes.
+
+**Releasable because**: the merged operator role grants the same as before.
+
+- [ ] T001 Add an envtest suite in `internal/app/permissions_envtest_test.go` that starts the manager through `Run` as an impersonated identity holding only given rules, with reader accounts from `config/rbac/addons/` installed in the operator namespace. Add a helper that builds the rules from the `+kubebuilder:rbac` markers of a given list of source files
+- [ ] T002 In that suite, run one `AddonCheck` with the rules of all files except `internal/controller/nodecertificatecheck_controller.go` and `internal/controller/nodehealthcheck_controller.go`, using the `controllersFor` argument to leave those two controllers out. Confirm that it fails on the ServiceAccount read before T003
+- [ ] T003 Add the ServiceAccount `get;list;watch` marker to `internal/controller/addoncheck_controller.go`, with a comment naming `adapterClient` and the runtime definition watches. Run `task manifests` and `task helm:sync`; `config/rbac/role.yaml` must not change
+- [ ] T004 [P] Remove pod `get` from the markers in `internal/controller/nodecertificatecheck_controller.go` and `internal/controller/nodehealthcheck_controller.go`, keeping `list`
+- [ ] T005 In `internal/app/permissions_envtest_test.go`, run every check kind and the runtime definition controllers with the full shipped rules, and fail on any `Forbidden` response. Declare anything else it finds missing, and record it in `specs/016-capability-selection/research.md` under R1
+- [ ] T006 Update the ServiceAccount and pod rows in `docs/reference/operator-rbac.md` with the new users; `internal/controller/operator_rbac_doc_test.go` must pass
+- [ ] T007 Run `task ci` and `task verify-generated`; let CI run e2e. Commit as `fix(rbac):`
+
+**Checkpoint**: an `AddonCheck` runs without the node checks' markers.
+
+---
+
+## Phase 2: Split the roles (PR 2)
+
+**Goal**: One role per capability, generated for Helm and kustomize, with a reference table.
+Everything is still installed. Starts after #436 and #440.
+
+**Releasable because**: the sum of the new roles equals the old ones for every account, and the
+release note covers the three things an administrator may have to do.
+
+### Tests first
+
+- [ ] T008 [P] [US5] Record the effective permissions per account of the default install, for Helm and kustomize, at the commit this pull request starts from, in `scripts/testdata/rbac-baseline/`. Store the roles of the published 0.7.x chart in `scripts/testdata/rbac-0.7/` for T048
+- [ ] T009 [US5] Add `scripts/capability_rbac_test.go`: render the default install with Helm and with kustomize, add up the rules per account and scope, and compare with T008. The only accepted differences are redundant grants that another rule of the same account covers
+- [ ] T010 [P] Change `loadOperatorClusterRole` in `internal/controller/operator_rbac_doc_test.go` to return the rules of all operator roles and to fail if the role of any capability is missing. Move `internal/controller/operator_rbac_leastprivilege_test.go`, `internal/controller/runtime_rbac_guard_test.go` and `internal/controller/owner_reference_permission_test.go` to it
+
+### Implementation
+
+- [ ] T011 Create `internal/capability/capability.go` with the 20 capabilities: `ID`, `Kind` or `Adapter`, and `DefaultOn` ("true for all 20. A later capability may ship as false"). Import nothing from `internal/app`, `internal/adapter` or `internal/controller`. Add `internal/capability/capability_test.go`, and a test in `internal/app/run_test.go` that ties its adapters to `BuiltInAdapters()`
+- [ ] T012 Add `roleName=manager-<capability>` to the markers in `internal/controller/dnscheck_controller.go`, `nodecertificatecheck_controller.go` and `nodehealthcheck_controller.go`, following `contracts/permissions.md`. Markers on core resources keep the default role. Give `internal/probe/sweeper.go` one marker for `manager-dns-check` and one for `manager-active-probes`
+- [ ] T013 Make the core's ServiceAccount read from T003 a Role in the operator namespace (`namespace=system`). Move ConfigMap `delete` from `config/rbac/leader_election_role.yaml` to a Role of each node check, and update `TestLeaderElectionRoleGrantsExactVerbs`. With Helm, keep rendering that rule only when `leaderElect` is true, as today
+- [ ] T014 [P] Add a capability tag to `PolicyRule` in `pkg/adapter/rbac.go`. In `RBACRules()` of `internal/adapter/coredns/adapter.go`, `internal/adapter/nodelocaldns/adapter.go`, `internal/adapter/kubestatemetrics/adapter.go` and `internal/adapter/certmanager/adapter.go`, tag the rules listed in `contracts/permissions.md` under "Reader accounts", and split mixed rules so that pod `get` and the kube-state-metrics Service `get` are only in tagged ones. CoreDNS has one rule for pods and Services: split it by resource first. Every other verb stays on the passive side, so T009 still holds
+- [ ] T015 [P] In `internal/adapter/rbacgen/guard_test.go`, fail on a built-in rule with a write verb and no capability tag
+- [ ] T016 Extend `internal/adapter/rbacgen/rbacgen.go` to split the controller-gen output by role and write `config/rbac/core/`, `config/rbac/capabilities/<id>/` and the chart's `files/capability-rbac.yaml`. Follow the rendering rules in `contracts/permissions.md`: names, both labels (`fathom.skaphos.io/addon` on every per-adapter object, including `-active`, `manager-active-probes-<name>` and the impersonation Role), and one `resourceNames` entry per impersonation Role. Write each capability's `DefaultOn` into the chart data. Remove `config/rbac/role.yaml`, `config/rbac/addons/`, `files/manager-rules.yaml` and `files/addon-rbac.yaml`
+- [ ] T017 Point `config/rbac/kustomization.yaml` at the core and the capabilities that are on by default, generating that list, keeping the kustomize name-reference configuration for `resourceNames`. Update the `manifests`, `gen:addon-rbac`, `helm:sync` and `verify-generated` tasks in `Taskfile.yml`
+- [ ] T018 Render the roles in the chart's `templates/clusterrole.yaml` and `templates/addon-rbac.yaml` from `files/capability-rbac.yaml`, rendering those whose default in that file is on, still behind `rbac.create`
+- [ ] T019 [P] Generate `docs/reference/capabilities.md` from the same data, with the note on when the operator token's power drops. Link it from `docs/README.md`, `docs/reference/rbac.md` and `docs/reference/operator-rbac.md`
+- [ ] T020 [P] Move the `config/rbac/addons/*` cases in `scripts/e2e-shards.sh` to the new paths, and extend `scripts/e2e_shards_gate_test.go` so that every adapter's directory maps to a shard
+- [ ] T021 [P] Write the ADR in `docs/adr/`, with the next free number: one role per capability, markers as the source, shared permissions repeated
+- [ ] T022 [P] Add name tests to `scripts/capability_rbac_test.go`: another kustomize prefix and namespace, and Helm's `fullnameOverride` at 63 characters. Names stay unique, and each impersonation entry names a rendered ServiceAccount
+- [ ] T023 [P] Test the generator with a fake capability that ships off, in `internal/adapter/rbacgen/files_test.go`: its roles are generated, `config/rbac/kustomization.yaml` does not list them, and the chart data marks it off. In `scripts/capability_rbac_test.go`, render a temporary copy of the chart with that data and find none of its roles
+- [ ] T024 [US5] Rewrite "Restricted installs" in `docs/reference/operator-rbac.md` for `manager-node-certificate-check` and `manager-node-health-check`, as an overlay a reader can copy. Build that overlay in `scripts/capability_rbac_test.go` and assert that no ClusterRole bound to the operator grants a node-check write
+- [ ] T025 [US5] In `lifecyclePermissions` in `internal/cli/lifecycle.go`, add to `upgrade` the verb `delete` on ClusterRoles and ClusterRoleBindings, and on Roles, RoleBindings and ServiceAccounts in the release namespace. Cover it in `internal/cli/upgrade_test.go` and update "Permissions" in `docs/reference/fathomctl.md`
+- [ ] T026 [US5] Write the upgrade note in `RELEASE.md`. First and prominent: overlays that patch node-check writes out of `manager-role` must move to the new roles **before** upgrading, or they grant them cluster-wide again. Then: the running manager may report permission errors for a few seconds while the roles are replaced. Then: plain `kubectl apply` leaves the Role and RoleBinding `fathom-addon-impersonator` behind, which can be deleted once the new manager runs
+- [ ] T027 Run `task bundle` and compare the bundle's permissions per ServiceAccount with a bundle built from the commit this pull request starts from. Record the result in the pull request and in `specs/016-capability-selection/research.md` under R5
+- [ ] T028 Update `AGENTS.md`, `docs/authoring-adapters.md` and `docs/code-map.md` for the new layout and the rule tag. Run `task ci`; let CI run the full e2e suite. Commit as `refactor(rbac):`
+
+**Checkpoint**: same permissions, one role per capability, a generated table.
+
+---
+
+## Phase 3: Selection with Helm (PR 3) 🎯 MVP
+
+**Goal**: The manager and the chart follow one selection, and affected checks explain
+themselves.
+
+**Releasable because**: nothing changes without a selection. Helm users get the whole
+feature, with the withdrawal order in the chart notes.
+
+**Independent Test**: install Envoy Gateway only in kind. Its check reaches a verdict, and a
+`DNSCheck` reports `CapabilityDisabled`.
+
+### Tests first
+
+- [ ] T029 [P] [US2] Table tests in `internal/capability/selection_test.go` and `internal/app/options_test.go` for every row under "Manager" in `contracts/configuration.md`: flag over environment over file; unknown keys and variables; invalid states; `active-probes` named without an adapter that can use it; `unlisted: enabled` rejected with a message that explains `default` and `disabled`; and a fake capability with `DefaultOn` false, which only listing it turns on
+- [ ] T030 [P] [US3] Write an envtest in `internal/controller/capability_reporter_test.go` for the status table in `contracts/runtime-behavior.md`, for all three kinds: a former `Pass`, kept history fields, the node conditions including `AgentPrivileged`, the message when agents had been scheduled, one event per transition, and the result in `HealthCheck` and `ClusterHealth`
+- [ ] T031 [P] [US3] Adapter tests in the `adapter_test.go` of `internal/adapter/coredns`, `nodelocaldns`, `kubestatemetrics` and `certmanager`: with active probes off the client sees no call from the active part; `Skipped` when the check does not mention it, `Unknown` when it does
+- [ ] T032 [P] [US1] Render tests in `scripts/helm_capabilities_test.go`: each capability off alone, all off, and the read-only example, each compared with the generated table; no impersonation Role without adapters; rejected typos, `unlisted: enabled`, and selections in `config.data`, `extraArgs` and `extraEnv`; `rbac.create=false` renders flags and no role
+
+### Implementation: manager
+
+- [ ] T033 [US2] Implement the selection in `internal/capability/selection.go` as in `data-model.md`: "A listed state wins. Otherwise `Unlisted: disabled` means off, and `Unlisted: default` means the capability's own `DefaultOn`."
+- [ ] T034 [US2] Add `Capabilities` to `Options`, one `bindings()` row per capability plus `capabilities.unlisted`, and validation, in `internal/app/options.go`. Log a warning when nothing will be checked. Document the rows in `docs/reference/configuration.md`
+- [ ] T035 [US2] In `internal/app/run.go`, build only the selected controllers and adapters, and add the leftover-pod cleanup only when `dns-check` or `active-probes` is on. In `scopedCacheOptions`, limit ServiceAccounts to the operator namespace when both node checks are off and the namespace is set. Cover it in `internal/app/run_test.go`
+- [ ] T036 [US3] Add `internal/controller/capability_reporter.go`: one reporter used for the three kinds that writes the status from `contracts/runtime-behavior.md`, makes no other write, and has no `Owns`. Register it in `internal/app/run.go` in place of a disabled controller
+- [ ] T037 [US3] Report `CapabilityDisabled` for a disabled adapter in `internal/controller/addoncheck_controller.go`, before `runtimeBacked`, and keep its name reserved in `internal/adapter/registry/registry.go`. Cover both with runtime loading on and off in `internal/controller/addoncheck_controller_test.go`
+- [ ] T038 [US3] Treat a check whose `Ready` reason is `CapabilityDisabled` as due at once in the `AddonCheck`, `DNSCheck`, `NodeCertificateCheck` and `NodeHealthCheck` controllers under `internal/controller/`, with a test for each
+- [ ] T039 [US3] Add the active-probes field to `Request` and `OutcomeUnknown` in `pkg/adapter/adapter.go`, map the outcome to `Unknown` in `internal/controller/addoncheck_controller.go`, set `ContractVersion` to 1.2.0 in `pkg/adapter/version.go`, and update `docs/authoring-adapters.md` and `docs/architecture.md`
+- [ ] T040 [US3] Honor the field in `internal/adapter/coredns/adapter.go`, `internal/adapter/nodelocaldns/adapter.go`, `internal/adapter/kubestatemetrics/adapter.go` and `internal/adapter/certmanager/adapter.go` until T031 passes
+- [ ] T041 [P] [US4] Add `fathom_capability_enabled` and `fathom_capability_blocked_checks` to `internal/metrics/metrics.go`, set from the reporter and the `AddonCheck` controller. The second counts only checks that report `CapabilityDisabled` or have an explicitly requested part that is `Unknown`, is reported by the leader only, and drops checks that are deleted. Test a `Skipped` part, which does not count, and a deletion. Document them in `docs/guides/monitoring.md`
+- [ ] T042 [P] [US3] Add `CapabilityDisabled` to `blockingReasons` in `internal/cli/wait.go`, with a case in `internal/cli/wait_test.go`
+
+### Implementation: chart
+
+- [ ] T043 [US1] Add `capabilities` to the chart's `values.yaml` and a closed schema to `values.schema.json`. Add a test in `scripts/helm_capabilities_test.go` that the schema's adapter names equal the capability list. The comments on the two node-check values give the "delete the checks first" order
+- [ ] T044 [US1] Add one helper for the effective state to `templates/_helpers.tpl`. It reads the defaults from `files/capability-rbac.yaml`. It rejects `unlisted: enabled` with the explanation; the schema must let that value through, because its own error would not explain it. Use it for the flags in `templates/deployment.yaml` and for every role in `templates/clusterrole.yaml` and `templates/addon-rbac.yaml`, and fail on the rejected settings from T032
+- [ ] T045 [P] [US4] In `templates/NOTES.txt`, while a node check is off, print the order from `contracts/configuration.md` with the command that lists remaining agents
+- [ ] T046 [P] [US1] Ship the read-only example as `examples/read-only-values.yaml` in the chart, rendered by T032
+
+### Proofs
+
+- [ ] T047 [US2] In `internal/app/permissions_envtest_test.go`, run the enabled checks on only the rendered roles for each writing capability off alone and for the read-only example. Replace the marker helper from T001 with the rendered roles
+- [ ] T048 [US5] In the same suite, run with a copy of the 0.7.x roles from T008 as an `rbac.create=false` install, with and without a selection
+- [ ] T049 [US1] Add `test/e2e/capability_selection_test.go`: install the chart with Envoy Gateway only. Assert a verdict, a held leader Lease, a pruned report after deleting a check with a short `retention.report_window`, `CapabilityDisabled` on a `DNSCheck`, and `no` from `kubectl auth can-i` for impersonating the cilium account and for creating pods
+- [ ] T050 [US4] In the same file, turn a node check off with Helm in the right order and then in the wrong one. After deleting the check in the second case, its DaemonSet, ServiceAccount, Role, RoleBinding and NetworkPolicy are gone
+- [ ] T051 [US5] In the same file, upgrade the published 0.7.x chart to a narrow selection in one step and assert that none of the old objects remain. Skip with a clear message when the registry cannot be reached
+- [ ] T052 Give the new specs a shard in `scripts/e2e-shards.sh` and `.github/workflows/e2e.yml` with its own cluster, because they install the chart instead of the kustomize operator
+- [ ] T053 [US3] Add `CapabilityDisabled` to `docs/reference/status-conditions.md`, and a short Helm section with the withdrawal order to `docs/reference/configuration.md`. Say there that kustomize installs can turn a capability off in the manager, but keep its permissions until PR 4 ships
+- [ ] T054 Run `task ci`; let CI run the full e2e suite. Commit as `feat:`
+
+**Checkpoint**: #422's original request works with Helm.
+
+---
+
+## Phase 4: Kustomize, OLM and the guide (PR 4)
+
+**Goal**: Kustomize users build a selected install from parts. Everyone has one withdrawal
+guide.
+
+**Releasable because**: `config/default` renders what it did; everything else is new.
+
+**Independent Test**: build an overlay with `config/selective` and the Envoy Gateway
+component, and get the permissions the chart gives for the same selection.
+
+- [ ] T055 [P] [US1] Render tests in `scripts/kustomize_capabilities_test.go`: each component alone matches the generated table; the base plus the components that are on by default equals `config/default`; a fake capability that ships off is not in `config/default` and works when its component is added to it without `namePrefix`; the Envoy Gateway and read-only selections equal the chart's permissions; another prefix and namespace; both variants of one adapter fail the build
+- [ ] T056 [US1] Generate `config/components/capabilities/<id>/` in `internal/adapter/rbacgen/rbacgen.go`: a Component with the capability's directory and its environment variable. Give coredns, node-local-dns, kube-state-metrics and cert-manager a second `addon-<name>-active` variant. Add the path to `verify-generated` in `Taskfile.yml`
+- [ ] T057 [US1] Add `config/selective/kustomization.yaml`: the core roles, the manager and its metrics service, and `FATHOM_CAPABILITIES_UNLISTED=disabled`, with no prefix or namespace
+- [ ] T058 [P] [US1] Add a read-only example overlay in `config/samples/capabilities/read-only/kustomization.yaml`, built by T055 and left out of `config/samples/kustomization.yaml`
+- [ ] T059 [US4] Write `docs/guides/turning-off-capabilities.md` from `contracts/runtime-behavior.md`: what it is worth, the order per capability, what happens if it is skipped, removing old objects by label, and 0.7.x to a narrow selection, including the admission policy when both node checks go off. Link it from `docs/guides/README.md`, `RELEASE.md` and the chart's `templates/NOTES.txt`
+- [ ] T060 [P] [US2] Document kustomize and OLM in `docs/reference/configuration.md`, including that OLM keeps the bundle's permissions and cannot turn on a capability that ships off, that an overlay on `config/default` must not set `namePrefix`, and the permission error a mix of adapter variants causes. Remove the limitation noted in T053
+- [ ] T061 [US4] In `test/e2e/capability_selection_test.go`, apply the published 0.7.x `install.yaml` with `kubectl`, then a narrow overlay, then the guide's deletions. Assert that no role, binding or reader account of an unselected capability and no admission policy remains, and that the enabled check still runs
+- [ ] T062 After merge, build an overlay from the tagged GitHub URLs shown in `docs/reference/configuration.md` and record the result on #422
+- [ ] T063 Run `task ci`; let CI run the full e2e suite. Commit as `feat(kustomize):`
+
+**Checkpoint**: all install methods are covered. Check #422's criteria one by one, with a
+link to the proof for each, before closing it.
+
+---
+
+## Dependencies
+
+- PR 1 → PR 2 → PR 3 → PR 4. PR 2 also waits for #436 and #440.
+- Spec 015 adds its capability after PR 3, and its kustomize component after PR 4.
+
+| Phase | Order inside it |
+|---|---|
+| 1 | T001 → T002 → T003 → T005 → T006 → T007. T004 before T005 |
+| 2 | T008 before T009 and T016. T011 to T015 before T016. T016 → T017, T018 → T009 passes → T023 to T025, T027, T028 |
+| 3 | T033 → T034 → T035 → T036, T037 → T038. T039 → T040. T043 → T044 → T047 to T051 |
+| 4 | T056 and T057 → T055 passes → T059 → T061 |
+
+| Story | Complete after |
+|---|---|
+| US1 | PR 3 for Helm, PR 4 for kustomize |
+| US2 | PR 3 for Helm, PR 4 for kustomize |
+| US3 | PR 3 |
+| US4 | PR 3 for Helm, PR 4 for plain `kubectl` |
+| US5 | PR 2, proved again in PR 3 |
+
+## Parallel work
+
+- PR 2: T008, T010, T014, T015 before the generator; T019 to T022 and T023 after it.
+- PR 3: the four test tasks T029 to T032; then manager (T033 to T040) and chart (T043 to
+  T046) side by side.
+- PR 4: T055, T058 and T060.
+
+## Implementation strategy
+
+The MVP is PR 3: it is the first one a user notices, and covers #422's original request.
+PRs 1 and 2 are worth releasing alone because they make the permissions accurate and
+reviewable. Stopping after PR 3 leaves a complete Helm feature. Before implementing, run
+`/speckit-analyze`; after PR 4, the mandatory adversarial review.
