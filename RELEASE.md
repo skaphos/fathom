@@ -513,7 +513,7 @@ Container builds are hardened for reproducibility and supply-chain integrity:
   on a schedule and review the diff in a PR.
 - **BuildKit cache mounts** (SKA-305) keep the Go module and build caches out of
   image layers. All three Dockerfiles pin the Dockerfile frontend at
-  `docker/dockerfile:1.28.0`, so builds require BuildKit (the default for modern
+  `docker/dockerfile:1.29.0`, so builds require BuildKit (the default for modern
   `docker build` / `buildx`).
 
 **Releases MUST deploy the manager by digest, never by a mutable tag.** The
