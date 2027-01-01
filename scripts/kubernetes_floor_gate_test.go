@@ -22,13 +22,7 @@ import (
 // fails this test until ENVTEST_MIN_K8S_VERSION, the version
 // `task test:min-k8s` tests, and every place that states it move too.
 func TestKubernetesFloorInSync(t *testing.T) {
-	var taskfile struct {
-		Vars struct {
-			Current string `json:"ENVTEST_K8S_VERSION"`
-			Floor   string `json:"ENVTEST_MIN_K8S_VERSION"`
-		} `json:"vars"`
-	}
-	readFloorYAML(t, "Taskfile.yml", &taskfile)
+	taskfile := readKubernetesVersions(t)
 	current := goModKubernetesMinor(t)
 	if want := fmt.Sprintf("1.%d", current); taskfile.Vars.Current != want {
 		t.Errorf("ENVTEST_K8S_VERSION = %q, want %q to match k8s.io/api in go.mod", taskfile.Vars.Current, want)
@@ -83,6 +77,21 @@ func TestKubernetesFloorInSync(t *testing.T) {
 			}
 		}
 	}
+}
+
+// kubernetesVersions are the Taskfile's Kubernetes version settings.
+type kubernetesVersions struct {
+	Vars struct {
+		Current string `json:"ENVTEST_K8S_VERSION"`
+		Floor   string `json:"ENVTEST_MIN_K8S_VERSION"`
+	} `json:"vars"`
+}
+
+func readKubernetesVersions(t *testing.T) kubernetesVersions {
+	t.Helper()
+	var v kubernetesVersions
+	readFloorYAML(t, "Taskfile.yml", &v)
+	return v
 }
 
 // goModKubernetesMinor returns N for the k8s.io/api v0.N.x requirement.
