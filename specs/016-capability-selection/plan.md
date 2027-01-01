@@ -66,7 +66,7 @@ internal/controller/       # roleName on markers; capability_reporter.go; AddonC
 internal/adapter/          # rbacgen; active probes in four adapters
 pkg/adapter/               # PolicyRule tag, Request field, OutcomeUnknown, 1.2.0
 internal/cli/wait.go       # CapabilityDisabled is final
-config/{rbac/core,rbac/capabilities,components/capabilities,selective}/
+config/{rbac/capabilities,components/capabilities,selective}/
 deploy/helm/fathom-operator/   # values, schema, helper, templates, notes, example
 docs/, test/e2e/
 ```
@@ -107,6 +107,9 @@ feature.
 
 ## Risks
 
+- **Checkpoints that depend on moved files.** PR 2 deletes `config/rbac/addons/` and two chart
+  files that tests read, including PR 1's. Each pull request migrates every reader of what it
+  moves.
 - **Guards that go blind.** `operator_rbac_doc_test.go`,
   `operator_rbac_leastprivilege_test.go`, `runtime_rbac_guard_test.go` and
   `owner_reference_permission_test.go` read one role file, and several only assert that

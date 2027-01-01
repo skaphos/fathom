@@ -35,8 +35,8 @@ return the check is due at once.
 
 | File | Content |
 |---|---|
-| `config/rbac/core/role.yaml` | `manager-role` and the core's namespaced Role |
-| `config/rbac/capabilities/<id>/` | one capability's roles, bindings and reader account; replaces the rest of `config/rbac/role.yaml` and `config/rbac/addons/` |
+| `config/rbac/role.yaml` | the core: `manager-role` and the ServiceAccount Role. Same path as today, less content |
+| `config/rbac/capabilities/<id>/` | one capability's roles, bindings and reader account; replaces the rest of `role.yaml` and `config/rbac/addons/`. Its `kustomization.yaml` lists those on by default, for `config/default` |
 | `config/components/capabilities/<id>/` | that directory plus its environment variable |
 | chart `files/capability-rbac.yaml` | rules and default by capability; replaces `manager-rules.yaml` and `addon-rbac.yaml` |
 | `docs/reference/capabilities.md` | the reference table |
