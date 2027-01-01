@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -251,37 +253,91 @@ var checkKeyDetails = []string{
 }
 
 // checkKey identifies a check across two reports. Family and target are not
-// enough on their own: without the distinguishing details the last result per
-// target overwrote the rest, and a changed DiskHeadroom beside an unchanged
-// final item read as "unchanged".
+// enough on their own, so the details that say what was checked are part of it.
+//
+// A stored report is immutable and may come from an older release, and it must
+// still compare correctly with a new one. So when an evaluator starts to set or
+// spell one of these details differently, map the old form to the new one in
+// identityDetail instead of relying on the evaluator alone.
 func checkKey(c fathomv1.HealthReportCheck) string {
 	key := c.Family + "|" + c.TargetRef.Kind + "/" + c.TargetRef.Namespace + "/" + c.TargetRef.Name
 	for _, detail := range checkKeyDetails {
-		key += "|" + c.Details[detail]
+		key += "|" + identityDetail(c, detail)
 	}
 	return key
 }
 
+// identityDetail returns a detail in the one form used to compare reports.
+func identityDetail(c fathomv1.HealthReportCheck, detail string) string {
+	value := c.Details[detail]
+	switch detail {
+	case "source":
+		// A lone certificate has a bare source and gets "#0" once the file holds
+		// more, but it is still the first certificate.
+		value = strings.TrimSuffix(value, "#0")
+		// A kubeconfig that could not be reached used to be called a file.
+		if value == "kubeconfig" {
+			value = "file"
+		}
+	case "recordType":
+		// The DNS adapters left it out when no probe ran. They only look up hosts.
+		if value == "" && c.TargetRef.Kind == "DNSName" {
+			value = string(fathomv1.DNSRecordHost)
+		}
+	}
+	return value
+}
+
+// changedCheckCount counts the checks that changed result, appeared or went
+// away. Several results can share a key, because a definition may check one
+// thing in several ways. Evaluators run in a fixed order, so those are paired by
+// position.
 func changedCheckCount(newer, older *fathomv1.HealthReport) int {
-	prev := make(map[string]fathomv1.HealthReportResult, len(older.Spec.Checks))
-	for _, c := range older.Spec.Checks {
-		prev[checkKey(c)] = c.Result
+	changed, added, removed := pairChecks(newer.Spec.Checks, older.Spec.Checks, checkKey, nil)
+	// Older releases left out the condition type when the object could not be
+	// read. It cannot be recovered, so such a result is paired with one on the
+	// same target that is otherwise unaccounted for.
+	untyped := func(c fathomv1.HealthReportCheck) bool { return c.Details["conditionType"] == "" }
+	late, added, removed := pairChecks(added, removed, func(c fathomv1.HealthReportCheck) string {
+		c.Details = maps.Clone(c.Details)
+		delete(c.Details, "conditionType")
+		return checkKey(c)
+	}, func(a, b fathomv1.HealthReportCheck) bool { return untyped(a) != untyped(b) })
+	return changed + late + len(added) + len(removed)
+}
+
+// pairChecks pairs the checks of two reports that have the same key and, when
+// match is set, satisfy it. It returns how many pairs differ in result, and the
+// checks left without a partner.
+func pairChecks(newer, older []fathomv1.HealthReportCheck, key func(fathomv1.HealthReportCheck) string,
+	match func(a, b fathomv1.HealthReportCheck) bool,
+) (changed int, added, removed []fathomv1.HealthReportCheck) {
+	waiting := make(map[string][]int, len(older))
+	for i, c := range older {
+		k := key(c)
+		waiting[k] = append(waiting[k], i)
 	}
-	changed := 0
-	seen := make(map[string]bool, len(newer.Spec.Checks))
-	for _, c := range newer.Spec.Checks {
-		k := checkKey(c)
-		seen[k] = true
-		if r, ok := prev[k]; !ok || r != c.Result {
+	paired := make([]bool, len(older))
+	for _, c := range newer {
+		k := key(c)
+		at := slices.IndexFunc(waiting[k], func(i int) bool { return match == nil || match(c, older[i]) })
+		if at < 0 {
+			added = append(added, c)
+			continue
+		}
+		i := waiting[k][at]
+		waiting[k] = slices.Delete(waiting[k], at, at+1)
+		paired[i] = true
+		if older[i].Result != c.Result {
 			changed++
 		}
 	}
-	for k := range prev {
-		if !seen[k] {
-			changed++
+	for i, c := range older {
+		if !paired[i] {
+			removed = append(removed, c)
 		}
 	}
-	return changed
+	return changed, added, removed
 }
 
 // reportSummary derives a one-line summary: the report itself carries none,

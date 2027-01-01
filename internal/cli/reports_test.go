@@ -296,6 +296,91 @@ func TestChangedCheckCount_DistinguishesResultsOnOneTarget(t *testing.T) {
 	}
 }
 
+// storedCheck is one check as a report stores it.
+func storedCheck(family, kind, name string, result fathomv1.HealthReportResult, details map[string]string) fathomv1.HealthReportCheck {
+	return fathomv1.HealthReportCheck{Family: family, Result: result, Details: details,
+		TargetRef: fathomv1.HealthReportTargetRef{Kind: kind, Name: name}}
+}
+
+// One check must be recognised as itself although the two reports describe it
+// differently: because a certificate file gained or lost a certificate, because
+// several definition checks score one thing, or because the older report was
+// written by a release that left a detail out. Every case is compared in both
+// directions.
+func TestChangedCheckCount_RecognisesTheSameCheck(t *testing.T) {
+	t.Parallel()
+	const pass, fail, errored = fathomv1.HealthReportResultPass, fathomv1.HealthReportResultFail, fathomv1.HealthReportResultError
+	cert := func(path, source string, result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		return storedCheck("node_certificates", "Node", "n", result, map[string]string{"path": path, "source": source})
+	}
+	lookup := func(result fathomv1.HealthReportResult, details map[string]string) fathomv1.HealthReportCheck {
+		return storedCheck("dns_resolution", "DNSName", "kubernetes.default", result, details)
+	}
+	condition := func(result fathomv1.HealthReportResult, conditionType string) fathomv1.HealthReportCheck {
+		details := map[string]string{"conditionType": conditionType}
+		if conditionType == "" {
+			details = nil
+		}
+		return storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, details)
+	}
+	type rows = []fathomv1.HealthReportCheck
+
+	for _, tc := range []struct {
+		name string
+		a, b rows
+		want int
+	}{
+		{"bundle grows from one certificate",
+			rows{cert("/a.crt", "file", pass)}, rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass)}, 1},
+		{"bundle grows from two certificates",
+			rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass)},
+			rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass), cert("/a.crt", "file#2", pass)}, 1},
+		{"bundle in a directory grows",
+			rows{cert("/d/a.crt", "dir:a.crt", pass)}, rows{cert("/d/a.crt", "dir:a.crt#0", pass), cert("/d/a.crt", "dir:a.crt#1", pass)}, 1},
+		{"kubeconfig chain grows beside an unchanged CA",
+			rows{cert("/k.conf", "kubeconfig:client:a", pass), cert("/k.conf", "kubeconfig:ca:a", pass)},
+			rows{cert("/k.conf", "kubeconfig:client:a#0", pass), cert("/k.conf", "kubeconfig:client:a#1", pass), cert("/k.conf", "kubeconfig:ca:a", pass)}, 1},
+		{"first certificate of a grown bundle also changed",
+			rows{cert("/a.crt", "file", pass)}, rows{cert("/a.crt", "file#0", fail), cert("/a.crt", "file#1", pass)}, 2},
+
+		{"two definition checks on one condition, second changes",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(pass, "Ready"), condition(pass, "Ready")}, 1},
+		{"two definition checks on one condition, first changes",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(fail, "Ready"), condition(fail, "Ready")}, 1},
+		{"two definition checks on one condition, both change",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(fail, "Ready"), condition(pass, "Ready")}, 2},
+		{"one of two definition checks is removed",
+			rows{condition(pass, "Ready"), condition(pass, "Ready")}, rows{condition(pass, "Ready")}, 1},
+
+		{"stored lookup without a record type, changed",
+			rows{lookup(errored, map[string]string{"target": "kubernetes.default"})}, rows{lookup(pass, map[string]string{"recordType": "Host"})}, 1},
+		{"stored lookup without a record type, unchanged",
+			rows{lookup(errored, nil)}, rows{lookup(errored, map[string]string{"recordType": "Host"})}, 0},
+		{"stored condition without its type, changed", rows{condition(errored, "")}, rows{condition(pass, "Available")}, 1},
+		{"stored condition without its type, unchanged", rows{condition(errored, "")}, rows{condition(errored, "Available")}, 0},
+		{"stored condition without its type beside another",
+			rows{condition(pass, "Available"), condition(errored, "")}, rows{condition(pass, "Available"), condition(errored, "Ready")}, 0},
+		{"stored unreachable kubeconfig", rows{cert("/k.conf", "file", errored)}, rows{cert("/k.conf", "kubeconfig", errored)}, 0},
+
+		{"different record types are different checks",
+			rows{lookup(pass, map[string]string{"recordType": "A", "resolver": "cluster"})},
+			rows{lookup(pass, map[string]string{"recordType": "AAAA", "resolver": "cluster"})}, 2},
+		{"different conditions are different checks", rows{condition(pass, "Ready")}, rows{condition(pass, "Available")}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: tc.a}}
+			b := &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: tc.b}}
+			if got := changedCheckCount(b, a); got != tc.want {
+				t.Errorf("a to b: changed checks = %d, want %d", got, tc.want)
+			}
+			if got := changedCheckCount(a, b); got != tc.want {
+				t.Errorf("b to a: changed checks = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // A report whose check was deleted stays listable under the check's name and
 // is marked as retained with the deletion time; the full view prints the
 // source UID (spec 014, contracts/retention.md).
