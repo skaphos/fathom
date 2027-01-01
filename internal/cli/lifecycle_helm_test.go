@@ -7,9 +7,13 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +24,11 @@ import (
 	kubefake "helm.sh/helm/v4/pkg/kube/fake"
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 
 	helmchart "github.com/skaphos/fathom/deploy/helm"
 )
@@ -237,9 +246,106 @@ func TestPreflightKubernetesVersionAgreesWithHelm(t *testing.T) {
 			}
 			f := newFactory()
 			f.serverVersion = func(context.Context, *factory) (string, error) { return version, nil }
-			err := preflightKubernetesVersion(ctx, f, "1.0.0", nil)
+			_, err := preflightKubernetesVersion(ctx, f, "1.0.0", nil)
 			if accepted := err == nil; accepted != want {
 				t.Errorf("preflight accepted = %v, want %v (%v)", accepted, want, err)
+			}
+		})
+	}
+}
+
+// helmBackedReleases runs the real Helm action first, so its version check
+// counts, and then the fake, which plays the cluster's part of the release.
+type helmBackedReleases struct {
+	*fakeReleaseClient
+	helm *helmReleaseClient
+}
+
+func (r *helmBackedReleases) Install(ctx context.Context, req releaseRequest) (*helmRelease, error) {
+	if _, err := r.helm.Install(ctx, req); err != nil {
+		return nil, err
+	}
+	return r.fakeReleaseClient.Install(ctx, req)
+}
+
+func (r *helmBackedReleases) Upgrade(ctx context.Context, req releaseRequest) (*helmRelease, error) {
+	if _, err := r.helm.Upgrade(ctx, req); err != nil {
+		return nil, err
+	}
+	return r.fakeReleaseClient.Upgrade(ctx, req)
+}
+
+// While a control plane is being upgraded, one API server can report the
+// minimum and the next an older version. The verbs must decide once, before
+// the CRDs change: a refusal from Helm's own reading would come after.
+func TestLifecycleDecidesOnOneKubernetesVersionReading(t *testing.T) {
+	for _, verb := range []string{"install", "upgrade"} {
+		t.Run(verb, func(t *testing.T) {
+			withVersion(t, "v0.6.0", true)
+			var env *lifecycleEnv
+			if verb == "install" {
+				env = newLifecycleEnv(t, namespaceObj("fathom-system"))
+			} else {
+				env = upgradeEnv(t, "0.5.1", "0.5.1", nil, nil)
+			}
+
+			// The first reading is supported, every later one is not.
+			var readings atomic.Int32
+			write := func(w http.ResponseWriter, v any) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(v)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/version":
+					v := version.Info{Major: "1", Minor: "34", GitVersion: "v1.34.9"}
+					if readings.Add(1) == 1 {
+						v = version.Info{Major: "1", Minor: "35", GitVersion: "v1.35.0"}
+					}
+					write(w, v)
+				case "/api":
+					write(w, metav1.APIVersions{Versions: []string{"v1"}})
+				case "/api/v1":
+					write(w, metav1.APIResourceList{GroupVersion: "v1"})
+				case "/apis":
+					write(w, metav1.APIGroupList{})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			helm := memoryHelm(t)
+			if verb == "upgrade" {
+				if _, err := helm.Install(context.Background(), releaseRequest{Name: "fathom", Namespace: "fathom-system", Version: "0.5.1", Values: imageValues("0.5.1")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newConfig, cache := helm.newConfig, t.TempDir()
+			helm.newConfig = func(namespace string) (*action.Configuration, error) {
+				cfg, err := newConfig(namespace)
+				if err != nil {
+					return nil, err
+				}
+				flags := genericclioptions.NewConfigFlags(false)
+				flags.APIServer, flags.CacheDir = &srv.URL, &cache
+				cfg.RESTClientGetter = flags
+				cfg.Capabilities = nil // as in production: Helm asks the cluster
+				return cfg, nil
+			}
+			env.f.newReleaseClient = func(*factory) (releaseClient, error) {
+				return &helmBackedReleases{fakeReleaseClient: env.rc, helm: helm}, nil
+			}
+			env.f.clientConfig = func(*globalOptions) clientcmd.ClientConfig {
+				return stubClientConfig{cfg: &rest.Config{Host: srv.URL}, namespace: "team-a"}
+			}
+			env.f.serverVersion = discoverServerVersion
+
+			if _, _, err := execVerb(env.f, verb); err != nil {
+				t.Fatalf("%s: %v\nwrites: %v", verb, err, env.log.all())
+			}
+			if n := readings.Load(); n != 1 {
+				t.Errorf("the Kubernetes version was read %d times, want once", n)
 			}
 		})
 	}

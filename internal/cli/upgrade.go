@@ -365,7 +365,8 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 			return pendingRefusal(in, unsafe)
 		}
 	}
-	if err := preflightKubernetesVersion(ctx, f, version, in); err != nil {
+	kubeVersion, err := preflightKubernetesVersion(ctx, f, version, in)
+	if err != nil {
 		return err
 	}
 	// A dry run changes nothing, so a read-only identity may still see the plan.
@@ -404,7 +405,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	// images always on top (FR-007, FR-025).
 	vals := mergeValues(mergeValues(in.values, env.userValues), imageValues(version))
 	plan.Values = redactValues(vals)
-	if _, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true}); err != nil {
+	if _, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true, KubeVersion: kubeVersion}); err != nil {
 		return err
 	}
 
@@ -471,7 +472,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	if _, err := env.rc.Upgrade(ctx, releaseRequest{
 		Name: in.Release, Namespace: in.Namespace, Version: version,
-		Values: mergeValues(env.userValues, imageValues(version)), ReuseValues: true, Timeout: opts.timeout,
+		Values: mergeValues(env.userValues, imageValues(version)), ReuseValues: true, Timeout: opts.timeout, KubeVersion: kubeVersion,
 	}); err != nil {
 		return fmt.Errorf("%w\nThe CRDs are already at v%s's schema; the operator was not upgraded. To recover:\n"+
 			"  inspect: helm history %s -n %s\n"+

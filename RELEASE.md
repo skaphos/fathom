@@ -497,7 +497,8 @@ Kubernetes is upgraded.** `fathomctl upgrade` refuses with
 `kubernetes-unsupported`, and `helm upgrade` fails with `chart requires
 kubeVersion`. Neither changes the installed release, which keeps running.
 
-1. Upgrade Kubernetes to 1.35 or later first. Leave the installed Fathom
+1. Upgrade Kubernetes to 1.35 or later first, and wait until every API server
+   runs it. `fathomctl` asks one of them, once. Leave the installed Fathom
    release in place.
 2. Then upgrade Fathom as usual.
 

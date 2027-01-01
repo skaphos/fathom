@@ -122,7 +122,8 @@ func runInstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *lifec
 	default:
 		return notHelmRefusal(in)
 	}
-	if err := preflightKubernetesVersion(ctx, f, version, nil); err != nil {
+	kubeVersion, err := preflightKubernetesVersion(ctx, f, version, nil)
+	if err != nil {
 		return err
 	}
 	if err := preflightPermissions(ctx, f, env.c, lifecyclePermissions("install", ns, permissionScope{createNamespace: opts.createNamespace})); err != nil {
@@ -142,7 +143,7 @@ func runInstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *lifec
 	}
 
 	vals := mergeValues(env.userValues, imageValues(version))
-	req := releaseRequest{Name: opts.release, Namespace: ns, Version: version, Values: vals, CreateNamespace: opts.createNamespace, Timeout: opts.timeout}
+	req := releaseRequest{Name: opts.release, Namespace: ns, Version: version, Values: vals, CreateNamespace: opts.createNamespace, Timeout: opts.timeout, KubeVersion: kubeVersion}
 	if _, err := env.rc.Render(ctx, req); err != nil {
 		return err
 	}
