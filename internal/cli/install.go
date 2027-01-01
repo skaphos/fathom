@@ -122,6 +122,9 @@ func runInstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *lifec
 	default:
 		return notHelmRefusal(in)
 	}
+	if err := preflightKubernetesVersion(ctx, f, version, nil); err != nil {
+		return err
+	}
 	if err := preflightPermissions(ctx, f, env.c, lifecyclePermissions("install", ns, permissionScope{createNamespace: opts.createNamespace})); err != nil {
 		return err
 	}

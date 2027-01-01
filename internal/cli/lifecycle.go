@@ -13,11 +13,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	helmchart "github.com/skaphos/fathom/deploy/helm"
 )
 
 // The lifecycle verbs (install, upgrade, uninstall, status) drive the chart
@@ -59,6 +63,7 @@ const (
 	reasonMultipleInstalls      = "multiple-installs"
 	reasonReleasePending        = "release-pending"
 	reasonMissingPermissions    = "missing-permissions"
+	reasonKubernetesUnsupported = "kubernetes-unsupported"
 	reasonNamespaceMissing      = "namespace-missing"
 	reasonRollbackRefused       = "rollback-refused"
 	reasonUnknownKinds          = "unknown-kinds"
@@ -648,6 +653,55 @@ func preflightPermissions(ctx context.Context, f *factory, c client.Client, perm
 		Detail: "the kubeconfig identity lacks: " + strings.Join(missing, "; "),
 		Next:   "rerun with a cluster-admin-level identity (see docs/reference/fathomctl.md, Permissions)",
 	}
+}
+
+// preflightKubernetesVersion refuses a cluster outside the embedded chart's
+// kubeVersion. Helm makes the same comparison, but only once it creates the
+// release, which is after the verbs have applied or replaced CRDs. installed is
+// the release an upgrade would replace, nil for an install.
+func preflightKubernetesVersion(ctx context.Context, f *factory, chartVersion string, installed *install) error {
+	ch, err := helmchart.Load(chartVersion)
+	if err != nil {
+		return fmt.Errorf("load the embedded chart: %w", err)
+	}
+	server, err := f.serverVersion(ctx, f)
+	if err != nil {
+		return fmt.Errorf("read the Kubernetes version: %w", err)
+	}
+	if helmAcceptsKubernetes(ch.Metadata.KubeVersion, server) {
+		return nil
+	}
+	// Helm also refuses a version it cannot parse; say so instead of calling a
+	// possibly recent cluster too old.
+	if _, err := semver.NewVersion(server); err != nil {
+		return fmt.Errorf("the cluster reports Kubernetes version %q, which Helm cannot compare with the chart's %s: %w; nothing was changed",
+			server, ch.Metadata.KubeVersion, err)
+	}
+	unchanged := "nothing was changed"
+	if installed != nil {
+		unchanged = fmt.Sprintf("the installed v%s was not changed and can stay until the cluster is upgraded", installed.Version)
+	}
+	return refusal{
+		Reason: reasonKubernetesUnsupported,
+		Detail: fmt.Sprintf("the cluster runs Kubernetes %s; Fathom v%s supports %s; %s", server, chartVersion, ch.Metadata.KubeVersion, unchanged),
+		Next:   "upgrade Kubernetes first, then rerun",
+	}
+}
+
+func discoverServerVersion(ctx context.Context, f *factory) (string, error) {
+	cfg, err := f.restConfig()
+	if err != nil {
+		return "", err
+	}
+	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		return "", err
+	}
+	v, err := dc.ServerVersionWithContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	return v.GitVersion, nil
 }
 
 // selfAccessReview asks the API server whether the caller may do p.

@@ -202,3 +202,45 @@ func TestHelmReleaseClientMergeValuesUsesHelmSemantics(t *testing.T) {
 		t.Error("a missing values file was accepted")
 	}
 }
+
+// The preflight must decide exactly as Helm does when it creates the release:
+// stricter blocks a good cluster, looser lets CRDs change before Helm refuses.
+// The last three are versions Helm itself cannot parse from a live cluster.
+func TestPreflightKubernetesVersionAgreesWithHelm(t *testing.T) {
+	ctx := context.Background()
+	for version, want := range map[string]bool{
+		"v1.34.13":            false,
+		"v1.34.9-eks-1234567": false,
+		"v1.35.0":             true,
+		"v1.35.0-eks-1234567": true,
+		"v1.35.4-gke.100":     true,
+		"v1.35.2+k3s1":        true,
+		"v1.38.0":             true,
+		"v1.35.4-01":          false,
+		"v1.35.4-eks_1":       false,
+		"v1.35.4+k3s_1":       false,
+	} {
+		t.Run(version, func(t *testing.T) {
+			h := memoryHelm(t)
+			newConfig := h.newConfig
+			h.newConfig = func(namespace string) (*action.Configuration, error) {
+				cfg, err := newConfig(namespace)
+				if err == nil {
+					// As Helm fills it in from a live cluster's /version.
+					cfg.Capabilities.KubeVersion = common.KubeVersion{Version: version}
+				}
+				return cfg, err
+			}
+			_, helmErr := h.Install(ctx, releaseRequest{Name: "fathom", Namespace: "fathom-system", Version: "1.0.0", Values: imageValues("1.0.0"), Timeout: time.Second})
+			if accepted := helmErr == nil; accepted != want {
+				t.Errorf("Helm accepted = %v, want %v (%v)", accepted, want, helmErr)
+			}
+			f := newFactory()
+			f.serverVersion = func(context.Context, *factory) (string, error) { return version, nil }
+			err := preflightKubernetesVersion(ctx, f, "1.0.0", nil)
+			if accepted := err == nil; accepted != want {
+				t.Errorf("preflight accepted = %v, want %v (%v)", accepted, want, err)
+			}
+		})
+	}
+}

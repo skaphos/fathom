@@ -389,7 +389,8 @@ judge a sanction against.
 | `--timeout <duration>` | `5m` | Bound on every wait: CRDs `Established`, operator `Available`. Must be positive. |
 | `--accept-incompatible-crds` | off | Apply incompatible CRD changes the release sanctions. `--yes` never implies it. |
 
-Values are validated against the chart's schema before anything changes.
+Values are validated against the chart's schema, and the cluster's Kubernetes
+version against the chart's `kubeVersion`, before anything changes.
 
 ### install
 
@@ -411,6 +412,7 @@ fathomctl install [-n <ns>] [--create-namespace] [--release <name>] [shared flag
 | Installed at an older version | `use-upgrade`; `next: fathomctl upgrade -n <ns>`. |
 | Installed at a newer version | `downgrade`; names the matching `fathomctl` release. |
 | Release pending or failed | `release-pending`; `next:` `helm history` and `helm rollback`. |
+| Kubernetes older than the chart supports | `kubernetes-unsupported`; nothing is changed. Upgrade Kubernetes, then rerun. |
 | Operator not `Available` in time | Exit `1` with the unmet condition and recovery commands (`kubectl describe deploy`, `fathomctl status`, `fathomctl uninstall`). |
 
 `-o json|yaml` prints `{release, namespace, revision, version, images,
@@ -470,6 +472,7 @@ values}`; values whose keys look like credentials are redacted.
 | Installed version newer than the CLI | `downgrade`; names the matching `fathomctl` release. |
 | Release pending or failed | `release-pending`; `next:` `helm rollback`, or `fathomctl uninstall` then `install` when there is no earlier revision. |
 | Nothing installed | `not-installed`; `next: fathomctl install`. |
+| Kubernetes older than the chart supports | `kubernetes-unsupported`; the installed release is not changed and can stay until Kubernetes is upgraded. Applies to `--dry-run` too. |
 | Operator not `Available` in time | The new release is left in place and `upgrade` exits `1` with the unmet condition and recovery lines: `kubectl -n <ns> describe deploy/<name>`, a retry with a longer `--timeout`, and `helm rollback <release> -n <ns>` (operator only; CRDs stay). With `--rollback-on-failure` the operator is rolled back instead, then exit `1`. |
 
 ### uninstall
@@ -603,6 +606,7 @@ the release is pending or failed, or more than one Fathom release exists.
 | Reason | Verbs | Meaning |
 | --- | --- | --- |
 | `missing-permissions` | install, upgrade, uninstall | The kubeconfig identity lacks a permission the verb needs; each is named. See [Permissions](#permissions). |
+| `kubernetes-unsupported` | install, upgrade | The cluster's Kubernetes is older than the chart's `kubeVersion` allows. Nothing was changed: an installed release can stay until the cluster is upgraded. Upgrade Kubernetes, then rerun. |
 | `multiple-installs` | all four | More than one Fathom release (or operator Deployment) exists, including a release beside an operator Deployment it does not own (for example a kustomize or OLM install); the CRDs are shared, so one install per cluster is supported. `status` reports it (in the `-o` format requested) and exits `1`. |
 | `not-helm` | install, upgrade, uninstall | The operator was installed by kustomize, OLM or an unknown tool. |
 | `release-pending` | install, upgrade | The release is pending, failed or mid-uninstall; recover with `helm history` / `helm rollback`, or — when there is no earlier revision — `fathomctl uninstall` and reinstall. |
@@ -639,6 +643,11 @@ SelfSubjectAccessReview for every permission below and refuses with
 | --- | --- |
 | `install`, `upgrade` | `create`, `update`, `get` on `customresourcedefinitions`; `create` on `clusterroles` and `clusterrolebindings`; in the release namespace, `create` on `roles`, `rolebindings`, `serviceaccounts`, `configmaps` and `services`, `create` and `update` on `deployments` and `secrets`, `get` and `list` on `secrets`, and `patch` on every chart object kind (server-side apply); with `--create-namespace`, `create` on `namespaces`. `upgrade --dry-run` checks none of these. |
 | `uninstall` | in the release namespace, `delete` on `deployments`, `secrets`, `services` and `leases`; cluster-wide, `delete` on `clusterroles`, `clusterrolebindings`, `daemonsets`, `pods`, `serviceaccounts`, `configmaps`, `roles`, `rolebindings`, `networkpolicies`, `validatingadmissionpolicies` and `validatingadmissionpolicybindings`; with `--purge-crds`, `delete` on `customresourcedefinitions` and every Fathom kind; with `--delete-namespace`, `delete` on the namespace. A rerun after the release is already gone checks only the cluster-wide and `--purge-crds` permissions, since no release namespace remains |
+
+`install` and `upgrade`, including `--dry-run`, also read the API server's
+version (`get` on the non-resource URL `/version`) and stop with an error if
+they cannot. Kubernetes grants that to everyone by default, through the
+`system:public-info-viewer` ClusterRole.
 
 The list covers every kind each verb writes or deletes. It does not check
 Kubernetes' RBAC escalation rules: creating the chart's ClusterRoles also

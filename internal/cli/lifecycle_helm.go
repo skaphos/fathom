@@ -16,6 +16,7 @@ import (
 	chartcommon "helm.sh/helm/v4/pkg/chart/common"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 	"helm.sh/helm/v4/pkg/cli/values"
 	"helm.sh/helm/v4/pkg/getter"
 	"helm.sh/helm/v4/pkg/kube"
@@ -87,6 +88,15 @@ func newHelmReleaseClient(f *factory) (releaseClient, error) {
 // Helm's default (v1.20) fails the chart's kubeVersion floor, so this tracks
 // the k8s.io/* minor in go.mod, bumped in lockstep with ENVTEST_K8S_VERSION.
 const offlineKubeVersion = "v1.37.0"
+
+// helmAcceptsKubernetes reports whether Helm would create a release of a chart
+// with this kubeVersion on a cluster reporting serverVersion. Against a live
+// cluster Helm compares the reported version as it is. ParseKubeVersion, which
+// strips vendor suffixes, serves only its --kube-version flag: using it here
+// would admit versions Helm then refuses, after the CRDs were changed.
+func helmAcceptsKubernetes(kubeVersion, serverVersion string) bool {
+	return chartutil.IsCompatibleRange(kubeVersion, serverVersion)
+}
 
 // offlineConfig is a Helm configuration that never contacts a cluster: an
 // in-memory release store and a kube client that only prints.

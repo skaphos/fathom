@@ -308,8 +308,9 @@ func newUpgradeCommand(f *factory) *cobra.Command {
 		Long: `upgrade moves the installed Fathom release to exactly this fathomctl's
 version, from the chart embedded in it. It first prints the plan: each CRD
 added, updated or unchanged, the upgrade path, and the operator images. It
-refuses, before changing anything, a downgrade, a skipped stop, a CRD scope
-change and any incompatible CRD change the release does not sanction;
+refuses, before changing anything, an unsupported Kubernetes version, a
+downgrade, a skipped stop, a CRD scope change and any incompatible CRD change
+the release does not sanction;
 sanctioned incompatible changes need --accept-incompatible-crds (--yes never
 implies it). Then it applies the CRDs, waits for them to be Established, and
 only then rolls out the operator, keeping the release's values.
@@ -363,6 +364,9 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		if in.ReleaseStatus != releaseFailed || in.Revision <= 1 || !unsafe {
 			return pendingRefusal(in, unsafe)
 		}
+	}
+	if err := preflightKubernetesVersion(ctx, f, version, in); err != nil {
+		return err
 	}
 	// A dry run changes nothing, so a read-only identity may still see the plan.
 	if !opts.dryRun {

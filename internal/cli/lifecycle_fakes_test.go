@@ -432,6 +432,7 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 	f.accessReview = func(_ context.Context, _ client.Client, p permission) (bool, error) {
 		return !env.denied[p.Verb+" "+p.Resource], nil
 	}
+	f.serverVersion = func(context.Context, *factory) (string, error) { return offlineKubeVersion, nil }
 	f.pollInterval = time.Millisecond
 	f.isTerminal = func() bool { return false }
 	f.stdin = strings.NewReader("")
