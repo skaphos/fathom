@@ -120,3 +120,26 @@ func TestKeda_AbsentClusterAllSkipped(t *testing.T) {
 		}
 	}
 }
+
+func TestKeda_PausedStatusOutcomes(t *testing.T) {
+	// KEDA up to 2.17 initializes Paused to Unknown and only ever moves it to
+	// True or back to False; 2.18 initializes it to False.
+	for status, want := range map[string]adapter.Outcome{
+		"Unknown": adapter.OutcomePass,
+		"False":   adapter.OutcomePass,
+		"True":    adapter.OutcomeWarn,
+		"bogus":   adapter.OutcomeWarn,
+	} {
+		t.Run(status, func(t *testing.T) {
+			so := conditionCR("keda.sh/v1alpha1", "ScaledObject", "team-a", "web", map[string]string{"Ready": "True", "Paused": status})
+			result, err := NewKedaEngine().Run(context.Background(), adapter.Request{
+				Client: newFakeClient(t, append(kedaHealthyObjects(), so)...),
+				Logger: logr.Discard(),
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			assertHasOutcome(t, result.Checks, "ScaledObject", "web", want, "Paused")
+		})
+	}
+}

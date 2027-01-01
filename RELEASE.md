@@ -711,6 +711,56 @@ No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
 
+## Add-on result changes in 1.0.0
+
+Release 1.0.0 corrects several built-in results compared with 0.7.0 (#439).
+Review alerts that match one exact result before upgrading.
+
+**cert-manager, `Error` to `Fail`:**
+
+- With `webhookProbe: "true"`, when the API server cannot call cert-manager's
+  webhook, when that webhook rejects the probe, or when the cert-manager CRDs or
+  the install namespace are missing.
+- `issuer_health` and `certificate_health`, when the cert-manager CRDs are
+  missing.
+
+A probe that could not run, for example because RBAC or another webhook refused
+it, stays `Error`. No setting restores the old result; without `webhookProbe`, the
+dry run does not happen at all.
+
+- The shipped alert matches `Fail|Error`, so it still fires. The `result` label
+  changes and is part of the alert's identity, so a pending or firing alert
+  resolves and starts a new 10-minute wait. An alert on `Error` alone stops
+  firing for these cases, and one on `Fail` alone starts.
+- `Error` always decides its family's result, but `Fail` counts toward
+  `failRatio`. With `failRatio` set on `system_health`, a broken webhook is now
+  one failed check among many and can stay under the ratio, so the family may
+  report `Warn` or `Pass`. Remove `failRatio` from that family, or lower it, if a
+  broken webhook must fail it.
+
+**Other add-ons, `Error` to `Fail` or `Skipped`:** when an add-on's CRD is
+deleted while the operator runs, the check now reports the API as not installed:
+`Fail` for a required add-on, `Skipped` for an optional one. For an optional
+add-on (KEDA, VPA, or a runtime definition marked optional), the check can then be
+green; watch `status.absent` if the add-on must be present. No setting restores
+the `Error`.
+
+**KEDA, `Warn` to `Pass`:** a `ScaledObject` whose `Paused` condition is
+`Unknown` now passes. KEDA up to 2.17 reports that on every object that was never
+paused. `Paused=True` is still a `Warn`. No setting restores the old `Warn`.
+
+**Istio, `Fail` to `Pass`:** a revisioned control plane passes once
+`deploymentName`, `injectorWebhookName`, and `validatorWebhookName` are all
+overridden. The new `webhookServiceName` threshold covers installs that name the
+Service differently from the Deployment. Setting it to `istiod` restores the old
+result.
+
+**Istio, `Pass` to `Fail` in one case:** a default `istiod` with a revision tag,
+checked with `deploymentName: istiod-<rev>` and the tag's webhook name, used to
+pass. It now fails, because the check mixes two control planes. The same goes for
+any install that renames the Deployment and a webhook but keeps the Service
+`istiod`. Setting `webhookServiceName: istiod` restores `Pass`.
+
 ## Rollback / Fix Forward
 
 - If the release workflow fails after the tag lands for a transient reason, use

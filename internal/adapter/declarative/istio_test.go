@@ -7,6 +7,7 @@ package declarative
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -226,5 +227,61 @@ func TestIstio_AdapterMetadata(t *testing.T) {
 	}
 	if len(eng.RBACRules()) == 0 {
 		t.Error("RBACRules: got none, want the declared read-only grants")
+	}
+}
+
+func TestIstio_RevisionedControlPlaneWebhooks(t *testing.T) {
+	// helm install istiod --set revision=1-30 names the Deployment and the
+	// Service istiod-1-30 and points both of that revision's webhook
+	// configurations at it. A canary runs it beside the default revision.
+	const injector, validator = "istio-sidecar-injector", "istio-validator-istio-system"
+	const revInjector, revValidator = "istio-sidecar-injector-1-30", "istio-validator-1-30-istio-system"
+	full := map[string]string{
+		"deploymentName":       "istiod-1-30",
+		"injectorWebhookName":  revInjector,
+		"validatorWebhookName": revValidator,
+	}
+	with := func(base map[string]string, key, value string) map[string]string {
+		out := maps.Clone(base)
+		out[key] = value
+		return out
+	}
+	tests := []struct {
+		name       string
+		revService string // Service the 1-30 webhooks point at
+		thresholds map[string]string
+		injector   string
+		validator  string
+		outcome    adapter.Outcome
+		summary    string
+	}{
+		{"full revision override", "istiod-1-30", full, revInjector, revValidator, adapter.OutcomePass, "wired"},
+		// The sample once suggested overriding deploymentName alone, which reads
+		// the default revision's webhooks.
+		{"canary with only deploymentName", "istiod-1-30", map[string]string{"deploymentName": "istiod-1-30"}, injector, validator, adapter.OutcomePass, "wired"},
+		{"webhook set to its default name", "istiod-1-30", map[string]string{"deploymentName": "istiod-1-30", "injectorWebhookName": injector}, injector, validator, adapter.OutcomePass, "wired"},
+		{"explicit service wins", "mesh-webhooks", with(full, "webhookServiceName", "mesh-webhooks"), revInjector, revValidator, adapter.OutcomePass, "wired"},
+		{"webhookServiceName restores a mixed revision", "istiod", with(full, "webhookServiceName", "istiod"), revInjector, revValidator, adapter.OutcomePass, "wired"},
+		{"explicit service wins for default names", "istiod-1-30", map[string]string{"webhookServiceName": "elsewhere"}, injector, validator, adapter.OutcomeFail, "istio-system/elsewhere"},
+		{"misdirected webhook names the thresholds", "istiod", full, revInjector, revValidator, adapter.OutcomeFail, "deploymentName, webhookServiceName"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			objs := append(istiodControlPlane(), istioInjectorConfig([]byte("ca")), istioValidatorConfig(),
+				deploymentInNamespace("istiod-1-30", "istio-system"),
+				podInNamespace("istiod-1-30-abc", "istiod-1-30", "istio-system"),
+				mutatingConfig(revInjector, wiredEntry("rev.namespace.sidecar-injector.istio.io", "istio-system", tc.revService, []byte("ca"))),
+				validatingConfig(revValidator, wiredEntry("rev.validation.istio.io", "istio-system", tc.revService, []byte("ca"))))
+			result, err := NewIstioEngine().Run(context.Background(), adapter.Request{
+				Client: newFakeClient(t, objs...),
+				Logger: logr.Discard(),
+				Policy: map[adapter.Family]adapter.FamilyPolicy{"system_health": {Enabled: true, Thresholds: tc.thresholds}},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			assertHasOutcome(t, result.Checks, KindMutatingWebhookConfiguration, tc.injector, tc.outcome, tc.summary)
+			assertHasOutcome(t, result.Checks, KindValidatingWebhookConfiguration, tc.validator, tc.outcome, tc.summary)
+		})
 	}
 }
