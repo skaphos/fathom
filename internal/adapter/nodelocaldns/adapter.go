@@ -137,11 +137,13 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 	}
 }
 
-// NodeLocal DNSCache's cluster permissions (including the probe-pod
-// create;delete) are NOT granted to the operator ServiceAccount. They live on
-// this adapter's per-addon ServiceAccount (RBACRules above), generated into
-// config/rbac/addons/addon-node-local-dns.yaml; the operator only impersonates
-// that ServiceAccount at run time (SKA-58). No +kubebuilder:rbac markers here.
+// NodeLocal DNSCache's cluster permissions live on this adapter's per-addon
+// ServiceAccount (RBACRules above), generated into
+// config/rbac/addons/addon-node-local-dns.yaml. In-cluster, the adapter's
+// client impersonates that ServiceAccount (SKA-58), so its probe-pod
+// create;delete is authorized by those rules. The operator ServiceAccount holds
+// its own pod create;delete for DNSCheck and the probe sweeper; this adapter
+// does not use it. No +kubebuilder:rbac markers here.
 
 func (a Adapter) Run(ctx context.Context, req adapter.Request) (result adapter.Result, err error) {
 	ctx, span := tracer.Start(ctx, Name+".run")

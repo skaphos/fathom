@@ -70,9 +70,9 @@ the node's network posture, not just the pod's.
 ## Probe pods (deliberately no Fathom-shipped policy)
 
 Probe pods (ADR-0003) exist to answer one question: *does this network path
-work from a workload's point of view?* They are launched into the **target
-addon's namespace** precisely so they are subject to the same NetworkPolicies
-as the workloads there. A Fathom-shipped allowance would corrupt that signal:
+work from a workload's point of view?* They run in the **check's own
+namespace** by default, so they are subject to the same NetworkPolicies as the
+workloads there. A Fathom-shipped allowance would corrupt that signal:
 NetworkPolicies are additive, so granting a probe its own DNS or HTTP egress
 would let the probe pass in a namespace whose real workloads are
 egress-denied — a false healthy verdict about a broken data path.
