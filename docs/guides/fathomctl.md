@@ -36,7 +36,7 @@ curl -fsSLO "${BASE}/fathomctl_${VERSION}_checksums.txt.sigstore.json"
 
 cosign verify-blob \
   --bundle "fathomctl_${VERSION}_checksums.txt.sigstore.json" \
-  --certificate-identity-regexp '^https://github.com/skaphos/fathom/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity "https://github.com/skaphos/fathom/.github/workflows/release.yml@refs/tags/v${VERSION}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "fathomctl_${VERSION}_checksums.txt"
 sha256sum --check --ignore-missing "fathomctl_${VERSION}_checksums.txt"
