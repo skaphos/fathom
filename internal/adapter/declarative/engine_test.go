@@ -257,6 +257,7 @@ func TestNewEngine_Validation(t *testing.T) {
 		{"unknown workload kind", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", Workloads: []WorkloadCheck{{Kind: "Nope"}}}}}},
 		{"empty crd names", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", CRDs: []CRDCheck{{}}}}}},
 		{"crd without supported versions", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", CRDs: []CRDCheck{{Names: []string{"foos.example.io"}}}}}}},
+		{"conditional crd that is always required", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", CRDs: []CRDCheck{{Names: []string{"foos.example.io"}, SupportedVersions: []string{"v1"}, RequiredWith: []string{"bars.example.io"}}}}}}},
 		{"managed resource with empty name", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", ManagedResources: []ConditionCheck{{Kind: "Widget", Names: []string{""}}}}}}},
 		{"apiservice with empty name", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", APIServices: []ConditionCheck{{Kind: "APIService", Names: []string{"good", ""}}}}}}},
 		{"status outcome for the expected status", AddonDefinition{AddonType: "x", Families: []FamilyDefinition{{Name: "f", ManagedResources: []ConditionCheck{{Kind: "Widget", ExpectedStatus: "True", StatusOutcomes: map[string]adapter.Outcome{"True": adapter.OutcomeWarn}}}}}}},

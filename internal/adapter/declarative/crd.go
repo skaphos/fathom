@@ -21,9 +21,9 @@ import (
 // Evaluate implements Evaluator for CRDCheck. It verifies each named CRD is
 // established and serves a supported version, emitting one CheckResult per name.
 // NotFound is scored by the effective Posture (Required, the default -> Fail;
-// Optional -> Skipped) and tagged with the adapter.DetailAbsent marker; an
-// established CRD serving no recognized version is scored by
-// UnsupportedVersionOutcome (default OutcomeWarn).
+// Optional -> Skipped, unless a RequiredWith CRD is installed) and tagged with
+// the adapter.DetailAbsent marker; an established CRD serving no recognized
+// version is scored by UnsupportedVersionOutcome (default OutcomeWarn).
 func (cc CRDCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	unsupported := cc.UnsupportedVersionOutcome
 	if unsupported == "" {
@@ -37,9 +37,7 @@ func (cc CRDCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 		var crd apixv1.CustomResourceDefinition
 		if err := ec.Client.Get(ec.Ctx, types.NamespacedName{Name: name}, &crd); err != nil {
 			if apierrors.IsNotFound(err) {
-				o := absenceOutcome(effectiveAbsence(cc.Absence, ec.DefaultPosture))
-				out = append(out, result(ec.Family, ref, o, "CRD not found",
-					adapter.MarkAbsent(map[string]string{"crd": name}), started))
+				out = append(out, cc.absentResult(ec, ref, started))
 				continue
 			}
 			out = append(out, result(ec.Family, ref, adapter.OutcomeError, fmt.Sprintf("failed to read CRD: %v", err),
@@ -62,4 +60,25 @@ func (cc CRDCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 		}
 	}
 	return out, nil
+}
+
+// absentResult scores a CRD that is not installed.
+func (cc CRDCheck) absentResult(ec EvalContext, ref adapter.TargetRef, started time.Time) adapter.CheckResult {
+	details := adapter.MarkAbsent(map[string]string{"crd": ref.Name})
+	for _, name := range cc.RequiredWith {
+		var crd apixv1.CustomResourceDefinition
+		err := ec.Client.Get(ec.Ctx, types.NamespacedName{Name: name}, &crd)
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return result(ec.Family, ref, adapter.OutcomeError,
+				fmt.Sprintf("CRD not found, and failed to read %s, which would require it: %v", name, err), details, started)
+		}
+		details["requiredBy"] = name
+		return result(ec.Family, ref, adapter.OutcomeFail,
+			fmt.Sprintf("CRD not found, but %s is installed and needs it", name), details, started)
+	}
+	return result(ec.Family, ref, absenceOutcome(effectiveAbsence(cc.Absence, ec.DefaultPosture)),
+		"CRD not found", details, started)
 }

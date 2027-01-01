@@ -76,6 +76,11 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				// "serves no recognized version" — a silent definition bug.
 				return nil, fmt.Errorf("declarative: adapter %q family %q CRDCheck %v has no SupportedVersions", def.AddonType, f.Name, c.Names)
 			}
+			if len(c.RequiredWith) > 0 && c.Absence != Optional {
+				// Without the Optional base the CRD is Required anyway, and the
+				// condition would be silently ignored.
+				return nil, fmt.Errorf("declarative: adapter %q family %q CRDCheck %v sets RequiredWith without Absence Optional", def.AddonType, f.Name, c.Names)
+			}
 		}
 		for _, m := range append(append([]ConditionCheck{}, f.ManagedResources...), f.APIServices...) {
 			for _, n := range m.Names {

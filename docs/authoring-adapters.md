@@ -149,6 +149,11 @@ Verifies each CRD is found (else the `Absence` outcome + an absent marker),
 fails every CRD, so the engine rejects it at construction. Each CRD carries its
 own version slice, so a heterogeneous CRD is a separate entry.
 
+If a CRD matters only when another one is installed, keep `Absence: Optional` and
+list the other in `RequiredWith`: a missing CRD is then a `Fail` when any of those
+exists, with its name in the `requiredBy` detail. This is for built-in adapters
+only; the `AddonDefinition` API does not have it.
+
 #### `ConditionCheck` — a `status.conditions` predicate (ManagedResources & APIServices)
 
 Lists managed CRs (or `APIService`s) across namespaces and scores

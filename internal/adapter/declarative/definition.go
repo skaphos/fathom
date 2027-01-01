@@ -333,6 +333,10 @@ type CRDCheck struct {
 	SupportedVersions []string
 	// Absence scores a NotFound CRD (Required -> Fail, Optional -> Skipped).
 	Absence Posture
+	// RequiredWith makes an Optional CRD Required when any of these CRDs is
+	// installed: the addon runs a controller for them that needs it. Built-in
+	// definitions only: the AddonDefinition API does not expose it.
+	RequiredWith []string
 	// UnsupportedVersionOutcome scores an established CRD serving no recognized
 	// version; defaults to OutcomeWarn when empty.
 	UnsupportedVersionOutcome adapter.Outcome
