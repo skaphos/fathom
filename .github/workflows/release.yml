@@ -63,7 +63,8 @@ jobs:
     name: Publish operator images
     needs: checks
     # Least-privilege scopes for a signing/attesting release job:
-    #   contents:write     - create the GitHub release and upload assets (install.yaml, SBOMs)
+    #   contents:write     - create the GitHub release and upload assets (install.yaml,
+    #                         crds.yaml, SBOMs, fathomctl archives)
     #   packages:write      - push operator/probe/node-agent/bundle/catalog images + Helm chart to GHCR
     #                         and the provenance and SBOM attestation manifests alongside them
     #   id-token:write      - mint the OIDC token for keyless cosign signing + attestations
@@ -220,7 +221,9 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "${NODE_AGENT_IMG}" --format '{{.Manifest.Digest}}')
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
-      - name: Generate install.yaml
+      - name: Generate install.yaml and crds.yaml
+        # crds.yaml holds the same CRDs as install.yaml and nothing else, for
+        # installs that apply CRDs separately (Helm upgrades, GitOps).
         env:
           IMG: ${{ steps.vars.outputs.img }}
         run: |
@@ -415,11 +418,12 @@ jobs:
             dist/fathomctl/*.tar.gz
             dist/fathomctl/*.zip
 
-      - name: Attest install.yaml and SBOM file provenance
+      - name: Attest install.yaml, crds.yaml and SBOM file provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/install.yaml
+            dist/crds.yaml
             dist/sbom/*.spdx.json
 
       - name: Attest operator image provenance
@@ -464,11 +468,12 @@ jobs:
           subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true
 
-      - name: Create GitHub release with install.yaml, SBOMs, and fathomctl archives
+      - name: Create GitHub release with install.yaml, crds.yaml, SBOMs, and fathomctl archives
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: |
             dist/install.yaml
+            dist/crds.yaml
             dist/sbom/*.spdx.json
             dist/fathomctl/*
           generate_release_notes: true
