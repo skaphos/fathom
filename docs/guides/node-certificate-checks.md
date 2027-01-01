@@ -416,10 +416,14 @@ Restrict the namespace:
   - write access to ConfigMaps, where reports are stored
   - write access to Roles and RoleBindings
 - **If you enforce this with an admission policy**, exempt each of these only for
-  what it does: the operator (ServiceAccounts, ConfigMaps, DaemonSets, Roles and
-  RoleBindings), the node-agents (creating and updating ConfigMaps), the
-  Kubernetes controllers (pods and ConfigMaps), and the kubelets (ServiceAccount
-  tokens).
+  what it does:
+  - the operator: ServiceAccounts, ConfigMaps, DaemonSets, Roles and RoleBindings
+  - the node-agents: creating and updating ConfigMaps
+  - the Kubernetes controllers: pods and ConfigMaps, and deleting everything the
+    check owns. Garbage collection removes the agent's DaemonSet, ServiceAccount,
+    Role, RoleBinding and NetworkPolicy after the check is deleted, so blocking it
+    would leave the agent's permissions behind.
+  - the kubelets: ServiceAccount tokens
 
 Writing a check is a privileged action too. Its author chooses which host paths
 are mounted, from a fixed allowlist for each kind
