@@ -61,6 +61,29 @@ probe_image: "ghcr.io/skaphos/fathom-probe:v0.7.0" # x-release-please-version
 node_agent_image: "ghcr.io/skaphos/fathom-node-agent:v0.7.0" # x-release-please-version
 ```
 
+### Changing the config file
+
+The operator reads the config file once, at startup. Editing it has no effect
+until the operator restarts.
+
+- **Helm** restarts it for you: the pod template carries a checksum of
+  `config.data`, so a `helm upgrade` that changes `config.data` rolls the
+  Deployment. Editing the rendered ConfigMap with `kubectl` does not change the
+  checksum, so restart by hand as below (use your release's Deployment name).
+- **Kustomize** does not restart it. `config/default` ships no config file; if
+  your overlay mounts one from a plain ConfigMap, restart the operator after
+  each change:
+
+  ```bash
+  kubectl -n fathom-system rollout restart deployment/fathom-controller-manager
+  kubectl -n fathom-system rollout status deployment/fathom-controller-manager
+  ```
+
+An unknown key in the config file, or an unknown `FATHOM_*` variable, is ignored
+without a warning. An unknown flag stops the operator at startup. The metrics
+certificate files are the exception to the restart rule: the operator reloads
+them when they change.
+
 ## Options
 
 Every row below is one entry in `bindings()`. The env var column is derived from
@@ -290,6 +313,64 @@ reflects the operator's build version. The exporter dials the collector lazily,
 so enabling tracing without a reachable collector does not block startup — spans
 are buffered and dropped if export keeps failing. On shutdown the provider is
 flushed with a bounded timeout so a slow collector cannot stall process exit.
+
+### Collector TLS and headers
+
+Fathom has no options of its own for the collector's CA, a client certificate or
+request headers. Set the standard OpenTelemetry variables on the operator
+container; the exporter reads them when tracing is enabled. With Helm:
+
+```yaml
+config:
+  enabled: true
+  data:
+    tracing:
+      enabled: true
+      otlp_endpoint: otel-collector.observability.svc:4317
+extraEnv:
+  # CA bundle that signed the collector's certificate.
+  - name: OTEL_EXPORTER_OTLP_CERTIFICATE
+    value: /etc/otel-tls/ca.crt
+  # Client certificate for mTLS. Set both or neither.
+  - name: OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE
+    value: /etc/otel-tls/tls.crt
+  - name: OTEL_EXPORTER_OTLP_CLIENT_KEY
+    value: /etc/otel-tls/tls.key
+  # Comma-separated key=value pairs, values percent-encoded,
+  # e.g. authorization=Bearer%20<token>
+  - name: OTEL_EXPORTER_OTLP_HEADERS
+    valueFrom:
+      secretKeyRef:
+        name: otel-headers
+        key: headers
+extraVolumes:
+  - name: otel-tls
+    secret:
+      secretName: otel-client-tls
+extraVolumeMounts:
+  - name: otel-tls
+    mountPath: /etc/otel-tls
+    readOnly: true
+```
+
+With kustomize, patch the same `env`, `volumes` and `volumeMounts` onto the
+`manager` container. Use only the variables you need, and keep these points in
+mind:
+
+- The files are read once at startup. Restart the operator after rotating them.
+- A Secret that does not exist keeps the pod from starting. A certificate file
+  that is missing or cannot be parsed does not stop the operator: it is logged
+  and skipped.
+- A CA or client certificate that loads keeps TLS on even with
+  `--tracing-insecure`. If none loads, the connection uses TLS with the system
+  roots, or plaintext when insecure is set. Don't set insecure when you send
+  credentials.
+- A client certificate without its key, or the reverse, is ignored without a log
+  message.
+- `OTEL_EXPORTER_OTLP_TRACES_*` forms of these variables also work and win over
+  the general ones. Set a certificate and its key in the same form; a pair split
+  across the two is ignored. `OTEL_EXPORTER_OTLP_TRACES_HEADERS` replaces the
+  general headers rather than adding to them.
 
 ## Adding a New Option
 
