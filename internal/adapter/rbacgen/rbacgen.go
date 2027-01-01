@@ -415,8 +415,8 @@ Each adapter declares its grants in Go (` + "`adapter.RBACDeclarer`" + `); this
 page and the manifests under ` + "`config/rbac/addons/`" + ` are generated from
 those declarations. **Every** grant carries a defensive **justification** — why it
 is needed and why a narrower grant would not suffice — and the CI guard fails any
-grant (read or write) that is not justified. Verbs are read-only
-(` + "`get`/`list`/`watch`" + `) unless the justification, prefixed
+grant (read or write) that is not justified, and any verb the adapter does not
+call. Verbs are read-only (` + "`get`/`list`" + `) unless the justification, prefixed
 ` + "`WRITE EXCEPTION`" + `, defends a write; the only writes are the ephemeral
 probe Pods (CoreDNS and NodeLocal DNSCache dns_resolution, kube-state-metrics
 metrics_endpoint) and the cert-manager admission dry-run.

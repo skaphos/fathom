@@ -28,12 +28,12 @@ var CiliumDefinition = AddonDefinition{
 	// version — gating is opt-in once a maintainer confirms the range (SKA-527).
 	VersionSource: &VersionSource{FromFamily: adapter.Family("agent_health")},
 	RBAC: []adapter.PolicyRule{
-		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "daemonsets"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the cilium-operator Deployment and the cilium agent DaemonSet to score readiness. list+watch because Cilium is Optional and may be absent, and the workload names are policy-overridable; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the operator/agent Pods for restart counts and readiness behind their controllers. list is required because Pod names are dynamic; read-only."},
-		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the core Cilium CRDs to verify they are Established and serve a supported version. list is needed to check several CRDs at once; read-only."},
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "daemonsets"}, Verbs: []string{"get"},
+			Justification: "Get the cilium-operator Deployment and the cilium agent DaemonSet by name to score readiness and detect the installed version. get only — a policy-overridable name still resolves to one named Get, and a NotFound is how absence is detected; read-only."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"},
+			Justification: "List the operator and agent Pods by label selector for restart counts and readiness behind their controllers. list (not get) because Pod names are dynamic; read-only."},
+		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get"},
+			Justification: "Get each core Cilium CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched individually by name, never listed; read-only."},
 	},
 	Families: []FamilyDefinition{
 		{

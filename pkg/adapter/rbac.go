@@ -19,7 +19,9 @@ type PolicyRule struct {
 	APIGroups []string
 	// Resources is the set of resource plurals (e.g. "deployments", "pods").
 	Resources []string
-	// Verbs is the set of verbs granted (e.g. "get", "list", "watch").
+	// Verbs is the set of verbs granted. Declare only what Run calls: the
+	// [Request.Client] is uncached, so a read by name needs "get", an enumeration
+	// needs "list", and nothing needs "watch".
 	Verbs []string
 	// Justification defends this grant for the least-privilege audit: why the
 	// rule is needed AND why a narrower grant (fewer verbs, fewer resources,

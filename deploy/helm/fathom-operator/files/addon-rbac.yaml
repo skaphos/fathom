@@ -67,17 +67,18 @@ addons:
     - deployments
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - ""
     resources:
     - pods
+    verbs:
+    - list
+  - apiGroups:
+    - ""
+    resources:
     - services
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - admissionregistration.k8s.io
     resources:
@@ -85,16 +86,12 @@ addons:
     - validatingwebhookconfigurations
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - apiextensions.k8s.io
     resources:
     - customresourcedefinitions
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - cert-manager.io
     resources:
@@ -102,9 +99,7 @@ addons:
     - clusterissuers
     - issuers
     verbs:
-    - get
     - list
-    - watch
   - apiGroups:
     - cert-manager.io
     resources:
@@ -121,24 +116,18 @@ addons:
     - daemonsets
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - ""
     resources:
     - pods
     verbs:
-    - get
     - list
-    - watch
   - apiGroups:
     - apiextensions.k8s.io
     resources:
     - customresourcedefinitions
     verbs:
     - get
-    - list
-    - watch
 - name: coredns
   rules:
   - apiGroups:
@@ -147,17 +136,19 @@ addons:
     - deployments
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - ""
     resources:
     - pods
-    - services
     verbs:
     - get
     - list
-    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - services
+    verbs:
+    - get
   - apiGroups:
     - ""
     resources:
@@ -170,9 +161,7 @@ addons:
     resources:
     - endpointslices
     verbs:
-    - get
     - list
-    - watch
 - name: descheduler
   rules:
   - apiGroups:
@@ -253,32 +242,24 @@ addons:
     - deployments
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - ""
     resources:
     - pods
     verbs:
-    - get
     - list
-    - watch
   - apiGroups:
     - apiextensions.k8s.io
     resources:
     - customresourcedefinitions
     verbs:
     - get
-    - list
-    - watch
   - apiGroups:
     - external-secrets.io
     resources:
     - externalsecrets
     verbs:
-    - get
     - list
-    - watch
 - name: istio
   rules:
   - apiGroups:

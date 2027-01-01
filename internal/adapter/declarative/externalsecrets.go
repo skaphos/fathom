@@ -29,14 +29,14 @@ var ExternalSecretsDefinition = AddonDefinition{
 	// (SKA-527).
 	VersionSource: &VersionSource{FromFamily: adapter.Family("system_health"), FromComponent: "external-secrets"},
 	RBAC: []adapter.PolicyRule{
-		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the three ESO Deployments (controller, webhook, cert-controller) to score readiness. list+watch because the names/namespace are policy-overridable; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read ESO Pods for restart counts and readiness behind the Deployments. list is required because Pod names are dynamic; read-only."},
-		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the ESO CRDs to verify they are Established and serve a supported version. list is needed to check several CRDs; read-only."},
-		{APIGroups: []string{"external-secrets.io"}, Resources: []string{"externalsecrets"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read ExternalSecret Ready conditions to score sync health. Scoped to the external-secrets.io group and to ExternalSecrets only — deliberately NOT SecretStores or the synced Secrets themselves — and read-only, so the addon SA can never read secret material."},
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get"},
+			Justification: "Get the three ESO Deployments (controller, webhook, cert-controller) by name to score readiness and detect the installed version. get only — three named Gets in the policy-overridable namespace; read-only."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"},
+			Justification: "List the ESO Pods by label selector for restart counts and readiness behind the Deployments. list (not get) because Pod names are dynamic; read-only."},
+		{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get"},
+			Justification: "Get each ESO CRD by name to verify it is Established, serves a supported version, and to pick the served ExternalSecret version. get only — each CRD is fetched individually by name, never listed; read-only."},
+		{APIGroups: []string{"external-secrets.io"}, Resources: []string{"externalsecrets"}, Verbs: []string{"list"},
+			Justification: "List ExternalSecrets to score sync health from their Ready condition. list only — the scan enumerates objects and never Gets one by name. Scoped to the external-secrets.io group and to ExternalSecrets only — deliberately NOT SecretStores or the synced Secrets themselves — and read-only, so the addon SA can never read secret material."},
 	},
 	Families: []FamilyDefinition{
 		{
