@@ -85,6 +85,11 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck with an empty name", def.AddonType, f.Name, m.Kind)
 				}
 			}
+			if len(m.ConditionTypes) > 0 && (m.ConditionType != "" || len(m.Names) > 0) {
+				// ConditionType would be silently ignored, and named mode scores
+				// only ConditionType.
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck that combines ConditionTypes with ConditionType or Names", def.AddonType, f.Name, m.Kind)
+			}
 			for status, outcome := range m.StatusOutcomes {
 				if status == m.ExpectedStatus {
 					// The expected status always passes, so this entry would be

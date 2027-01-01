@@ -195,10 +195,8 @@ var _ = Describe("prometheus-operator AddonCheck", Ordered, Label("prometheus-op
 			report, err := latestHealthReport(promOpSampleName, promOpSampleNS)
 			g.Expect(err).NotTo(HaveOccurred(), "failed to fetch latest HealthReport")
 			for listName, kind := range map[string]string{
-				"prometheusagents-reconciled": "PrometheusAgent",
-				"prometheusagents-available":  "PrometheusAgent",
-				"thanosrulers-reconciled":     "ThanosRuler",
-				"thanosrulers-available":      "ThanosRuler",
+				"prometheusagents": "PrometheusAgent",
+				"thanosrulers":     "ThanosRuler",
 			} {
 				c := findCheck(report, "instance_health", kind, listName)
 				g.Expect(c).NotTo(BeNil(), "instance_health Skipped entry %s missing", listName)

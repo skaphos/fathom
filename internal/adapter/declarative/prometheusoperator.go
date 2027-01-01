@@ -5,11 +5,7 @@ SPDX-License-Identifier: MIT
 
 package declarative
 
-import (
-	"strings"
-
-	"github.com/skaphos/fathom/pkg/adapter"
-)
+import "github.com/skaphos/fathom/pkg/adapter"
 
 const (
 	promOpAPIv1       = "monitoring.coreos.com/v1"
@@ -110,14 +106,10 @@ var PrometheusOperatorDefinition = AddonDefinition{
 			Name:           adapter.Family("instance_health"),
 			DefaultEnabled: true,
 			ManagedResources: []ConditionCheck{
-				promOpCondition(promOpAPIv1, "Prometheus", "prometheuses", "Reconciled"),
-				promOpCondition(promOpAPIv1, "Prometheus", "prometheuses", "Available"),
-				promOpCondition(promOpAPIv1, "Alertmanager", "alertmanagers", "Reconciled"),
-				promOpCondition(promOpAPIv1, "Alertmanager", "alertmanagers", "Available"),
-				promOpCondition(promOpAPIv1alpha1, "PrometheusAgent", "prometheusagents", "Reconciled"),
-				promOpCondition(promOpAPIv1alpha1, "PrometheusAgent", "prometheusagents", "Available"),
-				promOpCondition(promOpAPIv1, "ThanosRuler", "thanosrulers", "Reconciled"),
-				promOpCondition(promOpAPIv1, "ThanosRuler", "thanosrulers", "Available"),
+				promOpInstances(promOpAPIv1, "Prometheus", "prometheuses"),
+				promOpInstances(promOpAPIv1, "Alertmanager", "alertmanagers"),
+				promOpInstances(promOpAPIv1alpha1, "PrometheusAgent", "prometheusagents"),
+				promOpInstances(promOpAPIv1, "ThanosRuler", "thanosrulers"),
 			},
 		},
 	},
@@ -161,17 +153,17 @@ func promOpWebhook(kind string) WebhookCheck {
 	}
 }
 
-// promOpCondition builds a check of conditionType on every object of kind. The
-// operator skips a kind whose API is not installed, so that is Skipped too. The
-// lowercase condition suffix keeps the two list-level results per kind distinct.
-func promOpCondition(apiVersion, kind, plural, conditionType string) ConditionCheck {
+// promOpInstances builds a check of both conditions on every object of kind,
+// from one list. The operator skips a kind whose API is not installed, so that
+// is Skipped too.
+func promOpInstances(apiVersion, kind, plural string) ConditionCheck {
 	return ConditionCheck{
 		APIVersion:      apiVersion,
 		Kind:            kind,
 		ListKind:        kind + "List",
-		ListName:        plural + "-" + strings.ToLower(conditionType),
+		ListName:        plural,
 		Absence:         Optional,
-		ConditionType:   conditionType,
+		ConditionTypes:  []string{"Reconciled", "Available"},
 		ExpectedStatus:  "True",
 		AbsentCondition: adapter.OutcomeWarn,
 		Mismatch:        adapter.OutcomeFail,

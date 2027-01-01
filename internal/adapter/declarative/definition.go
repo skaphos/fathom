@@ -389,6 +389,10 @@ type ConditionCheck struct {
 	DefaultNamespace string
 	// ConditionType is the status condition inspected (e.g. "Ready").
 	ConditionType string
+	// ConditionTypes replaces ConditionType in list mode to score several
+	// conditions from one list: each object gets one result per type, all under
+	// the same scoring fields. Built-in definitions only, like StatusOutcomes.
+	ConditionTypes []string
 	// ExpectedStatus is the required condition status (e.g. "True").
 	ExpectedStatus string
 	// AbsentCondition scores a missing condition; defaults to OutcomeFail.

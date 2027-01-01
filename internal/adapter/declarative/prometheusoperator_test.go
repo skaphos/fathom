@@ -13,7 +13,9 @@ import (
 
 	"github.com/go-logr/logr"
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -138,6 +140,26 @@ func TestPrometheusOperator_ConditionMapping(t *testing.T) {
 	}
 }
 
+// TestPrometheusOperator_ListsEachKindOnce pins that scoring two conditions
+// does not read the cluster's instances twice.
+func TestPrometheusOperator_ListsEachKindOnce(t *testing.T) {
+	lists := map[string]int{}
+	c := interceptor.NewClient(newFakeClient(t, promOpHealthyObjects()...).(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if u, ok := list.(*unstructured.UnstructuredList); ok {
+				lists[u.GetKind()]++
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	runPromOp(t, c, nil)
+	for _, k := range promOpKinds {
+		if got := lists[k.kind+"List"]; got != 1 {
+			t.Errorf("%s listed %d times, want 1", k.kind, got)
+		}
+	}
+}
+
 // TestPrometheusOperator_PausedScoredOnConditions pins the documented limit: a
 // pause is not surfaced, and the conditions are still scored.
 func TestPrometheusOperator_PausedScoredOnConditions(t *testing.T) {
@@ -154,9 +176,7 @@ func TestPrometheusOperator_PausedScoredOnConditions(t *testing.T) {
 func TestPrometheusOperator_UnusedKindsAndWebhookSkipped(t *testing.T) {
 	result := runPromOp(t, newFakeClient(t, promOpHealthyObjects()...), nil)
 	for _, k := range promOpKinds {
-		for _, suffix := range []string{"-reconciled", "-available"} {
-			assertHasOutcome(t, result.Checks, k.kind, k.plural+suffix, adapter.OutcomeSkipped, "objects matched")
-		}
+		assertHasOutcome(t, result.Checks, k.kind, k.plural, adapter.OutcomeSkipped, "objects matched")
 	}
 	for _, kind := range []string{KindValidatingWebhookConfiguration, KindMutatingWebhookConfiguration} {
 		assertHasOutcome(t, result.Checks, kind, promOpWebhookName, adapter.OutcomeSkipped, "not found")
@@ -235,10 +255,8 @@ func TestPrometheusOperator_AbsentCluster(t *testing.T) {
 		"instance_health": {Enabled: true},
 	})
 	for _, k := range promOpKinds {
-		for _, suffix := range []string{"-reconciled", "-available"} {
-			assertHasOutcome(t, result.Checks, k.kind, k.plural+suffix, adapter.OutcomeSkipped, "API is not installed")
-			assertHasDetail(t, result.Checks, k.kind, k.plural+suffix, adapter.DetailAbsent, "true")
-		}
+		assertHasOutcome(t, result.Checks, k.kind, k.plural, adapter.OutcomeSkipped, "API is not installed")
+		assertHasDetail(t, result.Checks, k.kind, k.plural, adapter.DetailAbsent, "true")
 	}
 
 	result = runPromOp(t, newFakeClient(t), nil)

@@ -169,13 +169,16 @@ declarative.ConditionCheck{
 }
 ```
 
+To score several conditions of one kind, list them in `ConditionTypes` instead
+of adding a second check: the kind is then listed once.
+
 Two optional fields refine the scoring. `StatusOutcomes` gives specific
 unexpected statuses their own outcome, for example `"Unknown"` as a Warn; the
 rest keep `Mismatch`. `WarnOnStaleGeneration` turns a Pass into a Warn when the
 condition's `observedGeneration` is set and lower than `metadata.generation`;
 the result carries `staleness=StaleObservedGeneration`, and `reason` stays the
 condition's own reason.
-Both are for built-in adapters only; the `AddonDefinition` API does not have
+All three are for built-in adapters only; the `AddonDefinition` API does not have
 them.
 
 Check that the target kind actually carries top-level `status.conditions`

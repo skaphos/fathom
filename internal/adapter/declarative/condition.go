@@ -8,6 +8,7 @@ package declarative
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -74,6 +75,7 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		return []adapter.CheckResult{result(ec.Family, kindRef, adapter.OutcomeError,
 			fmt.Sprintf("invalid apiVersion %q: %v", cc.APIVersion, err), cc.listDetails(), started)}, nil
 	}
+	perCondition := cc.perCondition()
 	// Resolve the served version so the list succeeds on clusters that serve only
 	// a legacy version (e.g. external-secrets.io/v1beta1); falls back to gv.Version.
 	listGVK := schema.GroupVersionKind{Group: gv.Group, Version: cc.resolveVersion(ec, gv.Version), Kind: cc.ListKind}
@@ -90,8 +92,10 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		err := ec.walkPages(list, func(raw client.ObjectList) error {
 			page := raw.(*unstructured.UnstructuredList)
 			for i := range page.Items {
-				if err := ec.appendResults(&out, cc.scoreObject(ec, &page.Items[i], absent, mismatch, time.Now())); err != nil {
-					return err
+				for _, one := range perCondition {
+					if err := ec.appendResults(&out, one.scoreObject(ec, &page.Items[i], absent, mismatch, time.Now())); err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -111,6 +115,19 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		return []adapter.CheckResult{c}, nil
 	}
 	return out, nil
+}
+
+// perCondition returns one single-condition check per scored condition type.
+func (cc ConditionCheck) perCondition() []ConditionCheck {
+	if len(cc.ConditionTypes) == 0 {
+		return []ConditionCheck{cc}
+	}
+	out := make([]ConditionCheck, len(cc.ConditionTypes))
+	for i, conditionType := range cc.ConditionTypes {
+		out[i] = cc
+		out[i].ConditionType, out[i].ConditionTypes = conditionType, nil
+	}
+	return out
 }
 
 func resourceAbsent(err error) bool {
@@ -183,8 +200,11 @@ func (cc ConditionCheck) resolveVersion(ec EvalContext, fallback string) string 
 // listDetails returns the Details carried by list-level results (invalid
 // input, list failure, no-matching-objects): the conditionType, so two
 // ConditionChecks over the same kind (e.g. Gateway Accepted vs Programmed)
-// stay distinguishable in a HealthReport. Nil when ConditionType is empty.
+// stay distinguishable in a HealthReport. Nil when no condition type is set.
 func (cc ConditionCheck) listDetails() map[string]string {
+	if len(cc.ConditionTypes) > 0 {
+		return map[string]string{"conditionType": strings.Join(cc.ConditionTypes, ",")}
+	}
 	if cc.ConditionType == "" {
 		return nil
 	}
