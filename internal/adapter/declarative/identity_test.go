@@ -32,7 +32,7 @@ func (unavailableClient) List(context.Context, client.ObjectList, ...client.List
 }
 
 // fathomctl tells results on one target apart by a detail naming what was
-// checked (checkKeyDetails in internal/cli/reports.go). If some outcomes left it
+// checked (healthreport.IdentityDetails). If some outcomes left it
 // out, one changed result would be counted as two. So each evaluator that sets
 // such a detail is walked through its outcomes here, and every result must carry
 // it with the same value.

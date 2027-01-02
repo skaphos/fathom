@@ -43,6 +43,10 @@ gauges on its authenticated endpoint (see
 [Monitoring](monitoring.md#node-health-metrics)); the agent itself serves only
 `/healthz` and returns 404 for `/metrics`.
 
+On a large fleet the report
+[may not hold every entry](monitoring.md#reports-of-very-large-checks); the worst ones
+are kept, and the aggregate always covers all of them.
+
 ## A minimal check
 
 ```yaml

@@ -205,8 +205,10 @@ spec:
                     type: object
                 type: object
               checks:
-                description: Checks are the individual observations produced by the
-                  adapter.
+                description: |-
+                  Checks are the individual observations produced by the adapter. A report
+                  that would be too large to store holds only some of them, chosen worst first
+                  and stored in their original order; see Truncation.
                 items:
                   description: HealthReportCheck records one adapter-emitted check
                     result.
@@ -282,7 +284,8 @@ spec:
                 description: |-
                   DetectedVersion is the installed addon release version detected for this
                   run, or empty when undetectable or not detected. Distinct from
-                  AdapterVersion (the adapter's own version) — SKA-527.
+                  AdapterVersion (the adapter's own version) — SKA-527. At most 256 bytes; a
+                  longer one ends in "... (shortened)".
                 type: string
               duration:
                 description: Duration is the total adapter run duration.
@@ -324,6 +327,64 @@ spec:
                     type: string
                 required:
                 - name
+                type: object
+              truncation:
+                description: |-
+                  Truncation says what is missing from Checks because the report would have
+                  been too large to store. Absent when Checks holds every result in full.
+                  Result always covers every observation, including those left out.
+                properties:
+                  observedChecks:
+                    description: ObservedChecks is how many results the run produced.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  omittedByResult:
+                    description: OmittedByResult counts the omitted results by outcome,
+                      worst first.
+                    items:
+                      description: HealthReportResultCount is a number of results
+                        with one outcome.
+                      properties:
+                        count:
+                          description: Count is how many results had it.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        result:
+                          description: Result is the outcome counted.
+                          enum:
+                          - Pass
+                          - Warn
+                          - Fail
+                          - Error
+                          - Skipped
+                          - Unknown
+                          type: string
+                      required:
+                      - count
+                      - result
+                      type: object
+                    maxItems: 6
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - result
+                    x-kubernetes-list-type: map
+                  omittedChecks:
+                    description: OmittedChecks is how many of them are not in Checks.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  shortenedChecks:
+                    description: |-
+                      ShortenedChecks is how many of the results in Checks had their summary or
+                      details cut because they were very long.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                required:
+                - observedChecks
+                - omittedChecks
                 type: object
             required:
             - observedAt

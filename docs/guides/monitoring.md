@@ -45,6 +45,48 @@ kubectl -n fathom-system get healthreport \
 complete condition reason table across all CRDs, see
 [Status and conditions](../reference/status-conditions.md).
 
+### Reports of very large checks
+
+The API server limits how large an object can be, so a `HealthReport` takes at most
+512 KiB. That is about 1,000 to 1,500 results at their usual 340 to 540 bytes. There
+is no other limit on their number. A report that fits is always complete. One that
+would be larger says so in `spec.truncation`:
+
+```yaml
+spec:
+  result: Fail             # always covers all 8000 results
+  truncation:
+    observedChecks: 8000   # results the run produced
+    omittedChecks: 6460    # results missing from spec.checks
+    omittedByResult:
+      - result: Pass
+        count: 6460
+```
+
+- **What is kept:** results about the check itself, such as a ratio rollup, and then
+  the others worst first. No result is left out while a better one is kept. Results
+  with the same outcome are kept in the order the run produced them, whichever family
+  they belong to, so many failures in one family can push out warnings of another.
+- **Long results:** if a report is too large, results over 4 KiB first have their
+  texts cut, ending in `... (shortened)`. `shortenedChecks` counts them.
+- **What is not affected:** the check's status, `ClusterHealth` and the metrics never
+  depend on which results were stored.
+
+To see every result of a large check, split it into several, for example by
+namespace or label.
+
+**Memory:** the operator keeps the reports it retains in memory, where one takes 1.5
+to 2 times its stored size. A full-size report costs up to 1 MiB, so a large check
+with the default `historyLimit` of 10 can cost 10 MiB. The operator's default memory
+limit is 128 MiB. Lower `spec.historyLimit` on very large checks.
+
+**Old CRDs:** the API server drops `spec.truncation` if the installed `healthreports`
+CRD is older than 1.0.0. The operator then logs an error and records a
+`HealthReportCRDOutdated` warning event on the check. Update the CRDs.
+
+If the cluster's own limit is lower than etcd's default of 1.5 MiB, the operator
+tries again with half the size, down to 64 KiB.
+
 ## 2. Scrape Prometheus metrics
 
 Fathom serves metrics with controller-runtime's built-in authn/authz filter

@@ -611,6 +611,25 @@ was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
 
+## HealthReport size limit
+
+Starting in 1.0.0, a `HealthReport` takes at most 512 KiB, which is about 1,000 to
+1,500 results. Before, the API server refused a report that was too large. Now the
+worst results are stored, and the new optional field `spec.truncation` says how many
+were left out. Reports that fit do not change.
+
+Update the CRDs before the operator. `helm upgrade` does not do that, so Helm users
+must [apply `crds.yaml`](#verify-and-apply-crdsyaml) first. With the old
+`healthreports` CRD the API server drops the new field without an error, and the
+report does not record that results were left out. The operator then logs an error
+and records a `HealthReportCRDOutdated` warning event on the check for each such
+report.
+
+Tools that count or compare `spec.checks` must read `spec.truncation` too.
+
+Condition and event messages are now at most 1,024 bytes long. A longer one is cut and
+ends in `... (shortened)`.
+
 ## Minimum Kubernetes version
 
 Release 1.0.0 supports Kubernetes 1.35 to 1.37 and refuses clusters older than

@@ -451,7 +451,7 @@ func (r *AddonCheckReconciler) runAddonCheck(ctx context.Context, log logr.Logge
 			check.Status.LastResult,
 			newResult,
 		)
-		persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, report)
+		persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 		if err != nil {
 			return err
 		}
@@ -809,7 +809,7 @@ func (r *AddonCheckReconciler) recordRuntimeTransition(
 		previousVerdict,
 		string(evidence.Verdict),
 	)
-	persisted, created, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persisted, created, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return "", err
 	}

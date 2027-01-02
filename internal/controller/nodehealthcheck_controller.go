@@ -1006,7 +1006,7 @@ func (r *NodeHealthCheckReconciler) rollup(ctx context.Context, log logr.Logger,
 		check.Status.LastResult,
 		string(aggregate),
 	)
-	persistedReport, _, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persistedReport, _, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return err
 	}

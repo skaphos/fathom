@@ -610,7 +610,7 @@ func (r *DNSCheckReconciler) persistDNSHealthReport(
 		string(verdict),
 		observedAt.UTC().Format(time.RFC3339Nano),
 	)
-	persisted, created, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persisted, created, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return err
 	}

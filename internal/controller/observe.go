@@ -32,6 +32,10 @@ const (
 	// conditionReasonSpecClamped.
 	eventReasonCadenceClamped = "CadenceClamped"
 
+	// eventReasonCRDOutdated marks a HealthReport that had to leave results out on
+	// a cluster whose CRD cannot record that.
+	eventReasonCRDOutdated = "HealthReportCRDOutdated"
+
 	// Event actions for the events.k8s.io API: what the controller was doing
 	// when the event occurred.
 	eventActionEvaluate  = "Evaluate"

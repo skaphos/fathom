@@ -1010,7 +1010,7 @@ func (r *NodeCertificateCheckReconciler) rollup(ctx context.Context, log logr.Lo
 		check.Status.LastResult,
 		string(aggregate),
 	)
-	persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return err
 	}

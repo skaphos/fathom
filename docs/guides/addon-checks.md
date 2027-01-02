@@ -81,7 +81,8 @@ Semantics, evaluated per family per run:
   observe resources is never averaged away.
 - Only the family and overall rollups change: every per-resource check entry
   still appears in the `HealthReport` unchanged, so the broken resource stays
-  findable.
+  findable. Only a
+  [very large report](monitoring.md#reports-of-very-large-checks) leaves some out.
 
 Each ratio-evaluated family adds one synthetic entry to the report explaining
 its verdict (`details.rollup: "ratio"`, with `population`, `unhealthy`,
@@ -797,9 +798,10 @@ then reads only the backups of the schedules it picks.
   can hide another's failures.
 - **Report size:** a run writes one result per CRD (13), per storage location, and
   per schedule, and one for the Deployment and each of its pods. Backups are read
-  but never listed. A schedule's result takes about 330 to 530 bytes, and nothing
-  caps their number, so about 2,000 failing schedules fill 1 MiB. Well before that,
-  split the check with `labelSelector`.
+  but never listed. A schedule's result takes about 330 to 530 bytes, so beyond
+  about 1,000 failing schedules the report
+  [no longer holds every result](monitoring.md#reports-of-very-large-checks). Split
+  the check with `labelSelector` to see them all.
 - **Scope:** the check is read-only and has no access to Secrets. It does not check
   that the node-agent DaemonSet is fully ready, or look at `Restore` results.
 

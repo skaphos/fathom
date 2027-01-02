@@ -14,7 +14,9 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
 )
@@ -43,8 +45,11 @@ func useDeterministicHealthReportName(report *fathomv1.HealthReport, sourceName 
 	report.Name = deterministicHealthReportName(sourceName, keyParts...)
 }
 
-func createOrReuseHealthReport(ctx context.Context, c client.Client, report *fathomv1.HealthReport) (*fathomv1.HealthReport, bool, error) {
-	if err := c.Create(ctx, report); err != nil {
+// createOrReuseHealthReport stores report. What is stored may hold fewer results:
+// see boundHealthReport.
+func createOrReuseHealthReport(ctx context.Context, c client.Client, recorder events.EventRecorder, check client.Object, report *fathomv1.HealthReport) (*fathomv1.HealthReport, bool, error) {
+	report, err := createBoundedHealthReport(ctx, c, recorder, check, report)
+	if err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return nil, false, err
 		}
@@ -59,6 +64,39 @@ func createOrReuseHealthReport(ctx context.Context, c client.Client, report *fat
 	}
 	return report, true, nil
 }
+
+// createBoundedHealthReport creates report within maxHealthReportBytes. If the
+// cluster accepts less than that, it tries again with half the bound.
+//
+// An API server whose HealthReport CRD predates spec.truncation drops that field. A
+// log line and an event then say so, once per report.
+func createBoundedHealthReport(ctx context.Context, c client.Client, recorder events.EventRecorder, check client.Object, report *fathomv1.HealthReport) (*fathomv1.HealthReport, error) {
+	for limit := maxHealthReportBytes; ; limit /= 2 {
+		bounded, err := boundHealthReport(report, limit)
+		if err != nil {
+			return report, err
+		}
+		note := bounded.Spec.Truncation
+		err = c.Create(ctx, bounded)
+		if isTooLargeToStore(err) && limit/2 >= minHealthReportBytes {
+			continue
+		}
+		if err != nil || note == nil {
+			return bounded, err
+		}
+		log := logf.FromContext(ctx).WithValues("healthreport", bounded.Name, "limitBytes", limit,
+			"observed", note.ObservedChecks, "omitted", note.OmittedChecks, "shortened", note.ShortenedChecks)
+		log.Info("HealthReport does not hold every result in full, because they do not fit in one object")
+		if bounded.Spec.Truncation == nil {
+			log.Error(nil, truncationDroppedMessage)
+			recordWarning(recorder, check, eventReasonCRDOutdated, eventActionReconcile, "%s", truncationDroppedMessage)
+		}
+		return bounded, nil
+	}
+}
+
+const truncationDroppedMessage = "the HealthReport CRD is older than the operator and must be updated; " +
+	"this report does not record that results were left out"
 
 func validateReusableHealthReport(existing, expected *fathomv1.HealthReport) error {
 	if existing.Spec.SourceRef != expected.Spec.SourceRef {

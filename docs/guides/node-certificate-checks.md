@@ -32,7 +32,9 @@ For each node it targets, the agent:
 
 The operator then rolls all the per-node results into a single `HealthReport`
 (one entry per `(node, certificate)`, worst-case aggregate) and mirrors the
-aggregate into the check's `status`. From accepted reports, the operator also
+aggregate into the check's `status`. On a large fleet the report
+[may not hold every entry](monitoring.md#reports-of-very-large-checks); the worst
+ones are kept. From accepted reports, the operator also
 exports the earliest known expiry per check and node as
 `fathom_node_certificate_expiry_days` through its authenticated metrics
 endpoint (see [Monitoring](monitoring.md)). Paths, subjects, and issuers remain
