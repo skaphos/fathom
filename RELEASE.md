@@ -756,6 +756,35 @@ No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
 
+## fathomctl uninstall --export no longer overwrites
+
+From release 1.0.0, `fathomctl uninstall --purge-crds --export <file>` never
+overwrites a file. Through 0.7.0 a second run wrote its export over the
+first, which could be the only copy of resources the first run had deleted.
+
+- **A script that reuses one file name must change.** When `<file>` exists
+  and there is something to uninstall, the command refuses with
+  `export-exists`, exits `1` and changes nothing. Pass a new file name on each
+  run, or move the earlier export away first. With nothing left to uninstall
+  the command does not look at the file: it prints
+  `Fathom is not installed; nothing to remove.` and exits `0`, as before.
+- **A purge can now refuse where it used to start.** When a Fathom resource
+  carries a finalizer other than `foregroundDeletion` and `orphan`, the two
+  that Kubernetes adds to a resource during deletion and removes itself, the
+  command refuses with `held-by-finalizer`, exits `1` and changes nothing.
+  Before, it deleted every other resource and then failed.
+- **A purge deletes only what it listed.** A resource that was replaced or
+  edited after it was exported is reported and left alone, and the CRDs stay.
+  Before, it was deleted with the rest.
+- **From the `Purging` line on, the export is always kept.** The command
+  prints `Purging …` before its first delete. A run that fails after that
+  line keeps `<file>`, says so, and the next run needs another file name. A
+  run that fails before it removes the file it wrote, so the same command
+  works again.
+
+[When a purge stops](docs/reference/fathomctl.md#when-a-purge-stops) says what
+each message means and how to finish the uninstall.
+
 ## Rollback / Fix Forward
 
 - If the release workflow fails after the tag lands for a transient reason, use

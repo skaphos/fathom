@@ -323,8 +323,14 @@ fathomctl --context "${KUBE_CONTEXT}" uninstall --purge-crds --export fathom-bac
 ```
 
 The export is written before anything is deleted; if it cannot be written,
-nothing is deleted. Re-apply it with `kubectl apply -f fathom-backup.yaml`
-after a reinstall; restored resources carry no owner references. Add
+nothing is deleted. An export is never overwritten: if the file exists, the
+command refuses with `export-exists` and changes nothing. If a purge fails
+after it printed `Purging`, keep the export it wrote and rerun with another
+file name; see
+[When a purge stops](../reference/fathomctl.md#when-a-purge-stops). Never
+delete or reuse an export to get past a refusal. Re-apply it with
+`kubectl apply -f fathom-backup.yaml` after a reinstall; restored resources
+carry no owner references. Add
 `--delete-namespace` only when the user has authorized deleting the
 namespace. Without `--yes` it refuses, listing them, when the namespace holds
 objects Fathom did not create; when it holds only Fathom's own objects, it
