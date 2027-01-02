@@ -77,7 +77,8 @@ add-on-only install, and later capabilities would be on by surprise).
 
 Adding a component to an overlay on a base that already has a prefix also works (tested): the
 environment variable lands on the prefixed Deployment and the binding names the prefixed
-ServiceAccount. With a second `namePrefix` the base's objects are renamed again, for example
+ServiceAccount, provided the overlay sets `namespace`. Without it the component's objects and the
+binding's subject stay in `system` (tested on the real `config/default`). With a second `namePrefix` the base's objects are renamed again, for example
 to `fathom-fathom-controller-manager`.
 
 A mix of read-only and active variants can be refused at build time (tested, in both orders):

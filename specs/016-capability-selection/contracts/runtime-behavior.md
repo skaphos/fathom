@@ -82,13 +82,17 @@ deleted.
 
 1. Delete the checks of that kind, in Git first if they live there. Do not use
    `--cascade=orphan`.
-2. Wait until this lists nothing for the checks you deleted (for certificate checks, use
-   `source-kind=NodeCertificateCheck`):
+2. For each check you deleted, wait until this finds nothing. `<kind>` is `NodeHealthCheck` or
+   `NodeCertificateCheck`:
 
    ```sh
-   kubectl get daemonsets,pods,serviceaccounts,roles,rolebindings,networkpolicies -A \
-     -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/source-kind=NodeHealthCheck
+   kubectl -n <check-namespace> get \
+     daemonsets,pods,serviceaccounts,roles,rolebindings,networkpolicies \
+     -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/source-kind=<kind>,fathom.skaphos.io/source-name=<check-name>
    ```
+
+   Before you turn the kind off, use `-A` and leave out `source-name` to see the agents of every
+   check of that kind. There should be none.
 
 3. Turn the capability off.
 4. Once both node checks are off, delete the policy that protected the reports. Skip this if another Fathom install in the
@@ -108,7 +112,7 @@ agents are gone, for each check you deleted:
 
 ```sh
 kubectl -n <check-namespace> delete configmap \
-  -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/source-kind=NodeHealthCheck,fathom.skaphos.io/source-name=<check-name>
+  -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/source-kind=<kind>,fathom.skaphos.io/source-name=<check-name>
 ```
 
 **If you skip steps 1 and 2**, the agents keep running, with their host mounts, root or
@@ -116,13 +120,14 @@ host network if the check used them, and a token that can write their reports. N
 reads the reports, repairs the agents or updates their image. The check and
 `fathom_capability_blocked_checks` show it. Deleting the checks still removes the agents and
 their permissions, because Kubernetes does it, not the operator. If a check was already
-deleted with `--cascade=orphan`, delete by name the objects from step 2 that carry its name.
+deleted with `--cascade=orphan`, delete the objects that the first command in step 2 finds for it.
 
 **Probes.** Turn the capability off. If no cleanup runs any more, look for finished pods the
 old manager could not delete, and delete them by name in the namespaces of your checks:
 
 ```sh
-kubectl get pods -A -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/probe
+kubectl get pods -A -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/probe \
+  --field-selector status.phase!=Running,status.phase!=Pending
 ```
 
 **Adapters.** Turn it off. Nothing runs for them.
@@ -138,7 +143,8 @@ name**. Labels and adapter names are the same in every install, so a deletion by
 remove another install's roles and accounts. (Fathom supports one install per cluster, and
 `fathomctl` refuses a second, but these commands must be safe anyway.)
 
-`<p>` is your name prefix, `fathom-` by default, and `<ns>` the operator namespace.
+`<p>` is your name prefix, `fathom-` by default, and `<ns>` the operator namespace
+([names per install method](permissions.md#object-names)).
 
 | Turned off | ClusterRole and ClusterRoleBinding | In `<ns>` |
 |---|---|---|
@@ -147,7 +153,7 @@ remove another install's roles and accounts. (Fathom supports one install per cl
 | `dns-check` | `<p>manager-dns-check` | |
 | a node check | `<p>manager-<capability>` | Role and RoleBinding `<p>manager-<capability>` |
 
-For example, cilium:
+For example, cilium with the default prefix and namespace:
 
 ```sh
 kubectl delete clusterrole,clusterrolebinding fathom-addon-cilium
@@ -174,8 +180,16 @@ To go from **0.7.x** straight to a narrow selection:
    `coredns`, `descheduler`, `envoy-gateway`, `external-dns`, `external-secrets`, `istio`,
    `keda`, `kube-state-metrics`, `kured`, `metrics-server`, `node-local-dns` and `vpa`.
 
-4. Confirm with `kubectl auth can-i --list -n fathom-system --as
-   system:serviceaccount:fathom-system:fathom-controller-manager`.
+4. Confirm what the operator may still do. You need permission to impersonate it:
+
+   ```sh
+   kubectl auth can-i --list -n fathom-system \
+     --as system:serviceaccount:fathom-system:fathom-controller-manager
+   ```
+
+   `impersonate` must be listed only for the reader accounts of adapters that are on, and no
+   write may be left that only a turned-off capability has in the
+   [permission table](permissions.md).
 
 Helm users need only step 1, and the admission policy from step 3: the operator creates it,
 so Helm does not know it.
@@ -186,8 +200,8 @@ nothing new then, and can be deleted once the new manager runs.
 ## Restricted installs
 
 `docs/reference/operator-rbac.md` (added by #436) describes an overlay that moves the
-node-check writes from `manager-role` into one namespace. After the split those writes are in
-`manager-node-certificate-check` and `manager-node-health-check`. An old overlay that only
-patches `manager-role` would either fail to build or **grant the writes cluster-wide again**.
+node-check writes from `fathom-manager-role` into one namespace. After the split those writes are in
+`fathom-manager-node-certificate-check` and `fathom-manager-node-health-check`. An old overlay
+that only patches `fathom-manager-role` would either fail to build or **grant the writes cluster-wide again**.
 PR 2 rewrites the section for the new roles, tests the overlay, and puts the warning first in
 the release note.

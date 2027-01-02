@@ -94,6 +94,26 @@ adapter uses; this table assumes it has landed.
 | `dns-check`, both node checks, and the three adapters that probe with pods | nobody | nobody |
 | all four writing capabilities (the read-only example) | nobody | nobody |
 
+## Object names
+
+This contract and the tasks use **base names**, such as `manager-dns-check`. What is installed
+depends on the method:
+
+| Installed with | Base name `X` becomes | Operator ServiceAccount |
+|---|---|---|
+| `config/default`, `install.yaml`, OLM's input | `fathom-X` | `fathom-controller-manager` |
+| an overlay on `config/selective` | its own `namePrefix`, then `X` | `controller-manager` with that prefix |
+| a component added next to `config/default` | `X`, unchanged | as `config/default` |
+| Helm | `<fullname>-X`; `<fullname>` comes from the release name | `<fullname>`, or `serviceAccount.name` |
+
+Two core names differ in Helm today and stay: `manager-role` and `manager-rolebinding` are both
+`<fullname>-manager`, and the leader-election Role and its binding are both
+`<fullname>-leader-election`.
+
+Objects the operator creates at run time never get a prefix: `fathom-node-report-authenticity`
+(that is its whole name), the objects named after a check, and the Lease, named by
+`leader_election_id`.
+
 ## Rendering rules
 
 - One ClusterRole and binding per operator capability, `manager-<capability>`. The core

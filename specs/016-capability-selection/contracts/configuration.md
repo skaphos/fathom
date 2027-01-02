@@ -128,12 +128,28 @@ components:
   - https://github.com/skaphos/fathom//config/components/capabilities/addon-envoy-gateway?ref=vX.Y.Z
 ```
 
-The overlay sets the namespace and prefix, so they reach the components' objects.
+This overlay sets the namespace and prefix itself, because `config/selective` has neither.
+Kustomize applies them to the components' objects too, and follows every reference: role
+bindings, and the account named in an impersonation Role.
 
 To add a capability that ships off to the full install, list its component next to
-`config/default` instead. **Do not set `namePrefix` in that overlay**: `config/default`
-already has one, and it would be applied twice, renaming every object of the running install.
-The component's own roles then have no prefix; their bindings still find the manager.
+`config/default` instead:
+
+```yaml
+namespace: fathom-system        # required, the same as in config/default
+resources:
+  - https://github.com/skaphos/fathom//config/default?ref=vX.Y.Z
+components:
+  - https://github.com/skaphos/fathom//config/components/capabilities/<id>?ref=vX.Y.Z
+```
+
+- **Set `namespace`.** Without it the component's namespaced objects stay in the placeholder
+  namespace `system`, and its bindings there name an account that does not exist.
+- **Do not set `namePrefix`.** `config/default` has its own, inside its own kustomization, which
+  applies only to its own objects. A second one here would rename those again, to
+  `fathom-fathom-controller-manager` and so on. The component's objects therefore keep their
+  base names, without `fathom-`; kustomize still makes their bindings name
+  `fathom-controller-manager`.
 
 A component cannot react to another one, so `active-probes` has none. coredns,
 node-local-dns, kube-state-metrics and cert-manager come as `addon-<name>` (reads) and
