@@ -6,6 +6,7 @@ SPDX-License-Identifier: MIT
 package scripts
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,6 +270,12 @@ var hostedRunner = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
 // the release job. Environment variables are set only where listed
 // here, because one such as BASH_ENV or PATH changes what a gate step runs.
 //
+// A failed gate stops the job only while every later step keeps the default
+// "run if everything before succeeded". So no step in the file, in any job,
+// may carry its own condition, tolerate its own failure or choose its shell,
+// and no script may switch off the shell's stop-on-error. No step needs any
+// of these today.
+//
 // It reads the file strictly. A repeated key, a second YAML document or both
 // spellings of "on" would leave it checking one reading of the file while
 // GitHub might run another.
@@ -399,6 +406,77 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 	} else {
 		checkCommitGate("release", steps)
 		checkCIGate("release", steps, map[string]any{"GH_TOKEN": token, "RELEASE_CI_TIMEOUT": "300"})
+	}
+
+	// Every step of every job, the gates included and everything after them.
+	// The keys left out are the ones that change whether or how a step runs
+	// after a failure: if, continue-on-error, shell, and whatever GitHub adds.
+	for name, job := range jobs {
+		steps, _ := job["steps"].([]any)
+		for i, raw := range steps {
+			step, _ := raw.(map[string]any)
+			what := name + " step '" + stepLabel(step, i) + "'"
+			allowOnly(what, step, "name", "id", "uses", "with", "env", "run")
+			if script, scripted := step["run"].(string); scripted {
+				for _, problem := range scriptProblems(script) {
+					problems = append(problems, what+" "+problem)
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// stepLabel names a step for a problem report: its name, else the action it
+// uses without the commit, else its position.
+func stepLabel(step map[string]any, index int) string {
+	if name, _ := step["name"].(string); name != "" {
+		return name
+	}
+	if uses, _ := step["uses"].(string); uses != "" {
+		return strings.SplitN(uses, "@", 2)[0]
+	}
+	return fmt.Sprintf("#%d", index+1)
+}
+
+// ignoresFailure matches the common ways a script carries on after a command
+// fails: switching errexit or pipefail off, and swallowing an exit status. It
+// cannot catch every shell idiom; it catches the ones a quick edit reaches
+// for.
+var ignoresFailure = regexp.MustCompile(
+	`set\s+\+[a-zA-Z]*e|set\s+\+o\s+(errexit|pipefail)|\|\|\s*(true\b|:(\s|$)|exit\s+0\b)`)
+
+// scriptProblems reports what lets a step's script carry on after one of its
+// commands failed. A script of more than one command has to open with
+// "set -euo pipefail", as every such script in the workflow does: the
+// runner's default shell stops on a failed command but not on a failed
+// pipeline.
+func scriptProblems(script string) []string {
+	var problems []string
+	// Logical lines: comments and blank lines dropped, "\" continuations
+	// joined.
+	var commands []string
+	continued := false
+	for _, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if continued {
+			commands[len(commands)-1] += " " + trimmed
+		} else {
+			commands = append(commands, trimmed)
+		}
+		continued = strings.HasSuffix(trimmed, "\\")
+	}
+	for _, command := range commands {
+		if ignoresFailure.MatchString(command) {
+			problems = append(problems, "ignores a failing command")
+			break
+		}
+	}
+	if len(commands) > 1 && commands[0] != "set -euo pipefail" {
+		problems = append(problems, "does not start with set -euo pipefail")
 	}
 	return problems
 }
@@ -563,6 +641,70 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 			edited := editJob(t, workflow, tc.job, tc.old, tc.new)
 			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, tc.want) {
 				t.Errorf("problems = %q, want %q", problems, tc.want)
+			}
+		})
+	}
+
+	// A step after the gates that would still run, or carry on, after a
+	// failure. The step lines come from release.yml, as above.
+	label := func(nameLine string) string {
+		return strings.TrimSuffix(strings.TrimPrefix(nameLine, "      - name: "), "\n")
+	}
+	var (
+		publish  = jobLine(t, workflow, "release", "      - name: Create GitHub release")
+		push     = jobLine(t, workflow, "release", "      - name: Build and push operator image")
+		attest   = jobLine(t, workflow, "release", "      - name: Attest operator image provenance")
+		sign     = jobLine(t, workflow, "release", "      - name: Sign images and chart")
+		setupGo  = jobLine(t, workflow, "release", "      - uses: actions/setup-go@")
+		anonPull = jobLine(t, workflow, "verify-public", "      - name: Check anonymous pull access")
+		strict   = "          set -euo pipefail\n"
+		stepOf   = func(job, line string) string { return job + " step '" + label(line) + "'" }
+		lateStep = []struct{ name, job, old, new, want string }{
+			{"GitHub Release step if always", "release", publish, publish + "        if: always()\n", stepOf("release", publish) + " sets if"},
+			{"GitHub Release step if not cancelled", "release", publish, publish + "        if: ${{ !cancelled() }}\n", stepOf("release", publish) + " sets if"},
+			{"GitHub Release step if success", "release", publish, publish + "        if: success()\n", stepOf("release", publish) + " sets if"},
+			{"image push step if failure", "release", push, push + "        if: failure()\n", stepOf("release", push) + " sets if"},
+			{"image push step continue-on-error", "release", push, push + "        continue-on-error: true\n", stepOf("release", push) + " sets continue-on-error"},
+			{"image push step shell", "release", push, push + "        shell: bash {0}\n", stepOf("release", push) + " sets shell"},
+			{"attestation step if always", "release", attest, attest + "        if: always()\n", stepOf("release", attest) + " sets if"},
+			{"attestation step if cancelled", "release", attest, attest + "        if: cancelled() || failure()\n", stepOf("release", attest) + " sets if"},
+			{"attestation step continue-on-error", "release", attest, attest + "        continue-on-error: ${{ true }}\n", stepOf("release", attest) + " sets continue-on-error"},
+			{"unnamed step if always", "release", setupGo, setupGo + "        if: always()\n", "release step 'actions/setup-go' sets if"},
+			{"later job step if always", "verify-public", anonPull, anonPull + "        if: always()\n", stepOf("verify-public", anonPull) + " sets if"},
+		}
+	)
+	for _, tc := range lateStep {
+		t.Run(tc.name, func(t *testing.T) {
+			edited := editJob(t, workflow, tc.job, tc.old, tc.new)
+			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, tc.want) {
+				t.Errorf("problems = %q, want %q", problems, tc.want)
+			}
+		})
+	}
+	// Scripts that carry on after a failed command: each edit replaces the
+	// "set -euo pipefail" that opens the signing step's script.
+	signAt := strings.Index(workflow, sign)
+	strictAt := strings.Index(workflow[signAt:], strict)
+	if signAt < 0 || strictAt < 0 {
+		t.Fatal("the signing step of release.yml no longer opens with set -euo pipefail")
+	}
+	for name, tc := range map[string]struct{ opening, want string }{
+		"errexit off":            {"          set +e\n", "ignores a failing command"},
+		"errexit off with more":  {"          set -uo pipefail\n          set +eux\n", "ignores a failing command"},
+		"pipefail off":           {strict + "          set +o pipefail\n", "ignores a failing command"},
+		"status swallowed":       {strict + "          cosign version || true\n", "ignores a failing command"},
+		"status swallowed by :":  {strict + "          cosign version || :\n", "ignores a failing command"},
+		"status turned into 0":   {strict + "          cosign version || exit 0\n", "ignores a failing command"},
+		"no strict mode":         {"", "does not start with set -euo pipefail"},
+		"strict mode not first":  {"          echo signing\n" + strict, "does not start with set -euo pipefail"},
+		"strict mode without -e": {"          set -uo pipefail\n", "does not start with set -euo pipefail"},
+	} {
+		t.Run("signing step: "+name, func(t *testing.T) {
+			at := signAt + strictAt
+			edited := workflow[:at] + tc.opening + workflow[at+len(strict):]
+			want := stepOf("release", sign) + " " + tc.want
+			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, want) {
+				t.Errorf("problems = %q, want %q", problems, want)
 			}
 		})
 	}
