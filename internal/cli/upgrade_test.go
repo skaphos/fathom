@@ -93,6 +93,18 @@ releases:
 			mentions: []string{"clusterhealths.fathom.skaphos.io ^.status.children", "issues/277", "next: fathomctl upgrade -n fathom-system --accept-incompatible-crds"},
 		},
 		{
+			// Helm compares versions only after the CRDs were applied.
+			name: "Kubernetes below the chart's minimum",
+			env: func(t *testing.T) *lifecycleEnv {
+				env := upgradeEnv(t, "0.5.1", "0.5.1", unboundClusterHealthChildren, nil)
+				env.f.serverVersion = func(context.Context, *factory) (string, error) { return "v1.34.13", nil }
+				return env
+			},
+			args:     []string{"--accept-incompatible-crds"},
+			reason:   reasonKubernetesUnsupported,
+			mentions: []string{"v1.34.13", ">=1.35.0-0", "the installed v0.5.1 was not changed"},
+		},
+		{
 			name: "--yes does not acknowledge",
 			env: func(t *testing.T) *lifecycleEnv {
 				return upgradeEnv(t, "0.5.1", "0.5.1", unboundClusterHealthChildren, nil)

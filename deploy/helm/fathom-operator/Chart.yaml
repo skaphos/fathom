@@ -8,7 +8,10 @@ description: |
   not a long-running workload — it is launched on demand by the operator and
   configured via probeImage.
 type: application
-kubeVersion: ">=1.27.0-0"
+# The oldest Kubernetes Fathom supports; lockstep with ENVTEST_MIN_K8S_VERSION
+# in Taskfile.yml, which CI tests. The -0 suffix admits vendor versions such as
+# v1.35.0-eks-1234567.
+kubeVersion: ">=1.35.0-0"
 # version and appVersion are bumped automatically in lockstep with the operator
 # release by release-please (x-release-please-version; see
 # release-please-config.json) and enforced by scripts/check-version-lockstep.sh.

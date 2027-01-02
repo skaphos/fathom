@@ -206,7 +206,7 @@ func newNHC(name types.NamespacedName, items ...fathomv1.NodeHealthCheckItem) *f
 	}
 }
 
-var _ = Describe("NodeHealthCheck Controller", func() {
+var _ = Describe("NodeHealthCheck Controller", Label(minK8sLabel), func() {
 	ctx := context.Background()
 	headroom := fathomv1.NodeHealthCheckItem{Type: fathomv1.NodeHealthCheckDiskHeadroom, Path: "/var/lib/kubelet"}
 

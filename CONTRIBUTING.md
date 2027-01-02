@@ -10,6 +10,12 @@ Thanks for contributing to Fathom.
   - `ENVTEST_K8S_VERSION` in `Taskfile.yml`
   - `kindest/node` image in `test/e2e/fixtures/kind-cluster.yaml`
   - `kubernetesVersion` in `docs/.crd-ref-docs.yaml`
+- The oldest supported Kubernetes version is `ENVTEST_MIN_K8S_VERSION` in `Taskfile.yml`, tested by `go -C tools tool task test:min-k8s`. It is the `k8s.io/*` minor minus two, written `1.N.0` ([ADR 0011](docs/adr/0011-supported-kubernetes-versions.md)), so move it in the same change as the versions above; `scripts/kubernetes_floor_gate_test.go` fails until you do. Change these with it:
+  - `kubeVersion` in `deploy/helm/fathom-operator/Chart.yaml`
+  - `minKubeVersion` in `config/manifests/bases/fathom.clusterserviceversion.yaml`
+  - the versions in `README.md`, `docs/guides/getting-started.md` and `docs/guides/agent-operations.md`
+  - the upgrade note in `RELEASE.md` (Minimum Kubernetes version); a release that raises the minimum is never a patch release
+  - the versions in the Kubernetes version tests in `internal/cli`
 - Run task targets without installing Task globally:
   - `go -C tools tool task --list`
 

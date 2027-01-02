@@ -144,7 +144,7 @@ func writeReportAtName(ctx context.Context, check *fathomv1.NodeCertificateCheck
 	Expect(nodeAgentClient(check, reportNode).Create(ctx, cm)).To(Succeed())
 }
 
-var _ = Describe("NodeCertificateCheck report authenticity (#155)", func() {
+var _ = Describe("NodeCertificateCheck report authenticity (#155)", Label(minK8sLabel), func() {
 	ctx := context.Background()
 
 	It("excludes a report whose payload node does not match its authenticated annotation", func() {

@@ -611,7 +611,52 @@ was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
 
+## Minimum Kubernetes version
+
+Release 1.0.0 supports Kubernetes 1.35 to 1.37 and refuses clusters older than
+1.35. From 1.0.0, Fathom supports the Kubernetes version it is built and tested
+against and the two before it
+([ADR 0011](docs/adr/0011-supported-kubernetes-versions.md)). Earlier charts
+accepted 1.27.
+
+**Clusters on 1.31 to 1.34 that run Fathom today cannot upgrade Fathom until
+Kubernetes is upgraded.** `fathomctl upgrade` refuses with
+`kubernetes-unsupported`, and `helm upgrade` fails with `chart requires
+kubeVersion`. Neither changes the installed release, which keeps running.
+
+1. Upgrade Kubernetes to 1.35 or later first, and wait until every API server
+   runs it. `fathomctl` asks one of them, once. Leave the installed Fathom
+   release in place.
+2. Then upgrade Fathom as usual.
+
+Until then, pin the Fathom version you run today. How the refusal looks depends
+on how Fathom is installed. The Flux, Argo CD and OLM lines come from their
+source and documentation; we have not run them.
+
+- **Plain Helm:** check `kubectl version` before you apply the new CRDs by
+  hand. The chart checks the version; `kubectl apply` does not.
+- **`install.yaml` and other kustomize installs:** nothing checks the version.
+  Check it yourself.
+- **Flux:** helm-controller applies CRDs before it runs the Helm upgrade. With
+  `upgrade.crds: Create` or `CreateReplace`, the new CRDs can land before the
+  upgrade is refused.
+- **Argo CD:** it renders the chart for the cluster's version, so rendering
+  should fail and the sync stop. What is already running is not touched.
+- **OLM:** the new version's requirements are not met, so it should stay
+  pending while the old operator keeps running.
+- **Offline `helm template`:** it assumes the Kubernetes version built into
+  your Helm, which can be older than 1.35. Pass `--kube-version` with your
+  cluster's version.
+
 ## v1 API migration
+
+> **Warning: check `kubectl version` before you delete a CRD or pass
+> `--accept-incompatible-crds`. This step needs a server at Kubernetes 1.31 or
+> later.** On 1.30 and older the 0.7.0 `DNSCheck` CRD cannot be installed
+> (1.27 and 1.28 also reject `NodeHealthCheck`). The upgrade replaces the CRDs
+> one at a time, so it deletes checks before it reaches the one that fails.
+> 0.7.0 itself does not check this: its chart accepts 1.27. Upgrade Kubernetes
+> first.
 
 Release 0.7.0 promotes the seven check kinds — `AddonCheck`, `HealthCheck`,
 `ClusterHealth`, `HealthReport`, `NodeCertificateCheck`, `DNSCheck`,
