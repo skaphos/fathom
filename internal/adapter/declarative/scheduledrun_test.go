@@ -268,7 +268,7 @@ func TestScheduledRun_FoldIgnoresOrder(t *testing.T) {
 		if k == len(runs) {
 			h := &runHistory{}
 			for _, r := range runs {
-				sc.fold(h, r, now)
+				sc.fold(h, r, runLimits{grace: time.Hour}, now)
 			}
 			o, summary, details := sc.score(s, h, runLimits{grace: time.Hour}, now)
 			got := fmt.Sprint(o, summary, details)

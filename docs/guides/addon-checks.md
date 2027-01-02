@@ -731,7 +731,7 @@ backups may have expired in between:
 | --- | --- |
 | Schedule paused | `Warn` |
 | Velero rejected the schedule (`FailedValidation`) | `Fail` |
-| `maxBackupAge` is set, and the last usable backup started longer ago than that, or none exists and the schedule is older than that | `Fail` |
+| `maxBackupAge` is set, and the last usable backup was submitted longer ago than that, or none exists and the schedule is older than that | `Fail` |
 | No usable backup exists, and the last one Velero submitted is gone too (expired or deleted) | `Warn` |
 | Two or more backups `Failed` or `FailedValidation` since | `Fail` |
 | A backup since is still unfinished after six times `backupGrace` (24h by default) | `Fail` |
@@ -746,7 +746,7 @@ backups may have expired in between:
 | New schedule, nothing submitted yet | `Pass` |
 | No schedules | `Skipped` |
 
-If Fathom cannot list an object kind, or `maxBackupAge` is not a valid duration,
+If Fathom cannot list an object kind, or `maxBackupAge` is empty or not a duration,
 the family reports `Error`.
 
 Velero reports `PartiallyFailed` when single items or hooks fail, so one broken
@@ -758,8 +758,9 @@ schedule among many from failing the family, use
 **Set `maxBackupAge` if you need to know that backups stopped.** Without it,
 Fathom judges only what Velero submitted. If Velero runs but submits nothing, an
 old good backup still passes. There is no default because none fits every
-schedule. The age counts from when the backup started, so allow the interval, plus
-the time a backup takes, plus one missed run if you can tolerate it:
+schedule. The age counts from when Velero submitted the backup, so allow the
+interval, plus the time a backup takes including its time in the queue, plus one
+missed run if you can tolerate it:
 
 - Hourly backups that take 10 minutes: `maxBackupAge: "3h"`.
 - Weekly backups that take up to 12 hours: `maxBackupAge: "192h"` (8 days). Go
@@ -769,7 +770,8 @@ After a long pause or a restore the newest backup can already be older than the
 limit. Expect a `Fail` then, until the next backup finishes.
 
 The value applies to every schedule the check covers. For a mix of cadences, create
-one AddonCheck per cadence and pick the schedules with `labelSelector`.
+one AddonCheck per cadence and pick the schedules with `labelSelector`. Each check
+then reads only the backups of the schedules it picks.
 
 - **Retention:** a backup's TTL must outlast the gap to the next backup. A monthly
   schedule with Velero's default 30-day TTL has no backup at all for part of some
@@ -784,10 +786,10 @@ one AddonCheck per cadence and pick the schedules with `labelSelector`.
 - **Slow schedules:** a quarterly or yearly schedule that always fails is a `Warn`,
   not a `Fail`, once it has no usable backup left. Set `maxBackupAge` to get a
   `Fail`.
-- **Long backups:** raise `backupGrace` if a backup, with its time in the queue,
-  normally takes longer than 4 hours. A zero or unreadable value silently means
-  `4h`, while a bad `maxBackupAge` is an `Error`, because that limit is off by
-  default and ignoring it would hide the mistake.
+- **Long backups:** `backupGrace` also counts from submission. Raise it if a backup,
+  with its time in the queue, normally takes longer than 4 hours. A zero or
+  unreadable value silently means `4h`, while a bad `maxBackupAge` is an `Error`,
+  because that limit is off by default and ignoring it would hide the mistake.
 - **Shared storage:** clusters that share a storage location see each other's
   `Backup` objects. Give their schedules different names, or one cluster's backups
   can hide another's failures.

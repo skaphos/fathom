@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/skaphos/fathom/pkg/adapter"
@@ -29,6 +30,11 @@ import (
 // queueing and large uploads.
 const stuckFailFactor = 6
 
+// runNameBatch is how many schedule names one run listing asks for. A name is at
+// most 63 bytes, so the selector stays near 3 KiB, well within what proxies in
+// front of an API server accept in a URL.
+const runNameBatch = 50
+
 // scheduleState is the part of one schedule object the check keeps.
 type scheduleState struct {
 	key     types.NamespacedName
@@ -39,49 +45,75 @@ type scheduleState struct {
 	submitted time.Time
 }
 
-// failedRun is a finished run that left nothing usable.
-type failedRun struct {
-	started time.Time
-	phase   string
+// finishedRun is one finished run. An empty phase means none.
+type finishedRun struct {
+	submitted time.Time
+	phase     string
+	// complete is false for a run that left an incomplete result, or none.
+	complete bool
+}
+
+// outranks reports whether r is the newer of two runs. Timestamps have whole
+// seconds, so runs can tie; then the worse one counts as newer, and the phase name
+// settles the rest, so the order the API returns runs in never matters.
+func (r finishedRun) outranks(o finishedRun) bool {
+	if o.phase == "" || !r.submitted.Equal(o.submitted) {
+		return o.phase == "" || r.submitted.After(o.submitted)
+	}
+	if r.complete != o.complete {
+		return o.complete
+	}
+	return r.phase > o.phase
 }
 
 // runHistory is what one schedule's runs say about it, folded one run at a time
-// in any order. Runs are ordered by when they started.
+// in any order. Its size is fixed, however many runs there are.
+//
+// Runs are ordered by when they were submitted. Unlike the start time, that does
+// not change as a run moves through its phases.
 type runHistory struct {
-	// usable is when the newest usable run started; zero means none.
-	usable      time.Time
-	usablePhase string
-	// failed holds the newest two failed runs, newest first. Two are enough to
-	// tell one failure from a series.
-	failed [2]failedRun
-	// unfinished holds the start of each unfinished run newer than usable.
-	unfinished []time.Time
+	// usable is the newest usable run.
+	usable finishedRun
+	// failed holds the newest two runs that left nothing usable, newest first. Two
+	// are enough to tell one failure from a series.
+	failed [2]finishedRun
+	// oldestUnfinished and newestUnfinished span all unfinished runs; zero means
+	// there are none.
+	oldestUnfinished, newestUnfinished time.Time
+	// newestLate and newestStuck are the newest unfinished runs older than one and
+	// than stuckFailFactor grace periods. There is such a run since the usable one
+	// exactly when the newest is, so the others need not be kept.
+	newestLate, newestStuck time.Time
 	// ignoredFuture counts runs dated in the future, which say nothing.
 	ignoredFuture int
 }
 
-func (h *runHistory) addUsable(started time.Time, phase string) {
-	if h.usablePhase != "" && !started.After(h.usable) {
-		return
-	}
-	h.usable, h.usablePhase = started, phase
-	h.unfinished = slices.DeleteFunc(h.unfinished, func(t time.Time) bool { return !t.After(started) })
-}
-
-func (h *runHistory) addFailed(started time.Time, phase string) {
-	run := failedRun{started: started, phase: phase}
+func (h *runHistory) addFailed(run finishedRun) {
 	switch {
-	case h.failed[0].phase == "" || started.After(h.failed[0].started):
-		h.failed = [2]failedRun{run, h.failed[0]}
-	case h.failed[1].phase == "" || started.After(h.failed[1].started):
+	case run.outranks(h.failed[0]):
+		h.failed = [2]finishedRun{run, h.failed[0]}
+	case run.outranks(h.failed[1]):
 		h.failed[1] = run
 	}
 }
 
-func (h *runHistory) addUnfinished(started time.Time) {
-	if h.usablePhase == "" || started.After(h.usable) {
-		h.unfinished = append(h.unfinished, started)
+func (h *runHistory) addUnfinished(submitted time.Time, age, grace time.Duration) {
+	if h.oldestUnfinished.IsZero() || submitted.Before(h.oldestUnfinished) {
+		h.oldestUnfinished = submitted
 	}
+	h.newestUnfinished = later(h.newestUnfinished, submitted)
+	if age > grace {
+		h.newestLate = later(h.newestLate, submitted)
+	}
+	if age > stuckFailFactor*grace {
+		h.newestStuck = later(h.newestStuck, submitted)
+	}
+}
+
+// sinceUsable reports whether a run was submitted at t, and not before the newest
+// usable run. A tie counts as since.
+func (h *runHistory) sinceUsable(t time.Time) bool {
+	return !t.IsZero() && !t.Before(h.usable.submitted)
 }
 
 // recentFailures counts the failed runs that describe the schedule now: 0, 1, or
@@ -92,27 +124,26 @@ func (h *runHistory) addUnfinished(started time.Time) {
 // known runs, unfinished ones included, follow each other without a gap longer
 // than maxGap. Measuring from run to run, and not from the newest run, keeps an
 // always-failing schedule at the same count while its next run is in progress.
+//
+// Gaps between unfinished runs are not looked for. One longer than maxGap means a
+// run unfinished for that long, which is worth a Fail already.
 func (h *runHistory) recentFailures(maxGap time.Duration) int {
-	known := slices.Clone(h.unfinished)
-	for _, f := range h.failed {
-		if f.phase != "" && f.started.After(h.usable) {
-			known = append(known, f.started)
-		}
-	}
-	slices.SortFunc(known, func(a, b time.Time) int { return b.Compare(a) })
-	if h.usablePhase == "" {
-		for i := 1; i < len(known); i++ {
-			if known[i-1].Sub(known[i]) > maxGap {
-				known = known[:i]
-				break
-			}
-		}
-	}
+	oldestLinked := h.oldestUnfinished
 	n := 0
 	for _, f := range h.failed {
-		if f.phase != "" && f.started.After(h.usable) && !f.started.Before(known[len(known)-1]) {
-			n++
+		if f.phase == "" || !h.sinceUsable(f.submitted) {
+			break
 		}
+		if oldestLinked.IsZero() {
+			oldestLinked = f.submitted
+		}
+		if h.usable.phase == "" && oldestLinked.Sub(f.submitted) > maxGap {
+			break
+		}
+		if f.submitted.Before(oldestLinked) {
+			oldestLinked = f.submitted
+		}
+		n++
 	}
 	return n
 }
@@ -122,15 +153,10 @@ func (h *runHistory) recentFailures(maxGap time.Duration) int {
 // submission and say nothing about how it went. Once the next run is submitted
 // this no longer holds, and recentFailures keeps the old failures out instead.
 func (h *runHistory) lastRunGone(submitted, now time.Time) bool {
-	if h.usablePhase != "" || submitted.IsZero() {
+	if h.usable.phase != "" || submitted.IsZero() {
 		return false
 	}
-	newest := h.failed[0].started
-	for _, t := range h.unfinished {
-		if t.After(newest) {
-			newest = t
-		}
-	}
+	newest := later(h.failed[0].submitted, h.newestUnfinished)
 	if newest.IsZero() {
 		return true
 	}
@@ -139,9 +165,12 @@ func (h *runHistory) lastRunGone(submitted, now time.Time) bool {
 }
 
 // Evaluate implements Evaluator for ScheduledRunCheck. It lists the schedules
-// across the resolved namespaces (policy.LabelSelector narrows the schedules,
-// not their runs), then the labeled runs, and emits one result per schedule; see
-// score for the verdicts.
+// across the resolved namespaces (policy.LabelSelector is matched against the
+// schedules), then their runs, and emits one result per schedule; see score for
+// the verdicts.
+//
+// A label selector narrows the runs too: only those of the selected schedules are
+// read, so splitting an install into several checks splits the work.
 //
 // Schedules are listed first. A controller creates a run before it records the
 // submission, so a submission seen here always has its run in the later list,
@@ -180,7 +209,7 @@ func (sc ScheduledRunCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, err
 			fmt.Sprintf("no %s objects matched", sc.Kind), "NoMatchingObjects")}, nil
 	}
 	now := time.Now()
-	histories, err := sc.listRuns(ec, schedules, now)
+	histories, err := sc.listRuns(ec, schedules, sel.Empty(), limits, now)
 	if err != nil {
 		return failed(sc.RunKind, err), nil
 	}
@@ -202,14 +231,15 @@ func (sc ScheduledRunCheck) limits(policy adapter.FamilyPolicy) (runLimits, erro
 	if limits.grace == 0 {
 		limits.grace = sc.DefaultGrace // Zero would fail every run as it starts.
 	}
-	raw := strings.TrimSpace(policy.Thresholds[sc.MaxAgeThresholdKey])
-	if sc.MaxAgeThresholdKey == "" || raw == "" {
+	raw, set := policy.Thresholds[sc.MaxAgeThresholdKey]
+	if sc.MaxAgeThresholdKey == "" || !set {
 		return limits, nil
 	}
-	maxAge, err := time.ParseDuration(raw)
+	maxAge, err := time.ParseDuration(strings.TrimSpace(raw))
 	if err != nil || maxAge < 0 {
 		// The limit is off by default, so falling back to the default here would
-		// silently drop the protection the policy asked for.
+		// silently drop the protection the policy asked for. That includes a key
+		// that is present but empty.
 		return runLimits{}, fmt.Errorf("threshold %s must be a duration in hours or smaller units, such as 192h", sc.MaxAgeThresholdKey)
 	}
 	limits.maxAge = maxAge
@@ -237,32 +267,55 @@ func (sc ScheduledRunCheck) listSchedules(ec EvalContext, sel labels.Selector) (
 }
 
 // listRuns folds the runs of the given schedules, a page at a time, so memory
-// grows with the number of schedules and not with how many runs are retained.
-func (sc ScheduledRunCheck) listRuns(ec EvalContext, schedules []scheduleState, now time.Time) (map[types.NamespacedName]*runHistory, error) {
-	labeled, err := labels.NewRequirement(sc.RunScheduleLabel, selection.Exists, nil)
-	if err != nil {
-		return nil, fmt.Errorf("invalid run label %q: %w", sc.RunScheduleLabel, err)
-	}
-	sel := labels.NewSelector().Add(*labeled)
+// grows with the number of schedules and not with how many runs are retained. When
+// the schedules are all there are, one listing per policy namespace reads every
+// labeled run; otherwise the schedules are asked for by name.
+func (sc ScheduledRunCheck) listRuns(ec EvalContext, schedules []scheduleState, all bool, limits runLimits, now time.Time) (map[types.NamespacedName]*runHistory, error) {
 	out := make(map[types.NamespacedName]*runHistory, len(schedules))
-	// clearScope drops what the listing of ns has folded so far.
-	clearScope := func(ns string) {
-		for _, s := range schedules {
-			if ns == "" || s.key.Namespace == ns {
-				out[s.key] = &runHistory{}
-			}
-		}
+	byNamespace := map[string][]string{}
+	for _, s := range schedules {
+		out[s.key] = &runHistory{}
+		byNamespace[s.key.Namespace] = append(byNamespace[s.key.Namespace], s.key.Name)
 	}
-	for _, ns := range policyNamespaces(ec.Policy, "") {
-		clearScope(ns)
-		err := sc.walk(ec, sc.RunKind, sc.RunListKind, ns, sel, func(run *unstructured.Unstructured) {
+	// list folds the runs in ns that match op and names. inScope selects the
+	// histories it writes, which must start again if the listing does.
+	list := func(ns string, op selection.Operator, names []string, inScope func(types.NamespacedName) bool) error {
+		requirement, err := labels.NewRequirement(sc.RunScheduleLabel, op, names)
+		if err != nil {
+			return fmt.Errorf("invalid run label %q: %w", sc.RunScheduleLabel, err)
+		}
+		return sc.walk(ec, sc.RunKind, sc.RunListKind, ns, labels.NewSelector().Add(*requirement), func(run *unstructured.Unstructured) {
 			key := types.NamespacedName{Namespace: run.GetNamespace(), Name: run.GetLabels()[sc.RunScheduleLabel]}
 			if h := out[key]; h != nil {
-				sc.fold(h, run, now)
+				sc.fold(h, run, limits, now)
 			}
-		}, func() { clearScope(ns) })
-		if err != nil {
-			return nil, err
+		}, func() {
+			for key, h := range out {
+				if inScope(key) {
+					*h = runHistory{}
+				}
+			}
+		})
+	}
+
+	if all {
+		for _, ns := range policyNamespaces(ec.Policy, "") {
+			if err := list(ns, selection.Exists, nil, func(key types.NamespacedName) bool { return ns == "" || key.Namespace == ns }); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	for ns, names := range byNamespace {
+		// A longer name is no valid label value, so it cannot have runs, and asking
+		// for it would be an error.
+		names = slices.DeleteFunc(names, func(name string) bool { return len(validation.IsValidLabelValue(name)) > 0 })
+		for batch := range slices.Chunk(names, runNameBatch) {
+			if err := list(ns, selection.In, batch, func(key types.NamespacedName) bool {
+				return key.Namespace == ns && slices.Contains(batch, key.Name)
+			}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -292,28 +345,30 @@ func (sc ScheduledRunCheck) walk(ec EvalContext, kind, listKind, ns string, sel 
 
 // fold adds one run to its schedule's history. A run dated in the future is
 // counted and otherwise ignored: it would outrank every real run.
-func (sc ScheduledRunCheck) fold(h *runHistory, run *unstructured.Unstructured, now time.Time) {
+func (sc ScheduledRunCheck) fold(h *runHistory, run *unstructured.Unstructured, limits runLimits, now time.Time) {
 	phase := nestedText(run, sc.RunPhasePath)
 	if slices.Contains(sc.IgnoredRunPhases, phase) {
 		return
 	}
-	// A run that is queued or was rejected has no start time yet.
-	started, err := time.Parse(time.RFC3339, nestedText(run, sc.RunStartedPath))
-	if err != nil {
-		started = run.GetCreationTimestamp().Time
+	// The object is created when the run is submitted. Only an object re-created
+	// from elsewhere is younger than its own start time.
+	submitted := run.GetCreationTimestamp().Time
+	if started, err := time.Parse(time.RFC3339, nestedText(run, sc.RunStartedPath)); err == nil && (submitted.IsZero() || started.Before(submitted)) {
+		submitted = started
 	}
-	if started.Sub(now) > clockSkewGrace {
+	if submitted.Sub(now) > clockSkewGrace {
 		h.ignoredFuture++
 		return
 	}
 	achieved, finished := sc.RunPhases[phase]
+	done := finishedRun{submitted: submitted, phase: phase, complete: achieved == adapter.OutcomePass}
 	switch {
 	case !finished:
-		h.addUnfinished(started)
+		h.addUnfinished(submitted, now.Sub(submitted), limits.grace)
 	case achieved == adapter.OutcomeFail:
-		h.addFailed(started, phase)
-	default:
-		h.addUsable(started, phase)
+		h.addFailed(done)
+	case done.outranks(h.usable):
+		h.usable = done
 	}
 }
 
@@ -348,23 +403,24 @@ func (sc ScheduledRunCheck) score(s scheduleState, h *runHistory, limits runLimi
 	if h.ignoredFuture > 0 {
 		details["ignoredFutureRuns"] = strconv.Itoa(h.ignoredFuture)
 	}
-	hasUsable := h.usablePhase != ""
+	hasUsable := h.usable.phase != ""
 	ageFrom := s.created
 	if hasUsable {
-		stamp("lastUsableRun", h.usable)
-		ageFrom = h.usable
+		stamp("lastUsableRun", h.usable.submitted)
+		ageFrom = h.usable.submitted
 	}
 	failures := h.recentFailures(sc.FirstRunGrace)
 	if failures > 0 {
-		stamp("lastFailedRun", h.failed[0].started)
+		stamp("lastFailedRun", h.failed[0].submitted)
 		details["lastFailedPhase"] = h.failed[0].phase
 	}
-	var stuckFor time.Duration
-	if len(h.unfinished) > 0 {
-		oldest := slices.MinFunc(h.unfinished, time.Time.Compare)
-		stamp("oldestUnfinishedRun", oldest)
-		stuckFor = now.Sub(oldest)
+	stuck, late := h.sinceUsable(h.newestStuck), h.sinceUsable(h.newestLate)
+	if stuck {
+		stamp("unfinishedRun", h.newestStuck)
+	} else if late {
+		stamp("unfinishedRun", h.newestLate)
 	}
+	running := !h.newestUnfinished.IsZero()
 
 	switch {
 	case s.paused:
@@ -377,18 +433,18 @@ func (sc ScheduledRunCheck) score(s scheduleState, h *runHistory, limits runLimi
 		return adapter.OutcomeWarn, fmt.Sprintf("Its latest %s no longer exists, and none is usable", sc.RunKind), details
 	case failures > 1:
 		return adapter.OutcomeFail, fmt.Sprintf("%s has two or more failed %s runs since the last usable one; the newest is %s", sc.Kind, sc.RunKind, h.failed[0].phase), details
-	case stuckFor > stuckFailFactor*limits.grace:
+	case stuck:
 		return adapter.OutcomeFail, fmt.Sprintf("%s has a %s unfinished for more than %d grace periods", sc.Kind, sc.RunKind, stuckFailFactor), details
-	case stuckFor > limits.grace:
+	case late:
 		return adapter.OutcomeWarn, fmt.Sprintf("%s has a %s unfinished for longer than the grace period", sc.Kind, sc.RunKind), details
 	case failures == 1:
 		return adapter.OutcomeWarn, fmt.Sprintf("%s last finished %s is %s", sc.Kind, sc.RunKind, h.failed[0].phase), details
 	case hasUsable:
 		// Pass for a complete run, Warn for an incomplete one.
-		return sc.RunPhases[h.usablePhase], fmt.Sprintf("%s last finished %s is %s", sc.Kind, sc.RunKind, h.usablePhase), details
-	case len(h.unfinished) > 0 && now.Sub(s.created) <= sc.FirstRunGrace:
+		return sc.RunPhases[h.usable.phase], fmt.Sprintf("%s last finished %s is %s", sc.Kind, sc.RunKind, h.usable.phase), details
+	case running && now.Sub(s.created) <= sc.FirstRunGrace:
 		return adapter.OutcomePass, fmt.Sprintf("%s first %s is in progress", sc.Kind, sc.RunKind), details
-	case len(h.unfinished) > 0:
+	case running:
 		return adapter.OutcomeWarn, fmt.Sprintf("%s has no usable %s; one is in progress", sc.Kind, sc.RunKind), details
 	case len(sc.PhasePath) > 0 && s.phase == "" && now.Sub(s.created) > limits.grace:
 		return adapter.OutcomeWarn, fmt.Sprintf("%s has not been processed since it was created", sc.Kind), details
@@ -416,4 +472,11 @@ func nestedText(obj *unstructured.Unstructured, path []string) string {
 	}
 	value, _, _ := unstructured.NestedString(obj.Object, path...)
 	return value
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }

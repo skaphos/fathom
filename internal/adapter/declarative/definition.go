@@ -701,9 +701,9 @@ type ScheduledRunCheck struct {
 	RunScheduleLabel string
 	// RunPhasePath is the run's string phase field.
 	RunPhasePath []string
-	// RunStartedPath is the run's RFC3339 start time, which orders the runs. It
-	// falls back to metadata.creationTimestamp, which changes when a run object
-	// is re-created from elsewhere.
+	// RunStartedPath is the run's RFC3339 start time. Runs are ordered and aged by
+	// metadata.creationTimestamp, or by this when it is earlier, which means the
+	// object was re-created from elsewhere.
 	RunStartedPath []string
 	// RunPhases maps each finished phase to what the run achieved: Pass for a
 	// complete run, Warn for an incomplete run that still left a usable result,
@@ -717,15 +717,15 @@ type ScheduledRunCheck struct {
 	// GraceThresholdKey overrides DefaultGrace from policy thresholds (a Go
 	// duration); "" disables the override.
 	GraceThresholdKey string
-	// DefaultGrace is how long a run may stay unfinished before it is a Warn. Six
-	// times as long is a Fail.
+	// DefaultGrace is how long after its submission a run may stay unfinished
+	// before it is a Warn. Six times as long is a Fail.
 	DefaultGrace time.Duration
 	// FirstRunGrace is how long an accepted schedule may go without submitting
 	// its first run before it is a Warn. It is also the longest gap between runs
 	// across which failures add up when no usable run is left.
 	FirstRunGrace time.Duration
 	// MaxAgeThresholdKey names the policy threshold (a Go duration) that fails a
-	// schedule whose newest usable run started longer ago than that. There is no
+	// schedule whose newest usable run was submitted longer ago than that. There is no
 	// default, because none fits every cadence; "" disables it.
 	MaxAgeThresholdKey string
 }
