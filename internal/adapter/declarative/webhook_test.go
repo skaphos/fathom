@@ -379,3 +379,22 @@ func TestNewEngine_WebhookValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestNewEngine_RejectsIncompleteServiceAssertions(t *testing.T) {
+	tests := []struct {
+		name    string
+		family  FamilyDefinition
+		wantErr string
+	}{
+		{"threshold keys without a service", FamilyDefinition{Webhooks: []WebhookCheck{{Kind: KindMutatingWebhookConfiguration, Name: "x", ExpectedServiceThresholdKey: "k"}}}, "overrides ExpectedService without setting it"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.family.Name = "f"
+			_, err := NewEngine(AddonDefinition{AddonType: "t", Families: []FamilyDefinition{tc.family}})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}

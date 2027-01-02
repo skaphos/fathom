@@ -6,13 +6,18 @@
 # "Enforcement and tooling").
 #
 # Compares every generated CRD under config/crd/bases against the same file at
-# the most recent release tag using crdify (pinned in tools/go.mod), so an
+# the latest published release using crdify (pinned in tools/go.mod), so an
 # accidental incompatible schema change under an unchanged served version
 # fails CI instead of shipping. Deliberate, sanctioned breakage (v1alpha1
 # alpha-churn or a new API version) is acknowledged through the committed
 # allowlist .crd-compat-allowlist.yaml — the override lands in the reviewed
 # diff, never in out-of-band CI state. Allowlist entries that match no finding
 # are reported STALE so the file self-prunes as release baselines advance.
+#
+# The same holds for the baseline. scripts/latest-published-release.sh picks
+# it: the highest final release tag that is published and not listed in
+# .failed-release-tags.yaml. A tag whose release failed leaves the baseline
+# only through a reviewed entry in that file (skaphos/fathom#465).
 #
 # Check configuration lives in .crdify.yaml (description-only changes are
 # compatible; unhandled changes are errors).
@@ -28,7 +33,21 @@
 #   scripts/check-crd-compat.sh
 #
 # Environment (tests/fixtures):
-#   CRD_COMPAT_BASELINE_REF  Baseline git ref. Defaults to the highest v* semver tag.
+#   CRD_COMPAT_BASELINE_REF  Baseline git ref; it has to name a commit of
+#                            this clone. Defaults to the latest published
+#                            release as scripts/latest-published-release.sh
+#                            determines it: a tag whose release was never
+#                            published is not a baseline (skaphos/fathom#465).
+#                            Without network that script cannot tell, and this
+#                            gate then stops rather than guess; name the tag
+#                            here to run it anyway.
+#   RELEASE_BASELINE_REQUIRED  Set where a baseline must exist (the CI job that
+#                            fetches the tags): a clone without release tags
+#                            then fails this gate instead of passing it, and
+#                            the baseline cannot be named by hand: neither
+#                            CRD_COMPAT_BASELINE_REF nor CRD_COMPAT_OLD_DIR is
+#                            accepted. In CI the baseline is the one the
+#                            repository decides, never one the job is handed.
 #   CRD_COMPAT_OLD_DIR       Directory holding baseline CRDs; skips git entirely.
 #   CRD_COMPAT_NEW_DIR       Directory holding current CRDs (default config/crd/bases).
 #   CRD_COMPAT_ALLOWLIST     Allowlist file (default .crd-compat-allowlist.yaml).
@@ -61,9 +80,18 @@ fi
 workdir="$(mktemp -d)"
 trap 'rm -rf "$workdir"' EXIT
 
-# Resolve where baseline CRDs come from: an explicit fixture directory, or the
-# most recent release tag. No tag at all (fresh fork, pre-first-release) means
-# there is nothing to be incompatible with.
+# Resolve where baseline CRDs come from: an explicit fixture directory, a ref
+# named by the caller, or the latest published release. No tag at all (fresh
+# fork, pre-first-release) means there is nothing to be incompatible with.
+if [[ -n "${RELEASE_BASELINE_REQUIRED:-}" ]]; then
+  for named in CRD_COMPAT_BASELINE_REF CRD_COMPAT_OLD_DIR; do
+    if [[ -n "${!named:-}" ]]; then
+      echo "check-crd-compat: $named is set, and a baseline is required here (RELEASE_BASELINE_REQUIRED):" >&2
+      echo "  where the baseline is required it is never named by hand; nothing was compared" >&2
+      exit 1
+    fi
+  done
+fi
 old_dir="${CRD_COMPAT_OLD_DIR:-}"
 if [[ -n "$old_dir" ]]; then
   old_dir="$(cd "$old_dir" && pwd)"
@@ -73,12 +101,34 @@ baseline_ref=""
 if [[ -n "$old_dir" ]]; then
   baseline_desc="fixture directory $old_dir"
 else
-  baseline_ref="${CRD_COMPAT_BASELINE_REF:-$(git tag --list 'v*' --sort=-v:refname | head -1)}"
+  baseline_ref="${CRD_COMPAT_BASELINE_REF:-}"
+  baseline_desc="$baseline_ref, named by CRD_COMPAT_BASELINE_REF"
   if [[ -z "$baseline_ref" ]]; then
-    echo "check-crd-compat: no v* release tag reachable — no baseline to compare against; gate passes"
+    lookup=0
+    baseline_ref="$(bash "$root/scripts/latest-published-release.sh")" || lookup=$?
+    if [[ "$lookup" -eq 3 ]]; then
+      echo "check-crd-compat: no baseline: the latest published release could not be determined (see above)." >&2
+      echo "  The highest tag is not used in its place: its release may never have been published." >&2
+      echo "  To run the gate anyway, name the baseline, for example from" >&2
+      echo "  https://github.com/skaphos/fathom/releases:" >&2
+      echo "    CRD_COMPAT_BASELINE_REF=vX.Y.Z $0" >&2
+      exit 1
+    elif [[ "$lookup" -ne 0 ]]; then
+      echo "check-crd-compat: no baseline: scripts/latest-published-release.sh failed (exit $lookup, see above)" >&2
+      exit 1
+    fi
+    [[ -z "$baseline_ref" ]] || baseline_desc="release tag $baseline_ref"
+  fi
+  if [[ -z "$baseline_ref" ]]; then
+    echo "check-crd-compat: no release tag reachable — no baseline to compare against; gate passes"
     exit 0
   fi
-  baseline_desc="release tag $baseline_ref"
+  # A ref that names nothing would make every CRD look new, and the gate
+  # pass without comparing anything.
+  if ! baseline_commit="$(git rev-parse --verify --quiet --end-of-options "${baseline_ref}^{commit}")"; then
+    echo "check-crd-compat: baseline '$baseline_ref' is not a commit in this clone; nothing was compared" >&2
+    exit 1
+  fi
 fi
 echo "check-crd-compat: baseline is $baseline_desc"
 
@@ -95,9 +145,9 @@ for new_file in "$new_dir"/*.yaml; do
       old_file="$workdir/old-$name"
       cp "$old_dir/$name" "$old_file"
     fi
-  elif git cat-file -e "$baseline_ref:config/crd/bases/$name" 2>/dev/null; then
+  elif git cat-file -e "$baseline_commit:config/crd/bases/$name" 2>/dev/null; then
     old_file="$workdir/old-$name"
-    git show "$baseline_ref:config/crd/bases/$name" > "$old_file"
+    git show "$baseline_commit:config/crd/bases/$name" > "$old_file"
   fi
   if [[ -z "$old_file" ]]; then
     echo "  NEW $name: no baseline counterpart; skipped"
