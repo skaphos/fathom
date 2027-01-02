@@ -621,6 +621,14 @@ was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
 
+## DNSCheck interval
+
+Before 1.0.0 a `DNSCheck` ignored `spec.interval` and ran back-to-back (#394).
+From 1.0.0 it runs once per interval. Expect far fewer probe Pods and a
+`status.lastRunTime` that advances at the configured cadence. A DNS change is
+now noticed up to one interval later; write a fresh value to the
+`fathom.skaphos.io/run-now` annotation to force a run.
+
 ## Minimum Kubernetes version
 
 Release 1.0.0 supports Kubernetes 1.35 to 1.37 and refuses clusters older than
