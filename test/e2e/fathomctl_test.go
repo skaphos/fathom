@@ -239,8 +239,8 @@ var _ = Describe("fathomctl", Ordered, Label(utils.CoreLabel, "fathomctl"), func
 	)
 
 	// SC-008: a consumed token never fires again, even when re-applied after
-	// being removed. AddonCheck is the kind that gates runs on the token (a
-	// DNSCheck evaluates on every reconcile by design).
+	// being removed. AddonCheck stands in for every kind: the DNSCheck fixture's
+	// 30s interval would start a cadence-driven run inside the window below.
 	It("does not run again when the consumed token is re-applied", func() {
 		token, err := kubectlJSONPath("addoncheck", fathomctlAddon, fathomctlNS, "{.status.lastRunTrigger}")
 		Expect(err).NotTo(HaveOccurred())
