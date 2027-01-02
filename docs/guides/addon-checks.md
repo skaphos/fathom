@@ -81,7 +81,8 @@ Semantics, evaluated per family per run:
   observe resources is never averaged away.
 - Only the family and overall rollups change: every per-resource check entry
   still appears in the `HealthReport` unchanged, so the broken resource stays
-  findable.
+  findable. Only a
+  [very large report](monitoring.md#reports-of-very-large-checks) leaves some out.
 
 Each ratio-evaluated family adds one synthetic entry to the report explaining
 its verdict (`details.rollup: "ratio"`, with `population`, `unhealthy`,
@@ -177,9 +178,24 @@ spec:
 
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
-| `system_health` | Core cert-manager Deployments and their pods, required cert-manager CRDs, and (optionally) the webhook Service plus the admission webhook configuration. | `controllerName`, `webhookName`, `cainjectorName`, `webhookServiceName`, `webhookConfigName`, `restartWarnCount`, `webhookProbe` (`"true"` to also probe the webhook) |
+| `system_health` | Core cert-manager Deployments and their pods, required cert-manager CRDs, and (optionally) the webhook Service plus the admission webhook configuration. | `controllerName`, `webhookName`, `cainjectorName`, `webhookServiceName`, `webhookConfigName`, `restartWarnCount`, `webhookProbe` (`"true"` to also probe the webhook; see below) |
 | `issuer_health` | `Issuer` and `ClusterIssuer` readiness. | `kinds` (comma-separated, e.g. `"Issuer,ClusterIssuer"`) |
 | `certificate_health` | `Certificate` readiness, renewal timing, expiry, issuer references, and secret linkage. | `warnDays` (Warn window), `failDays` (Fail window) |
+
+`webhookProbe: "true"` also creates an `Issuer` and a `Certificate` with a
+server-side dry run, which exercises cert-manager's admission webhook without
+storing anything. A failed dry run is one of two results:
+
+| Result | Meaning | Causes |
+| --- | --- | --- |
+| `Fail` | cert-manager is unhealthy. | The API server cannot call cert-manager's webhook (no endpoints, refused connection, TLS error, timeout), the webhook rejects the valid probe object, or the cert-manager CRDs or install namespace are missing. A webhook that hangs counts only if its own timeout (30 seconds by default) expires before `spec.timeout`. |
+| `Error` | The probe could not run, so it says nothing about cert-manager. | RBAC or quota refuses the create, another admission webhook or policy rejects the probe object, the API server is throttling or failing, or `spec.timeout` expires first, as it does on a hanging webhook unless it is set above 30 seconds. |
+
+When a webhook or admission policy refuses the probe object, the summary says so
+but leaves out its message.
+
+Some of these were `Error` in 0.7.0; see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
 
 ### CoreDNS
 
@@ -445,8 +461,10 @@ spec:
         - istio-system
       thresholds:
         restartWarnCount: "3"
-        # A revisioned control plane renames the Deployment (istiod-<rev>):
+        # A revisioned control plane renames all three; override them together:
         # deploymentName: "istiod-1-30"
+        # injectorWebhookName: "istio-sidecar-injector-1-30"
+        # validatorWebhookName: "istio-validator-1-30-istio-system"
     ztunnel_health:
       enabled: true
       namespaces:
@@ -461,7 +479,7 @@ spec:
 
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
-| `system_health` | The `istiod` Deployment and its pods, plus istiod's admission wiring: the `istio-sidecar-injector` `MutatingWebhookConfiguration` and the `istio-validator-istio-system` `ValidatingWebhookConfiguration` must exist, carry a populated `caBundle`, and point at the `istiod` Service in the family's namespace. | `deploymentName`, `injectorWebhookName`, `validatorWebhookName`, `restartWarnCount` |
+| `system_health` | The `istiod` Deployment and its pods, plus istiod's admission wiring: the `istio-sidecar-injector` `MutatingWebhookConfiguration` and the `istio-validator-istio-system` `ValidatingWebhookConfiguration` must exist, carry a populated `caBundle`, and point at the `istiod` Service in the family's namespace. | `deploymentName`, `injectorWebhookName`, `validatorWebhookName`, `webhookServiceName`, `restartWarnCount` |
 | `ztunnel_health` | The `ztunnel` DaemonSet (ambient L4 node proxy) and its pods. **Optional**: a sidecar-mode mesh reports `Skipped` with the absent marker. | `daemonSetName`, `restartWarnCount` |
 | `istio_cni_health` | The `istio-cni-node` DaemonSet and its pods. **Optional**: required for ambient, opt-in for sidecar mode. | `daemonSetName`, `restartWarnCount` |
 | `crd_health` | The core `networking.istio.io` (`v1`/`v1beta1`/`v1alpha3`) and `security.istio.io` (`v1`/`v1beta1`) CRDs are established. | — |
@@ -474,10 +492,17 @@ revisioned or relocated control plane is reachable entirely through policy —
 `namespaces` redirects the workload and the expected backing service, and
 `deploymentName` / `injectorWebhookName` / `validatorWebhookName` override
 the renamed objects (`istiod-<rev>`, `istio-sidecar-injector-<rev>`,
-`istio-validator-<rev>-<ns>`). Version detection follows the same overrides:
-it resolves through the `system_health` workload check rather than a fixed
-address, so a revisioned or relocated control plane still reports its
-detected version. Not covered (yet):
+`istio-validator-<rev>-<ns>`). Override all three together: with only
+`deploymentName` set, the check still reads the default revision's webhooks.
+Istio gives the Service the same name as the Deployment, so a webhook whose name
+you override is expected to point at `deploymentName`. Set `webhookServiceName`
+if your install names the Service differently; it applies to both webhooks.
+Version detection follows the same overrides: it resolves through the
+`system_health` workload check rather than a fixed address, so a revisioned or
+relocated control plane still reports its detected version. Some results differ
+from 0.7.0; see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
+Not covered (yet):
 `mesh_status` — proxy-sync / config-distribution anomalies are observable
 only through istiod's XDS and metrics endpoints, not the Kubernetes API,
 and `PeerAuthentication` carries no status conditions to score.
@@ -512,6 +537,10 @@ spec:
 | `system_health` | The `keda-operator`, `keda-operator-metrics-apiserver`, and `keda-admission-webhooks` Deployments and their pods, plus the `keda-admission` ValidatingWebhookConfiguration is present and its `caBundle` is populated. | `restartWarnCount`, `webhookConfigurationName` |
 | `crd_health` | The `ScaledObject`, `ScaledJob`, `TriggerAuthentication`, and `ClusterTriggerAuthentication` CRDs are Established and serve a supported version. | — |
 | `scaling_health` | Every `ScaledObject` (cluster-wide) reports `Ready=True`; a `Ready=False` object is a `Fail` (it is not autoscaling its workload), and a `Paused=True` object is surfaced as a `Warn`. | — |
+
+An `Unknown` `Paused` condition passes: KEDA up to 2.17 reports it on objects
+that were never paused. For what changed since 0.7.0, see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
 
 KEDA is **Optional**: on a cluster that does not run KEDA every target is
 `Skipped` with the `absent` detail rather than a `Fail`, and an empty cluster
@@ -798,9 +827,10 @@ then reads only the backups of the schedules it picks.
   can hide another's failures.
 - **Report size:** a run writes one result per CRD (13), per storage location, and
   per schedule, and one for the Deployment and each of its pods. Backups are read
-  but never listed. A schedule's result takes about 330 to 530 bytes, and nothing
-  caps their number, so about 2,000 failing schedules fill 1 MiB. Well before that,
-  split the check with `labelSelector`.
+  but never listed. A schedule's result takes about 330 to 530 bytes, so beyond
+  about 1,000 failing schedules the report
+  [no longer holds every result](monitoring.md#reports-of-very-large-checks). Split
+  the check with `labelSelector` to see them all.
 - **Scope:** the check is read-only and has no access to Secrets. It does not check
   that the node-agent DaemonSet is fully ready, or look at `Restore` results.
 

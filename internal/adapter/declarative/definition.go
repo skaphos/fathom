@@ -415,15 +415,16 @@ type ConditionCheck struct {
 	// defaults to OutcomeFail. An empty result set across all namespaces is
 	// always OutcomeSkipped.
 	Mismatch adapter.Outcome
-	// StatusOutcomes maps specific unexpected statuses to their outcome (e.g.
-	// Unknown -> Warn). A status that is neither ExpectedStatus nor a key here
-	// scores Mismatch. Built-in definitions only: the AddonDefinition API does
-	// not expose it.
+	// StatusOutcomes maps specific unexpected statuses to their outcome, ahead
+	// of Mismatch: a state that is no outage (Unknown -> Warn), or an add-on
+	// whose releases report one healthy state under more than one status (KEDA's
+	// Paused is Unknown or False when not paused). Built-in definitions only: the
+	// AddonDefinition API does not expose it.
 	StatusOutcomes map[string]adapter.Outcome
-	// WarnOnStaleGeneration scores a condition at ExpectedStatus as Warn when
-	// its observedGeneration is set and lower than metadata.generation: the
-	// controller has not evaluated the current spec. An unexpected status keeps
-	// its own outcome. Built-in definitions only, like StatusOutcomes.
+	// WarnOnStaleGeneration scores a passing condition as Warn when its
+	// observedGeneration is set and lower than metadata.generation: the
+	// controller has not evaluated the current spec. Any other outcome stays as
+	// it is. Built-in definitions only, like StatusOutcomes.
 	WarnOnStaleGeneration bool
 }
 
@@ -502,6 +503,15 @@ type WebhookCheck struct {
 	// namespaces; the first policy namespace overrides it, because the
 	// backing service lives wherever the addon was installed.
 	ServiceNamespace string
+	// ExpectedServiceThresholdKey overrides ExpectedService from policy
+	// thresholds; "" disables the override.
+	ExpectedServiceThresholdKey string
+	// WorkloadNameThresholdKey is the threshold that renames the workload behind
+	// the service, for an add-on that gives both the same name (istio's
+	// istiod-<rev>). ExpectedService follows it only when policy also renames
+	// this configuration: with the default name, the check is still reading the
+	// default install's webhook, which points at the default service.
+	WorkloadNameThresholdKey string
 	// Absence scores a NotFound configuration (Required -> Fail, Optional ->
 	// Skipped), always tagged with the adapter.DetailAbsent marker.
 	Absence Posture

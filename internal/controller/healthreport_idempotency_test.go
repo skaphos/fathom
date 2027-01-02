@@ -70,7 +70,7 @@ var _ = Describe("HealthReport idempotency", func() {
 		Expect(k8sClient.Create(ctx, existing)).To(Succeed())
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, existing))).To(Succeed()) })
 
-		report, created, err := createOrReuseHealthReport(ctx, k8sClient, expected)
+		report, created, err := createOrReuseHealthReport(ctx, k8sClient, nil, nil, expected)
 		Expect(err).To(MatchError(ContainSubstring("mismatched sourceRef")))
 		Expect(created).To(BeFalse())
 		Expect(report).To(BeNil())

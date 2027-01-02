@@ -601,7 +601,7 @@ func TestRunWiresTheRuntimePathItBuilt(t *testing.T) {
 		recorder = &recordingManager{
 			Manager:   mgr,
 			syncCache: &recordingCache{Cache: mgr.GetCache()},
-			recClient: &recordingClient{Client: mgr.GetClient()},
+			recReader: &recordingReader{Reader: mgr.GetAPIReader()},
 		}
 		return recorder, nil
 	}

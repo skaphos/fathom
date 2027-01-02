@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 const (
@@ -107,7 +109,7 @@ Skipped; 1 otherwise.`,
 		},
 	}
 	cmd.Flags().BoolVar(&opts.wait, "wait", false, "Wait for the run to complete and print its verdict.")
-	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "How long --wait may take. Defaults to a conservative estimate plus 30s (the largest, for several checks).")
+	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "How long --wait may take. Defaults to a conservative estimate plus 30s (the largest, for several checks). Selected checks of one runtime definition run one at a time, for up to 30s each. The default covers that, but not other work already queued.")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip the confirmation prompt when more than 10 checks would be triggered.")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Print the checks that would be triggered and exit without writing anything.")
 	cmd.Flags().BoolVar(&opts.all, "all", false, "Trigger every executable check in the namespace scope.")
@@ -390,18 +392,63 @@ func waitForOutcomes(ctx context.Context, c client.Client, f *factory, targets [
 	wg.Wait()
 }
 
-// runWaitTimeout preserves a positive user override exactly. Otherwise it
-// uses the largest target estimate because all waits run concurrently, then
+// runWaitTimeout preserves a positive user override exactly. Otherwise all
+// waits run concurrently, so it uses the largest estimate among the selected
+// checks, where the runtime-backed ones count together as one queue. It then
 // adds one shared margin for operator observation and status publication.
 func runWaitTimeout(targets []runTarget, requested time.Duration) time.Duration {
 	if requested > 0 {
 		return requested
 	}
 	var estimate time.Duration
+	queued := map[string]int{}
 	for _, t := range targets {
+		if definition, ok := runtimeDefinition(t.obj); ok {
+			queued[definition]++
+			continue
+		}
 		estimate = max(estimate, t.ref.Kind.DefaultWaitEstimate(t.obj))
 	}
-	return saturatingDurationAdd(estimate, waitMargin)
+	return saturatingDurationAdd(max(estimate, runtimeQueueEstimate(queued)), waitMargin)
+}
+
+// runtimeDefinition names the runtime definition behind an AddonCheck. An add-on
+// type this release has no built-in adapter for is taken to be one.
+func runtimeDefinition(obj client.Object) (string, bool) {
+	check, ok := obj.(*fathomv1.AddonCheck)
+	if !ok || slices.Contains(definitions.BuiltinNames(), check.Spec.AddonType) {
+		return "", false
+	}
+	return check.Spec.AddonType, true
+}
+
+// runtimeQueueEstimate is an upper bound on the time from the first run starting
+// until the last of the selected runtime-backed checks has published its result.
+// queued holds the number of selected checks per definition. The bound assumes
+// that the operator's queue held nothing else and that no run is retried.
+//
+// One check occupies its slot for at most MaxRunDuration. The operator's worker
+// pool applies that limit to everything it does for a check: reading it,
+// evaluating it, and writing the status and report. spec.timeout limits only the
+// run inside the slot, so it can neither shorten nor lengthen this bound.
+//
+// A definition has MaxRunsPerDefinition slots, which is one, so its checks run
+// one after another and a group of n takes n slots' time. At most
+// MaxConcurrentRuns groups run at once. While the last group to finish is not
+// running, every slot is busy with the others, so it waits for at most their
+// total divided by MaxConcurrentRuns. That term is zero when each group can have
+// a slot of its own.
+func runtimeQueueEstimate(queued map[string]int) time.Duration {
+	longest, total := 0, 0
+	for _, n := range queued {
+		longest = max(longest, n)
+		total += n
+	}
+	estimate := time.Duration(longest) * definitions.MaxRunDuration / definitions.MaxRunsPerDefinition
+	if len(queued) > definitions.MaxConcurrentRuns {
+		estimate += time.Duration(total-longest) * definitions.MaxRunDuration / definitions.MaxConcurrentRuns
+	}
+	return estimate
 }
 
 func confirm(in io.Reader, prompt io.Writer, n int) bool {

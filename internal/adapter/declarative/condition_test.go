@@ -283,6 +283,38 @@ func (c failingListClient) List(context.Context, client.ObjectList, ...client.Li
 	return apierrors.NewServiceUnavailable("list failed")
 }
 
+// removedAPIClient answers as the API server does when the shared REST mapper
+// still has a resource whose CRD was deleted.
+type removedAPIClient struct{ client.Client }
+
+func (c removedAPIClient) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return apierrors.NewGenericServerResponse(404, "get", schema.GroupResource{Group: "example.io", Resource: "widgets"}, "", "404 page not found", 0, true)
+}
+
+func TestList_RemovedAPIUsesAddonAbsencePosture(t *testing.T) {
+	field := FieldCheck{
+		APIVersion: "example.io/v1", Kind: "Widget", ListKind: "WidgetList", ListName: "widgets",
+		FieldPath: []string{"status", "phase"}, ExpectedValue: "Ready",
+	}
+	for name, evaluator := range map[string]Evaluator{"condition": widgetCheck(), "field": field} {
+		for posture, want := range map[Posture]adapter.Outcome{Required: adapter.OutcomeFail, Optional: adapter.OutcomeSkipped} {
+			t.Run(name+"/"+string(posture), func(t *testing.T) {
+				checks, err := evaluator.Evaluate(EvalContext{
+					Ctx:            context.Background(),
+					Client:         removedAPIClient{Client: newFakeClient(t)},
+					Family:         "widget_health",
+					DefaultPosture: posture,
+				})
+				if err != nil {
+					t.Fatalf("Evaluate: %v", err)
+				}
+				assertHasOutcome(t, checks, "Widget", "widgets", want, "API is not installed")
+				assertHasDetail(t, checks, "Widget", "widgets", adapter.DetailAbsent, "true")
+			})
+		}
+	}
+}
+
 func TestCondition_ListErrorDescribesNamespaceScope(t *testing.T) {
 	cc := widgetCheck()
 	base := newFakeClient(t)

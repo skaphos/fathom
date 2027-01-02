@@ -39,7 +39,10 @@ func runCompatGate(t *testing.T, allowlist string) (string, int) {
 func runCompatGateDirs(t *testing.T, oldDir, newDir, allowlist string) (string, int) {
 	t.Helper()
 	cmd := exec.Command("bash", "check-crd-compat.sh")
+	// RELEASE_BASELINE_REQUIRED is for the live run: a fixture names its own
+	// baseline, which the gate refuses where a baseline is required.
 	cmd.Env = append(os.Environ(),
+		"RELEASE_BASELINE_REQUIRED=",
 		"CRD_COMPAT_OLD_DIR="+oldDir,
 		"CRD_COMPAT_NEW_DIR="+newDir,
 		"CRD_COMPAT_ALLOWLIST="+allowlist,

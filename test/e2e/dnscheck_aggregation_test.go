@@ -152,9 +152,11 @@ spec:
 		}, 3*time.Minute, 3*time.Second).Should(Succeed())
 		Eventually(reportCount, time.Minute, 2*time.Second).Should(Equal(2))
 
-		By("triggering an unchanged reconciliation and verifying history remains change-only")
+		By("forcing a run with an unchanged verdict and verifying history remains change-only")
 		previousRun := kubectlField("dnscheck", dnsName, ns, "{.status.lastRunTime}")
-		annotation := "fathom.skaphos.io/e2e-reconcile=" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		// Only the run-now trigger starts a run inside the interval (#394); any
+		// other annotation would leave this waiting on the cadence.
+		annotation := "fathom.skaphos.io/run-now=" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		_, err = utils.Run(exec.Command("kubectl", "annotate", "dnscheck", dnsName, "-n", ns, annotation, "--overwrite"))
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(func() string {

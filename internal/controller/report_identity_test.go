@@ -27,7 +27,7 @@ import (
 )
 
 // Report history tells results on one target apart by details naming what was
-// checked (checkKeyDetails in internal/cli/reports.go), so every outcome must
+// checked (healthreport.IdentityDetails), so every outcome must
 // carry them. These tests walk the outcomes of the check kinds that build their
 // reports here.
 

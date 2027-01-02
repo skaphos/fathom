@@ -304,11 +304,14 @@ If neither will do, declare the permission in a +kubebuilder:rbac marker, and ta
 	}{
 		"an update":                            {source: start + "r.Status().Update(ctx, obj)\n}", allow: true},
 		"an update over several lines":         {source: start + "r.\nStatus().\nUpdate(ctx, obj)\n}", allow: true},
+		"the status of an API error":           {source: start + "var status apierrors.APIStatus; _ = errors.As(err, &status); _, _ = status.Status().Message, status.Status().Details\n}", allow: true},
 		"a patch of the object":                {source: start + "r.Get(ctx, key, obj); r.Patch(ctx, obj, p)\n}", allow: true},
 		"the events.k8s.io recorder":           {source: "package p\nimport \"k8s.io/client-go/tools/events\"\nvar _ events.EventRecorder = mgr.GetEventRecorder(name)", allow: true},
 		"leader election next to the operator": {source: start + "_ = ctrl.Options{LeaderElectionNamespace: opts.Namespace}\n}", allow: true},
 
 		"a patch over several lines":      {source: start + "r.Status().\nPatch(ctx, obj, p)\n}"},
+		"a status writer's apply":         {source: start + "status.Status().Apply(ctx, obj)\n}"},
+		"a status kept for later":         {source: start + "s := status.Status(); _ = s.Message\n}"},
 		"a status read":                   {source: start + `r.SubResource("status").Get(ctx, a, b)` + "\n}"},
 		"a status writer in a variable":   {source: start + "sw := r.Status(); sw.Patch(ctx, obj, p)\n}"},
 		"a status writer as an argument":  {source: start + "write(r.Status())\n}"},
@@ -377,7 +380,7 @@ func removedGrantCalls(t *testing.T, path string, source any) []string {
 		ident, ok := selector.X.(*ast.Ident)
 		return ok && ident.Name == x
 	}
-	updates := map[ast.Node]bool{}
+	harmless := map[ast.Node]bool{}
 	called := map[ast.Node]bool{}
 	receiver := ""
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -392,8 +395,11 @@ func removedGrantCalls(t *testing.T, path string, source any) []string {
 				report(n, "a core event")
 			}
 			switch n.Sel.Name {
-			case "Update":
-				updates[n.X] = true // Seen before n.X itself.
+			case "Update",
+				// Fields of the metav1.Status in an API error. No status writer has
+				// them, and reading them requests nothing.
+				"Message", "Details", "Reason", "Code":
+				harmless[n.X] = true // Seen before n.X itself.
 			case "SubResource", "SubResourceWriter", "StatusWriter", "CreateOrPatch",
 				"GetEventRecorderFor", "NewEventBroadcasterAdapter", "NewEventBroadcasterAdapterWithContext":
 				report(n, n.Sel.Name)
@@ -411,7 +417,7 @@ func removedGrantCalls(t *testing.T, path string, source any) []string {
 				break
 			}
 			called[selector] = true // Seen before the selector itself.
-			if selector.Sel.Name == "Status" && len(n.Args) == 0 && !updates[n] {
+			if selector.Sel.Name == "Status" && len(n.Args) == 0 && !harmless[n] {
 				report(n, "a status writer for something other than an immediate Update")
 			}
 			if selector.Sel.Name == "Events" && len(n.Args) == 1 {

@@ -136,6 +136,9 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				// service; without one there is nothing to list.
 				return nil, fmt.Errorf("declarative: adapter %q family %q WebhookCheck %q sets VerifyEndpoints without ExpectedService", def.AddonType, f.Name, w.Name)
 			}
+			if (w.ExpectedServiceThresholdKey != "" || w.WorkloadNameThresholdKey != "") && w.ExpectedService == "" {
+				return nil, fmt.Errorf("declarative: adapter %q family %q WebhookCheck %q overrides ExpectedService without setting it", def.AddonType, f.Name, w.Name)
+			}
 		}
 		for _, c := range f.CronJobs {
 			if c.DefaultName == "" && c.NameThresholdKey == "" {

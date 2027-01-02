@@ -108,6 +108,45 @@ type HealthReportCheck struct {
 	Duration *metav1.Duration `json:"duration,omitempty"`
 }
 
+// HealthReportTruncation describes a report that does not hold every result of its
+// run in full.
+//
+// Results about the check itself, such as a ratio rollup, are kept first. The others
+// are chosen worst first, so none is left out while a better one is kept. They are
+// chosen by outcome alone, whichever family they belong to.
+type HealthReportTruncation struct {
+	// ObservedChecks is how many results the run produced.
+	// +kubebuilder:validation:Minimum=0
+	ObservedChecks int32 `json:"observedChecks"`
+
+	// OmittedChecks is how many of them are not in Checks.
+	// +kubebuilder:validation:Minimum=0
+	OmittedChecks int32 `json:"omittedChecks"`
+
+	// OmittedByResult counts the omitted results by outcome, worst first.
+	// +optional
+	// +listType=map
+	// +listMapKey=result
+	// +kubebuilder:validation:MaxItems=6
+	OmittedByResult []HealthReportResultCount `json:"omittedByResult,omitempty"`
+
+	// ShortenedChecks is how many of the results in Checks had their summary or
+	// details cut because they were very long.
+	// +optional
+	// +kubebuilder:validation:Minimum=0
+	ShortenedChecks int32 `json:"shortenedChecks,omitempty"`
+}
+
+// HealthReportResultCount is a number of results with one outcome.
+type HealthReportResultCount struct {
+	// Result is the outcome counted.
+	Result HealthReportResult `json:"result"`
+
+	// Count is how many results had it.
+	// +kubebuilder:validation:Minimum=1
+	Count int32 `json:"count"`
+}
+
 // HealthReportAttribution records which runtime revision, under which
 // delegated authority, produced a report, and how much that run actually
 // covered (T045 of specs/012-addon-definition-runtime).
@@ -173,7 +212,8 @@ type HealthReportSpec struct {
 
 	// DetectedVersion is the installed addon release version detected for this
 	// run, or empty when undetectable or not detected. Distinct from
-	// AdapterVersion (the adapter's own version) — SKA-527.
+	// AdapterVersion (the adapter's own version) — SKA-527. At most 256 bytes; a
+	// longer one ends in "... (shortened)".
 	// +optional
 	DetectedVersion string `json:"detectedVersion,omitempty"`
 
@@ -184,9 +224,17 @@ type HealthReportSpec struct {
 	// Result is the aggregate outcome across all checks.
 	Result HealthReportResult `json:"result"`
 
-	// Checks are the individual observations produced by the adapter.
+	// Checks are the individual observations produced by the adapter. A report
+	// that would be too large to store holds only some of them, chosen worst first
+	// and stored in their original order; see Truncation.
 	// +optional
 	Checks []HealthReportCheck `json:"checks,omitempty"`
+
+	// Truncation says what is missing from Checks because the report would have
+	// been too large to store. Absent when Checks holds every result in full.
+	// Result always covers every observation, including those left out.
+	// +optional
+	Truncation *HealthReportTruncation `json:"truncation,omitempty"`
 
 	// ObservedAt is when the adapter run completed.
 	ObservedAt metav1.Time `json:"observedAt"`
