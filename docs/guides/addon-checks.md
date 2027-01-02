@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 An `AddonCheck` validates one platform add-on. It picks a built-in **adapter**
 with `spec.addonType` and enables one or more **check families** under
-`spec.policy`. This guide is the working reference for the sixteen built-in
+`spec.policy`. This guide is the working reference for the seventeen built-in
 adapters, their families, and the threshold knobs you'll actually set.
 
 New to the model? Start with [Concepts](concepts.md) and
@@ -21,7 +21,7 @@ metadata:
   name: <name>
   namespace: <where you keep your checks, e.g. fathom-system>
 spec:
-  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity>
+  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity | velero>
   interval: 5m          # periodic adapter run cadence; defaults to 5m
   timeout: 30s          # per-run bound; defaults to 30s
   historyLimit: 10      # HealthReports kept per check (min 1)
@@ -145,6 +145,7 @@ runs.
 | [`kured`](#kured) | `system_health`, `reboot_state` | kured DaemonSet, and whether the reboot lock is wedged or a node has waited too long for a reboot |
 | [`argocd`](#argocd) | `system_health`, `sync_health` | Argo CD control-plane workloads and CRDs, and every Application's sync/health state |
 | [`azure-workload-identity`](#azure-workload-identity) | `system_health`, `webhook_wiring`, `projection_sanity` | Azure Workload Identity webhook Deployment, its mutating-admission wiring, and whether opted-in pods actually carry the injected federated-token projection |
+| [`velero`](#velero) | `system_health`, `storage_health`, `backup_health` | Velero server and CRDs, backup storage availability, and whether every Schedule keeps producing usable backups |
 
 ### cert-manager
 
@@ -680,6 +681,127 @@ created *without* their federated identity and nothing else in the cluster
 ever flags them. Everything here is read-only against the Kubernetes API;
 whether the projected token actually exchanges for an Entra ID credential is
 a cloud-side concern the adapter deliberately does not claim to verify.
+
+### velero
+
+```yaml
+spec:
+  addonType: velero
+  policy:
+    system_health:
+      enabled: true
+      namespaces:
+        - velero
+      thresholds:
+        restartWarnCount: "3"
+    storage_health:
+      enabled: true
+    backup_health:
+      enabled: true
+      thresholds:
+        backupGrace: "4h"
+        # maxBackupAge: "3h"   # off by default; see below
+```
+
+| Family | Checks | Key thresholds |
+| --- | --- | --- |
+| `system_health` | The `velero` Deployment and its pods, and the 13 CRDs Velero 1.12 and later needs to start are Established and serve the version it uses (`v2alpha1` for `DataUpload` and `DataDownload`, `v1` for the rest). The Helm chart gives node-agent pods the labels the `velero` Deployment selects on. So an unready or restarting node-agent pod is also a `Warn` here, `restartWarnCount` applies to it, and a missing server pod is reported by the Deployment check rather than as "no matching pods". | `deploymentName`, `restartWarnCount` |
+| `storage_health` | Every `BackupStorageLocation` is available. | — |
+| `backup_health` | Every `Schedule` was accepted by Velero, and the backups it submitted are usable. One result per schedule. | `backupGrace`, `maxBackupAge` |
+
+This check supports Velero 1.12 and later. Velero 1.11 and older do not have
+the `DataUpload` and `DataDownload` CRDs, so `system_health` reports `Fail` for
+both on those versions.
+
+Storage locations:
+
+| Situation | Result |
+| --- | --- |
+| `status.phase` is `Available` | `Pass` |
+| `status.phase` is `Unavailable` | `Fail` |
+| No phase yet, or a phase this version does not know | `Warn` |
+| No storage locations | `Skipped` |
+
+Schedules, where the first row that applies decides. "Since" means since the last
+usable backup, and a usable backup is `Completed` or `PartiallyFailed`. If no usable backup
+is left, failures add up only while backups are at most 32 days apart, because good
+backups may have expired in between:
+
+| Situation | Result |
+| --- | --- |
+| Schedule paused | `Warn` |
+| Velero rejected the schedule (`FailedValidation`) | `Fail` |
+| `maxBackupAge` is set, and the last usable backup was submitted longer ago than that, or none exists and the schedule is older than that | `Fail` |
+| No usable backup exists, and the last one Velero submitted is gone too (expired or deleted) | `Warn` |
+| Two or more backups `Failed` or `FailedValidation` since | `Fail` |
+| A backup since is still unfinished after six times `backupGrace` (24h by default) | `Fail` |
+| A backup since is still unfinished after `backupGrace` | `Warn` |
+| One backup `Failed` or `FailedValidation` since | `Warn` |
+| Last finished backup `PartiallyFailed` | `Warn` |
+| Last finished backup `Completed`, whether or not the next one is in progress | `Pass` |
+| No usable backup, one in progress, schedule at most 32 days old | `Pass` |
+| No usable backup, one in progress, schedule older than that | `Warn` |
+| Velero has not processed the schedule within `backupGrace` of its creation | `Warn` |
+| Nothing submitted within 32 days of creation | `Warn` |
+| New schedule, nothing submitted yet | `Pass` |
+| No schedules | `Skipped` |
+
+If Fathom cannot list an object kind, `maxBackupAge` is empty or not a
+duration, or `backupGrace` is longer than `128h`, the family reports `Error`.
+
+Velero reports `PartiallyFailed` when single items or hooks fail, so one broken
+workload is a `Warn` and never fails the add-on. On-demand backups are not scored,
+and neither are backups being deleted or dated in the future. To stop one broken
+schedule among many from failing the family, use
+[ratio thresholds](#ratio-rollups-tolerating-isolated-failures).
+
+**Set `maxBackupAge` if you need to know that backups stopped.** Without it,
+Fathom judges only what Velero submitted. If Velero runs but submits nothing, an
+old good backup still passes. There is no default because none fits every
+schedule. The age counts from when Velero submitted the backup, so allow the
+interval, plus the time a backup takes including its time in the queue, plus one
+missed run if you can tolerate it:
+
+- Hourly backups that take 10 minutes: `maxBackupAge: "3h"`.
+- Weekly backups that take up to 12 hours: `maxBackupAge: "192h"` (8 days). Go
+  durations have no unit for days.
+
+After a long pause or a restore the newest backup can already be older than the
+limit. Expect a `Fail` then, until the next backup finishes.
+
+The value applies to every schedule the check covers. For a mix of cadences, create
+one AddonCheck per cadence and pick the schedules with `labelSelector`. Each check
+then reads only the backups of the schedules it picks.
+
+- **Retention:** a backup's TTL must outlast the gap to the next backup. A monthly
+  schedule with Velero's default 30-day TTL has no backup at all for part of some
+  months, which is the "last one is gone too" `Warn`. Failed backups expire too.
+  Unless the TTL covers at least two intervals plus the time a backup takes, a
+  schedule that always fails can stay at `Warn`. Use a longer TTL or set
+  `maxBackupAge`.
+- **First run:** without `maxBackupAge`, a schedule that never submits a backup
+  passes for its first 32 days, even a daily one. That leaves room for a monthly
+  schedule to reach its first run. A quarterly or yearly schedule warns from day
+  32 until its first run.
+- **Slow schedules:** a quarterly or yearly schedule that always fails is a `Warn`,
+  not a `Fail`, once it has no usable backup left. Set `maxBackupAge` to get a
+  `Fail`.
+- **Long backups:** `backupGrace` also counts from submission. Raise it if a backup,
+  with its time in the queue, normally takes longer than 4 hours. A zero or
+  unreadable value silently means `4h`, while a bad `maxBackupAge` is an `Error`,
+  because that limit is off by default and ignoring it would hide the mistake. The
+  longest `backupGrace` is `128h` (six times that is the 32-day window); a longer
+  one is an `Error`.
+- **Shared storage:** clusters that share a storage location see each other's
+  `Backup` objects. Give their schedules different names, or one cluster's backups
+  can hide another's failures.
+- **Report size:** a run writes one result per CRD (13), per storage location, and
+  per schedule, and one for the Deployment and each of its pods. Backups are read
+  but never listed. A schedule's result takes about 330 to 530 bytes, and nothing
+  caps their number, so about 2,000 failing schedules fill 1 MiB. Well before that,
+  split the check with `labelSelector`.
+- **Scope:** the check is read-only and has no access to Secrets. It does not check
+  that the node-agent DaemonSet is fully ready, or look at `Restore` results.
 
 ## Probe image
 

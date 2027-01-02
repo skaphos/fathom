@@ -7,6 +7,7 @@ package declarative
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,9 +82,17 @@ func firstNamespace(policy adapter.FamilyPolicy, def string) string {
 
 // policyNamespaces resolves the namespace set a collection is listed across.
 // An empty policy means all namespaces, represented by client.InNamespace("").
+// The API accepts repeated entries; they are dropped, because listing a namespace
+// twice would report, and count in ratio rollups, every object in it twice.
 func policyNamespaces(policy adapter.FamilyPolicy, _ string) []string {
 	if len(policy.Namespaces) > 0 {
-		return policy.Namespaces
+		var out []string
+		for _, ns := range policy.Namespaces {
+			if !slices.Contains(out, ns) {
+				out = append(out, ns)
+			}
+		}
+		return out
 	}
 	return []string{""}
 }
