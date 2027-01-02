@@ -146,7 +146,7 @@ The public, importable contract (see
 - `certmanager/`, `coredns/`, `nodelocaldns/`, `kubestatemetrics/`, and
   declarative definitions for `external-secrets`, `cilium`, `external-dns`,
   `metrics-server`, `envoy-gateway`, `istio`, `keda`, `vpa`, `descheduler`,
-  `kured`, `argocd`, and `azure-workload-identity` — built-in adapters. Each
+  `kured`, `argocd`, `azure-workload-identity`, and `velero` — built-in adapters. Each
   exposes or is wrapped by `New()` and implements the contract; families are
   listed in [architecture.md](architecture.md#built-in-adapters). The CoreDNS
   and node-local-dns (`dns_resolution`) and kube-state-metrics

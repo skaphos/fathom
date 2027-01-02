@@ -35,14 +35,14 @@ is served by exactly one registered adapter. The reconciler just looks the
 adapter up by `addonType`, and the registry rejects two adapters that claim the
 same type — a declarative `Engine` and a Go adapter can't both answer for one
 add-on. Whether that single adapter is a declarative `Engine` or a Go type is
-your call. Of the sixteen built-ins, **CoreDNS** (DNS-resolution probe pod),
+your call. Of the seventeen built-ins, **CoreDNS** (DNS-resolution probe pod),
 **NodeLocal DNSCache** (`node-local-dns`; per-node coverage + a probe pod
 pinned to the cache's resolver), **kube-state-metrics** (metrics-scrape probe
 pod), and **cert-manager** (admission dry-run `create`) are Go;
 **External Secrets**,
 **Cilium**, **external-dns**, **metrics-server**, **Envoy Gateway**, **Istio**,
-**KEDA**, **VPA**, **descheduler**, **kured**, **Argo CD**, and
-**azure-workload-identity** are declarative. Default to
+**KEDA**, **VPA**, **descheduler**, **kured**, **Argo CD**,
+**azure-workload-identity**, and **Velero** are declarative. Default to
 Path A and only reach for Go when a check genuinely can't be a
 read-and-compare.
 
@@ -272,6 +272,47 @@ already scores (see the istio definition). Opt in with
 stands apart from the workload family: it emits a second `CheckResult` that
 fails when the backing service has no ready endpoint (see the
 azure-workload-identity definition).
+
+#### `ScheduledRunCheck` — a schedule keeps producing good runs
+
+For add-ons that schedule work through their own custom resources, where each run
+is a separate object labeled with its schedule's name (a Velero `Schedule` and its
+`Backup`s). Each schedule gets one result, judged from the runs it submitted:
+`Warn` after one failed run, `Fail` after two with nothing usable since, and
+`Warn` then `Fail` for a run that never finishes. Runs without a listed schedule
+are ignored.
+
+```go
+declarative.ScheduledRunCheck{
+    APIVersion: "velero.io/v1",
+    Kind:       "Schedule", ListKind: "ScheduleList", ListName: "schedules",
+    PausedPath:        []string{"spec", "paused"}, // paused -> Warn
+    PhasePath:         []string{"status", "phase"},
+    RejectedPhases:    []string{"FailedValidation"}, // -> Fail
+    LastSubmittedPath: []string{"status", "lastBackup"},
+    RunKind:           "Backup", RunListKind: "BackupList",
+    RunScheduleLabel:  "velero.io/schedule-name",
+    RunPhasePath:      []string{"status", "phase"},
+    RunStartedPath:    []string{"status", "startTimestamp"},
+    RunPhases: map[string]adapter.Outcome{
+        "Completed":       adapter.OutcomePass, // complete
+        "PartiallyFailed": adapter.OutcomeWarn, // incomplete but usable
+        "Failed":          adapter.OutcomeFail, // nothing usable
+        // any other phase is unfinished, unless it is ignored
+    },
+    IgnoredRunPhases:   []string{"Deleting"},
+    GraceThresholdKey:  "backupGrace",       // policy override (a Go duration)
+    DefaultGrace:       4 * time.Hour,       // unfinished: Warn after 1x, Fail after 6x
+    FirstRunGrace:      32 * 24 * time.Hour, // never submitted a run -> Warn
+    MaxAgeThresholdKey: "maxBackupAge",      // optional limit, off by default
+}
+```
+
+It does not read cron expressions. Working out when a run was due means matching
+the add-on's own parser, and parsers disagree: Velero changed libraries in 1.18.3.
+Also check what an add-on's timestamps record before trusting them. Velero's
+`Schedule.status.lastBackup` is the last *submission*, not the last success. This
+evaluator is for built-in adapters; `AddonDefinition` resources cannot use it.
 
 #### `CronJobCheck` — a scheduled Job's health and recency
 

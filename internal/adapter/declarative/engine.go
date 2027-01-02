@@ -151,6 +151,21 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				return nil, fmt.Errorf("declarative: adapter %q family %q has a PodProjectionCheck with no VolumeName", def.AddonType, f.Name)
 			}
 		}
+		for _, s := range f.ScheduledRuns {
+			if s.APIVersion == "" || s.Kind == "" || s.ListKind == "" || s.RunKind == "" || s.RunListKind == "" {
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a ScheduledRunCheck with no APIVersion or an incomplete schedule/run kind", def.AddonType, f.Name)
+			}
+			if s.RunScheduleLabel == "" || len(s.RunPhasePath) == 0 || len(s.RunPhases) == 0 || s.DefaultGrace <= 0 || s.FirstRunGrace <= 0 {
+				// Any of these missing leaves every run unrecognizable, or overdue
+				// at once — a silent definition bug.
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ScheduledRunCheck with no run label, run phases, or grace periods", def.AddonType, f.Name, s.Kind)
+			}
+		}
+		for _, s := range f.ScheduledRuns {
+			if s.DefaultGrace > s.maxGrace() {
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ScheduledRunCheck whose DefaultGrace exceeds %s", def.AddonType, f.Name, s.Kind, s.maxGrace())
+			}
+		}
 		for _, a := range f.Annotations {
 			if a.APIVersion == "" || a.Kind == "" {
 				return nil, fmt.Errorf("declarative: adapter %q family %q has an AnnotationStalenessCheck with no APIVersion/Kind", def.AddonType, f.Name)
