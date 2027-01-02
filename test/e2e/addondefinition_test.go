@@ -452,6 +452,8 @@ spec:
 			g.Expect(status.LatestAttemptOutcome).To(Equal(fathomv1.AddonCheckAttemptError))
 			g.Expect(status.LatestAttemptReason).To(Equal("Timeout"))
 			g.Expect(status.LastSuccessfulEvaluation).To(Equal(beforeTimeout))
+			g.Expect(status.LastRunTrigger).NotTo(Equal("fixture-timeout"),
+				"a timed-out attempt answered the request with the previous verdict")
 		}, 30*time.Second, time.Second).Should(Succeed())
 		remaining := time.Until(beforeTimeout.ObservedAt.Add(25*time.Second + time.Second))
 		if remaining > 0 {
@@ -486,7 +488,34 @@ spec:
 			g.Expect(status.LastSuccessfulEvaluation.ObservedAt.Time).
 				To(BeTemporally(">", beforeTimeout.ObservedAt.Time))
 			g.Expect(status.LastSuccessfulEvaluation.Verdict).To(Equal(fathomv1.AddonCheckEvidenceVerdictPass))
+			g.Expect(status.LastRunTrigger).To(Equal("fixture-timeout"))
 		}, 2*time.Minute, time.Second).Should(Succeed())
+		Expect(definitionE2EReportCount()).To(Equal(passReports))
+
+		By("restarting the operator while a request is held")
+		var heldLease coordinationv1.Lease
+		definitionE2EGetJSON(&heldLease, "lease", definitionE2ELease, "-n", namespace)
+		Expect(heldLease.Spec.HolderIdentity).NotTo(BeNil())
+		fixture.holdNextRead()
+		_, err = utils.Run(exec.Command("kubectl", "annotate", "addoncheck", definitionE2EName,
+			"-n", definitionE2ENS, "fathom.skaphos.io/run-now=fixture-restart", "--overwrite"))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = utils.Run(exec.Command("kubectl", "rollout", "restart", "deployment/"+definitionE2EManager,
+			"-n", namespace))
+		Expect(err).NotTo(HaveOccurred())
+		definitionE2EWaitRollout()
+		// The fixture holds every read, so no run can answer before the release.
+		Expect(definitionE2ECheckStatus().LastRunTrigger).NotTo(Equal("fixture-restart"))
+		fixture.releaseRead()
+		// Lease takeover, the 30s grace, and up to 60s before queued work runs (#461).
+		Eventually(func(g Gomega) {
+			status := definitionE2ECheckStatus()
+			g.Expect(status.LastRunTrigger).To(Equal("fixture-restart"))
+			g.Expect(status.LastSuccessfulEvaluation.Verdict).To(Equal(fathomv1.AddonCheckEvidenceVerdictPass))
+			g.Expect(status.LastSuccessfulEvaluation.Authority.LeaderEpoch).NotTo(BeNil())
+			g.Expect(status.LastSuccessfulEvaluation.Authority.LeaderEpoch.HolderIdentity).
+				NotTo(Equal(*heldLease.Spec.HolderIdentity))
+		}, 4*time.Minute, 2*time.Second).Should(Succeed(), "the new leader did not complete the held request")
 		Expect(definitionE2EReportCount()).To(Equal(passReports))
 
 		By("revoking the binding after observing a delegated API read in flight")

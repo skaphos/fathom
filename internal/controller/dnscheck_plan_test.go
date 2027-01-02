@@ -272,6 +272,155 @@ func TestNextDNSRequeue(t *testing.T) {
 	}
 }
 
+// #394: what decides whether a reconcile starts a run. The reconciler is woken
+// by far more than the cadence — its own status write, metadata edits, a
+// restart — so this table is the schedule.
+func TestDNSCheckRunDue(t *testing.T) {
+	const interval = time.Minute
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	ranAgo := func(d time.Duration) *metav1.Time { return &metav1.Time{Time: now.Add(-d)} }
+
+	cases := []struct {
+		name     string
+		schedule dnsRunSchedule
+		wantDue  bool
+		wantWait time.Duration
+	}{
+		{
+			// Also a check whose first run left no stored status.
+			name:     "never ran",
+			schedule: dnsRunSchedule{interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			name:     "specification changed inside the interval",
+			schedule: dnsRunSchedule{lastRun: ranAgo(time.Second), specChanged: true, interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			name:     "run-now trigger inside the interval",
+			schedule: dnsRunSchedule{lastRun: ranAgo(time.Second), triggerDue: true, interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			// The reconcile the controller's own status write causes.
+			name:     "just ran",
+			schedule: dnsRunSchedule{lastRun: ranAgo(0), interval: interval, now: now},
+			wantWait: interval,
+		},
+		{
+			name:     "inside the interval waits out the remainder",
+			schedule: dnsRunSchedule{lastRun: ranAgo(45 * time.Second), interval: interval, now: now},
+			wantWait: 15 * time.Second,
+		},
+		{
+			name:     "one nanosecond short of the interval",
+			schedule: dnsRunSchedule{lastRun: ranAgo(interval - time.Nanosecond), interval: interval, now: now},
+			wantWait: time.Nanosecond,
+		},
+		{
+			name:     "exactly one interval after the previous start",
+			schedule: dnsRunSchedule{lastRun: ranAgo(interval), interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			// A restart or failover long after the last run: overdue, so due.
+			name:     "long overdue",
+			schedule: dnsRunSchedule{lastRun: ranAgo(24 * time.Hour), interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			// An interval that was lengthened is a specification change and runs
+			// through that case; this is the schedule it leaves behind.
+			name:     "a longer interval holds the next run back",
+			schedule: dnsRunSchedule{lastRun: ranAgo(90 * time.Second), interval: 10 * time.Minute, now: now},
+			wantWait: 8*time.Minute + 30*time.Second,
+		},
+		{
+			// FR-107a: the previous run used its whole cadence, so the cadence
+			// says "now" and the floor says "not yet".
+			name: "cadence elapsed but the minimum gap has not",
+			schedule: dnsRunSchedule{
+				lastRun: ranAgo(interval), interval: interval, now: now,
+				notBefore: now.Add(dnsCheckMinRunGap),
+			},
+			wantWait: dnsCheckMinRunGap,
+		},
+		{
+			name: "a floor earlier than the cadence changes nothing",
+			schedule: dnsRunSchedule{
+				lastRun: ranAgo(45 * time.Second), interval: interval, now: now,
+				notBefore: now.Add(time.Second),
+			},
+			wantWait: 15 * time.Second,
+		},
+		{
+			name: "a floor already passed changes nothing",
+			schedule: dnsRunSchedule{
+				lastRun: ranAgo(interval + 10*time.Second), interval: interval, now: now,
+				notBefore: now.Add(-time.Second),
+			},
+			wantDue: true,
+		},
+		{
+			// The floor bounds cadence-driven runs only. A spec edit or an
+			// explicit trigger is a request, not a check failing to keep up.
+			name: "specification change overrides the floor",
+			schedule: dnsRunSchedule{
+				lastRun: ranAgo(interval), specChanged: true, interval: interval, now: now,
+				notBefore: now.Add(dnsCheckMinRunGap),
+			},
+			wantDue: true,
+		},
+		{
+			name: "run-now trigger overrides the floor",
+			schedule: dnsRunSchedule{
+				lastRun: ranAgo(interval), triggerDue: true, interval: interval, now: now,
+				notBefore: now.Add(dnsCheckMinRunGap),
+			},
+			wantDue: true,
+		},
+		{
+			// Written by a replica whose clock ran ahead of this one's: the
+			// next run is late by the skew, never early.
+			name:     "previous start slightly ahead of this clock",
+			schedule: dnsRunSchedule{lastRun: ranAgo(-2 * time.Second), interval: interval, now: now},
+			wantWait: interval + 2*time.Second,
+		},
+		{
+			name:     "previous start exactly one interval ahead still waits",
+			schedule: dnsRunSchedule{lastRun: ranAgo(-interval), interval: interval, now: now},
+			wantWait: 2 * interval,
+		},
+		{
+			// A timestamp this far ahead schedules nothing; waiting on it
+			// would silence the check for as long as the clocks disagree.
+			name:     "previous start more than one interval ahead runs and re-anchors",
+			schedule: dnsRunSchedule{lastRun: ranAgo(-(interval + time.Second)), interval: interval, now: now},
+			wantDue:  true,
+		},
+		{
+			name:     "previous start a day ahead runs and re-anchors",
+			schedule: dnsRunSchedule{lastRun: ranAgo(-24 * time.Hour), interval: interval, now: now},
+			wantDue:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			due, wait := dnsCheckRunDue(tc.schedule)
+			if due != tc.wantDue || wait != tc.wantWait {
+				t.Errorf("got due=%t wait=%v, want due=%t wait=%v", due, wait, tc.wantDue, tc.wantWait)
+			}
+			// Whatever the inputs, a reconcile that does not run must come back,
+			// and must not be asked to wait longer than the skew rule allows.
+			if !due && (wait <= 0 || wait > 2*tc.schedule.interval) {
+				t.Errorf("a skipped reconcile must requeue within two intervals, got %v", wait)
+			}
+		})
+	}
+}
+
 // outcomes builds a pair-outcome slice from result strings, all on distinct
 // synthetic pairs.
 func outcomes(results ...string) []dnsPairOutcome {

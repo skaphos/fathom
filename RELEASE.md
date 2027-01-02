@@ -553,6 +553,47 @@ revocation and agent teardown. If cleanup also fails, the affected check
 reports `Ready=False / AgentRevocationFailed`; resolve migration and cleanup
 errors before removing any legacy RBAC.
 
+## Node-agent name collisions
+
+The operator no longer takes over an object that already has a name a
+node-agent needs. For a `NodeCertificateCheck` named `<check>` those are
+`<check>-node-agent` and `<check>-node-agent-report-access`; for a
+`NodeHealthCheck`, `<check>-node-health-agent` and
+`<check>-node-health-agent-report-access`. Earlier releases updated a
+ServiceAccount, Role, RoleBinding, NetworkPolicy or DaemonSet found under one
+of those names and made the check its owner. Now the operator writes such an
+object only when the check controls it, that is, when it carries a controller
+owner reference to the check. Otherwise the object is left as it is, no agent
+runs, and the check reports `Ready=False / NameCollision` with the object's
+kind and name. Once the object is removed the check recovers within about a
+minute.
+
+Objects from Fathom 0.7.0 are not affected: every one carries a controller
+owner reference to its check, so an upgrade keeps converging them in place.
+
+A RoleBinding under the earlier binding name, which is `<check>-node-agent` or
+`<check>-node-health-agent`, that the check does not control and that names the
+agent's ServiceAccount stops provisioning and is reported as `NameCollision`.
+Delete the RoleBinding, or remove the agent's ServiceAccount from its
+subjects, and the check recovers within about a minute. One that does not name
+the agent's ServiceAccount is left alone.
+
+Before upgrading, look for node-agent objects that no check controls. A check
+deleted with `kubectl delete --cascade=orphan` leaves its objects behind with
+Fathom's labels and no owner:
+
+```bash
+kubectl get serviceaccounts,roles,rolebindings,networkpolicies,daemonsets \
+  --all-namespaces -l fathom.skaphos.io/component \
+  -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[*].name'
+```
+
+A row whose `OWNER` is `<none>` is controlled by no check. Delete it if a check
+of that name should run, or leave it and name the check differently. Other
+objects under one of these names carry no Fathom label and are not listed;
+after the upgrade either kind surfaces as `NameCollision` on the check, which
+names it.
+
 ## Node metrics security migration
 
 This release changes the supported scrape boundary for node detail metrics.
@@ -620,6 +661,33 @@ sub-millisecond duration. For records without it, compare the HealthReport's
 was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
+
+## HealthReport size limit
+
+Starting in 1.0.0, a `HealthReport` takes at most 512 KiB, which is about 1,000 to
+1,500 results. Before, the API server refused a report that was too large. Now the
+worst results are stored, and the new optional field `spec.truncation` says how many
+were left out. Reports that fit do not change.
+
+Update the CRDs before the operator. `helm upgrade` does not do that, so Helm users
+must [apply `crds.yaml`](#verify-and-apply-crdsyaml) first. With the old
+`healthreports` CRD the API server drops the new field without an error, and the
+report does not record that results were left out. The operator then logs an error
+and records a `HealthReportCRDOutdated` warning event on the check for each such
+report.
+
+Tools that count or compare `spec.checks` must read `spec.truncation` too.
+
+Condition and event messages are now at most 1,024 bytes long. A longer one is cut and
+ends in `... (shortened)`.
+
+## DNSCheck interval
+
+Before 1.0.0 a `DNSCheck` ignored `spec.interval` and ran back-to-back (#394).
+From 1.0.0 it runs once per interval. Expect far fewer probe Pods and a
+`status.lastRunTime` that advances at the configured cadence. A DNS change is
+now noticed up to one interval later; write a fresh value to the
+`fathom.skaphos.io/run-now` annotation to force a run.
 
 ## Minimum Kubernetes version
 
@@ -765,6 +833,56 @@ kubectl -n fathom-system get deployment fathom-controller-manager \
 No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
+
+## Add-on result changes in 1.0.0
+
+Release 1.0.0 corrects several built-in results compared with 0.7.0 (#439).
+Review alerts that match one exact result before upgrading.
+
+**cert-manager, `Error` to `Fail`:**
+
+- With `webhookProbe: "true"`, when the API server cannot call cert-manager's
+  webhook, when that webhook rejects the probe, or when the cert-manager CRDs or
+  the install namespace are missing.
+- `issuer_health` and `certificate_health`, when the cert-manager CRDs are
+  missing.
+
+A probe that could not run, for example because RBAC or another webhook refused
+it, stays `Error`. No setting restores the old result; without `webhookProbe`, the
+dry run does not happen at all.
+
+- The shipped alert matches `Fail|Error`, so it still fires. The `result` label
+  changes and is part of the alert's identity, so a pending or firing alert
+  resolves and starts a new 10-minute wait. An alert on `Error` alone stops
+  firing for these cases, and one on `Fail` alone starts.
+- `Error` always decides its family's result, but `Fail` counts toward
+  `failRatio`. With `failRatio` set on `system_health`, a broken webhook is now
+  one failed check among many and can stay under the ratio, so the family may
+  report `Warn` or `Pass`. Remove `failRatio` from that family, or lower it, if a
+  broken webhook must fail it.
+
+**Other add-ons, `Error` to `Fail` or `Skipped`:** when an add-on's CRD is
+deleted while the operator runs, the check now reports the API as not installed:
+`Fail` for a required add-on, `Skipped` for an optional one. For an optional
+add-on (KEDA, VPA, or a runtime definition marked optional), the check can then be
+green; watch `status.absent` if the add-on must be present. No setting restores
+the `Error`.
+
+**KEDA, `Warn` to `Pass`:** a `ScaledObject` whose `Paused` condition is
+`Unknown` now passes. KEDA up to 2.17 reports that on every object that was never
+paused. `Paused=True` is still a `Warn`. No setting restores the old `Warn`.
+
+**Istio, `Fail` to `Pass`:** a revisioned control plane passes once
+`deploymentName`, `injectorWebhookName`, and `validatorWebhookName` are all
+overridden. The new `webhookServiceName` threshold covers installs that name the
+Service differently from the Deployment. Setting it to `istiod` restores the old
+result.
+
+**Istio, `Pass` to `Fail` in one case:** a default `istiod` with a revision tag,
+checked with `deploymentName: istiod-<rev>` and the tag's webhook name, used to
+pass. It now fails, because the check mixes two control planes. The same goes for
+any install that renames the Deployment and a webhook but keeps the Service
+`istiod`. Setting `webhookServiceName: istiod` restores `Pass`.
 
 ## fathomctl uninstall --export no longer overwrites
 
