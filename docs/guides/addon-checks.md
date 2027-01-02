@@ -709,6 +709,10 @@ spec:
 | `storage_health` | Every `BackupStorageLocation` is available. | — |
 | `backup_health` | Every `Schedule` was accepted by Velero, and the backups it submitted are usable. One result per schedule. | `backupGrace`, `maxBackupAge` |
 
+This check supports Velero 1.12 and later. Velero 1.11 and older do not have
+the `DataUpload` and `DataDownload` CRDs, so `system_health` reports `Fail` for
+both on those versions.
+
 Storage locations:
 
 | Situation | Result |
