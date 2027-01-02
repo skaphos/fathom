@@ -31,11 +31,15 @@
 #       wait, and fail after RELEASE_CI_TIMEOUT.
 #   - no run for the commit:
 #       wait RELEASE_CI_MISSING_GRACE for it to appear, then fail.
-#   - the API answers 401 or 404 (bad token, wrong repository):
+#   - the API answers 401 or 404 (bad token, wrong repository), or a 403
+#     that is not a rate limit (the token lacks a permission):
 #       fail at once. Waiting cannot change this either.
-#   - the API cannot be read otherwise (403 or 429 rate limit, server error,
-#     failed transfer, unreadable answer):
+#   - the API cannot be read otherwise (rate limit, server error, failed
+#     transfer, unreadable answer):
 #       retry, and fail after RELEASE_CI_TIMEOUT. Never a pass.
+#     A 429 is always a rate limit. A 403 is one when the answer carries
+#     x-ratelimit-remaining: 0 or a retry-after header, or its message says
+#     "rate limit", which is how GitHub documents its two kinds of limit.
 # A failure publishes nothing. See RELEASE.md, "If CI or e2e did not pass".
 #
 # Usage, from inside a clone with the commit checked out:
@@ -191,6 +195,10 @@ def jobs_verdict(path, skippable, required):
 
 def main(argv):
     try:
+        if argv[0] == "message":
+            # The first line of an error answer's message, shortened.
+            print(str(load(argv[1])["message"]).splitlines()[0][:200])
+            return 0
         if argv[0] == "run":
             verdict = run_verdict(argv[1], argv[2], argv[3])
         else:
@@ -230,7 +238,7 @@ api_get() {
     fi | curl --silent --config - --max-time 30 \
       --header "Accept: application/vnd.github+json" \
       --header "X-GitHub-Api-Version: 2022-11-28" \
-      --output "${out}" --write-out '%{http_code}' \
+      --output "${out}" --dump-header "${workdir}/headers" --write-out '%{http_code}' \
       "${api}/repos/${repo}/${path}" 2>/dev/null
   ) || rc=$?
   if ((rc != 0)); then
@@ -239,15 +247,39 @@ api_get() {
   fi
   case "${status}" in
     200) return 0 ;;
-    # A bad token, or a repository or run this token cannot see. 403 and 429
-    # are not here: GitHub answers them for a rate limit, which passes.
+    # A bad token, or a repository or run this token cannot see.
     401 | 404)
       api_state="fail"
       api_error="GET ${path}: HTTP ${status}, which waiting will not change (check GH_TOKEN and GITHUB_REPOSITORY)"
       ;;
+    # Either a rate limit, which passes, or a permission the token lacks,
+    # which does not.
+    403)
+      if rate_limited "${out}"; then
+        api_error="GET ${path}: HTTP 403, rate limited"
+      else
+        api_state="fail"
+        api_error="GET ${path}: HTTP 403 '$(api_message "${out}")', which waiting will not change (check what GH_TOKEN may read)"
+      fi
+      ;;
     *) api_error="GET ${path}: HTTP ${status}" ;;
   esac
   return 1
+}
+
+# rate_limited tells whether the answer just saved is a rate limit, by the
+# signals GitHub documents: x-ratelimit-remaining: 0 for the primary limit,
+# and a retry-after header or a message naming the limit for the secondary.
+rate_limited() {
+  grep -qiE '^x-ratelimit-remaining:[[:space:]]*0[[:space:]]*$' "${workdir}/headers" 2>/dev/null ||
+    grep -qiE '^retry-after:' "${workdir}/headers" 2>/dev/null ||
+    grep -qi 'rate limit' "$1" 2>/dev/null
+}
+
+# api_message prints the message of an error answer, or a note that it has
+# none.
+api_message() {
+  python3 -I -c "${judge}" message "$1" 2>/dev/null || echo "no message in the answer"
 }
 
 # unreadable prints why judge could not read an answer: the first line it

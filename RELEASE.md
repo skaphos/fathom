@@ -193,7 +193,12 @@ For each of `ci.yml` and `e2e.yml`, the job requires all of the following:
 | A job was skipped, or a job or shard did not run | Fails at once |
 | No run for the commit | Waits 5 minutes for it to appear, then fails |
 | The GitHub API answers 401 or 404 (bad token, wrong repository) | Fails at once |
+| The GitHub API answers 403 and it is not a rate limit (the token lacks a permission) | Fails at once, with GitHub's message in the log |
 | The GitHub API cannot be read otherwise (rate limit, server error) | Retries, and fails after 90 minutes |
+
+A 429 is always taken as a rate limit. A 403 is one only when it carries
+`x-ratelimit-remaining: 0` or a `retry-after` header, or its message names the
+limit.
 
 A failed `checks` job publishes nothing: no image, chart, signature or GitHub
 Release. See [If CI or e2e did not pass](#if-ci-or-e2e-did-not-pass).

@@ -48,9 +48,10 @@ type actionsRun struct {
 // actionsPoll is what the API answers to one poll of the gate. status and
 // body, when set, replace the run list.
 type actionsPoll struct {
-	runs   []actionsRun
-	status int
-	body   string
+	runs    []actionsRun
+	status  int
+	body    string
+	headers map[string]string // sent with an error status
 }
 
 // fakeActions stands in for the two GitHub API endpoints the gate reads. It
@@ -100,7 +101,7 @@ func (f *fakeActions) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		poll := f.polls[min(f.lists, len(f.polls)-1)]
 		f.lists++
-		f.answer(w, poll.status, poll.body, runList(poll.runs))
+		f.answer(w, poll.status, poll.headers, poll.body, runList(poll.runs))
 		return
 	}
 	var id int
@@ -115,7 +116,7 @@ func (f *fakeActions) serve(w http.ResponseWriter, r *http.Request) {
 	// Job lists are read right after the run list of the same poll.
 	for _, run := range f.polls[min(f.lists-1, len(f.polls)-1)].runs {
 		if run.ID == id {
-			f.answer(w, run.jobsStatus, run.jobsBody, jobList(run))
+			f.answer(w, run.jobsStatus, nil, run.jobsBody, jobList(run))
 			return
 		}
 	}
@@ -123,9 +124,13 @@ func (f *fakeActions) serve(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotFound)
 }
 
-func (f *fakeActions) answer(w http.ResponseWriter, status int, body string, doc any) {
+func (f *fakeActions) answer(w http.ResponseWriter, status int, headers map[string]string, body string, doc any) {
 	if status != 0 {
+		for name, value := range headers {
+			w.Header().Set(name, value)
+		}
 		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
 		return
 	}
 	if body == "" {
@@ -545,8 +550,10 @@ func TestReleaseCIGateNeverPassesOnAnAPIError(t *testing.T) {
 	// Each reason names what went wrong, so the job log is enough to act on.
 	for reason, poll := range map[string]actionsPoll{
 		"HTTP 500": {status: http.StatusInternalServerError},
-		"HTTP 403": {status: http.StatusForbidden},
 		"HTTP 429": {status: http.StatusTooManyRequests},
+		"HTTP 403, rate limited": {
+			status: http.StatusForbidden, headers: map[string]string{"X-RateLimit-Remaining": "0"},
+		},
 		"the run list could not be read: JSONDecodeError":                  {body: "not json"},
 		"CI: unknown: the run list could not be read: KeyError: 'workflow": {body: `{}`},
 		"e2e: unknown: the run list could not be read: KeyError: 'head_sha'": {
@@ -559,11 +566,26 @@ func TestReleaseCIGateNeverPassesOnAnAPIError(t *testing.T) {
 		s.wantRejected(reason, 0, 30, poll)
 	}
 
-	// A rate limit passes, so it is waited out like a server error.
-	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
-		ok, out, api := s.check(30, 30, actionsPoll{status: status}, s.green())
+	// A rate limit passes, so it is waited out like a server error. GitHub
+	// answers 429 or 403 for one; a 403 is told from a missing permission by
+	// the header or message that comes with it.
+	forbidden := func(headers map[string]string, message string) actionsPoll {
+		body, err := json.Marshal(map[string]string{"message": message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return actionsPoll{status: http.StatusForbidden, headers: headers, body: string(body)}
+	}
+	for name, limited := range map[string]actionsPoll{
+		"429":                           {status: http.StatusTooManyRequests},
+		"403, primary limit":            forbidden(map[string]string{"X-RateLimit-Remaining": "0"}, "API rate limit exceeded for installation."),
+		"403, primary limit by header":  forbidden(map[string]string{"x-ratelimit-remaining": "0"}, "Forbidden"),
+		"403, secondary limit":          forbidden(map[string]string{"Retry-After": "60"}, "Forbidden"),
+		"403, secondary limit by words": forbidden(nil, "You have exceeded a secondary rate limit. Please wait a few minutes."),
+	} {
+		ok, out, api := s.check(30, 30, limited, s.green())
 		if !ok || api.listings() != 2 {
-			t.Errorf("HTTP %d: gate did not retry (%d listings):\n%s", status, api.listings(), out)
+			t.Errorf("%s: gate did not retry (%d listings):\n%s", name, api.listings(), out)
 		}
 	}
 
@@ -590,6 +612,23 @@ func TestReleaseCIGateFailsAtOnceOnAPermanentAPIError(t *testing.T) {
 			actionsPoll{runs: []actionsRun{s.ci(), e2e}}, s.green())
 		if got := api.listings(); got != 1 {
 			t.Errorf("HTTP %d on a job list: run listings = %d, want 1:\n%s", status, got, s.out)
+		}
+	}
+
+	// A 403 that is not a rate limit is a permission the token lacks. The
+	// log carries GitHub's own message; an answer without one still fails.
+	// Quota left over is not a rate limit either.
+	for reason, denied := range map[string]actionsPoll{
+		"HTTP 403 'Resource not accessible by integration', which waiting will not change": {
+			status:  http.StatusForbidden,
+			headers: map[string]string{"X-RateLimit-Remaining": "4999"},
+			body:    `{"message": "Resource not accessible by integration", "status": "403"}`,
+		},
+		"HTTP 403 'no message in the answer', which waiting will not change": {status: http.StatusForbidden},
+	} {
+		api := s.wantRejected(reason, 30, 30, denied, s.green())
+		if got := api.listings(); got != 1 {
+			t.Errorf("%s: run listings = %d, want 1:\n%s", reason, got, s.out)
 		}
 	}
 }
