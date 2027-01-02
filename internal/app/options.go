@@ -418,7 +418,6 @@ func RegisterFlags(fs *pflag.FlagSet, zapOpts *zap.Options) {
 	for _, b := range bindings(defaults) {
 		registerFlag(fs, b)
 	}
-	registerDeprecatedFlags(fs)
 
 	// Bridge zap.Options' stdlib flags into our pflag set so cobra can parse them.
 	// They are NOT routed through Viper; zapOpts is mutated directly.
