@@ -39,6 +39,7 @@ a role's label, in a check's message and in the values file is the same.
 | `addon-kured` | `--capability-addon-kured` | `addon_kured` | `FATHOM_CAPABILITIES_ADDON_KURED` |
 | `addon-metrics-server` | `--capability-addon-metrics-server` | `addon_metrics_server` | `FATHOM_CAPABILITIES_ADDON_METRICS_SERVER` |
 | `addon-node-local-dns` | `--capability-addon-node-local-dns` | `addon_node_local_dns` | `FATHOM_CAPABILITIES_ADDON_NODE_LOCAL_DNS` |
+| `addon-velero` | `--capability-addon-velero` | `addon_velero` | `FATHOM_CAPABILITIES_ADDON_VELERO` |
 | `addon-vpa` | `--capability-addon-vpa` | `addon_vpa` | `FATHOM_CAPABILITIES_ADDON_VPA` |
 
 `unlisted` is not a capability; it follows the same rule. Kustomize components use the ID as
@@ -50,7 +51,7 @@ A capability is `enabled`, `disabled`, or empty for "not listed".
 
 `unlisted` decides what happens to capabilities that are not listed:
 
-- `default`, the shipped value: each uses its own default. That is on for the 20 that
+- `default`, the shipped value: each uses its own default. That is on for the 21 that
   exist today. A later capability that ships off is turned on only by listing it.
 - `disabled`: all of them are off.
 
@@ -61,7 +62,7 @@ error.
 
 | Selection | Result |
 |---|---|
-| nothing set | all 20 on |
+| nothing set | all 21 on |
 | `node-health-check: disabled` | everything else |
 | `unlisted: disabled`, `addon-envoy-gateway: enabled` | Envoy Gateway only, also after upgrades |
 | `unlisted: disabled`, `active-probes: enabled` | error: no selected adapter can use it |
@@ -100,7 +101,7 @@ The shipped `values.yaml` has `unlisted: default` and every ID with an empty val
   config file, wherever it is mounted, can change the selection behind the roles. The manager
   can still tell "listed as enabled" from "on by default": only
   the first makes `active-probes` without a usable adapter an error.
-- The schema lists `unlisted` and the 20 IDs and rejects every other key. Rendering fails, naming `capabilities`
+- The schema lists `unlisted` and the 21 IDs and rejects every other key. Rendering fails, naming `capabilities`
   as the place to set it, when a capability is set in:
   - `extraArgs`: any `--capability-` flag. `extraArgs` comes after the chart's own flags, and
     the last of two equal flags wins, so this one would take effect;
@@ -115,7 +116,7 @@ The shipped `values.yaml` has `unlisted: default` and every ID with an empty val
 ## Kustomize
 
 `config/default` renders the core and every capability that is on by default, which today
-is all 20. `config/selective` is the core with `FATHOM_CAPABILITIES_UNLISTED=disabled`. Each
+is all 21. `config/selective` is the core with `FATHOM_CAPABILITIES_UNLISTED=disabled`. Each
 Component `config/components/capabilities/<id>` adds one capability's roles **and** its
 environment variable:
 
