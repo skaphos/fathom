@@ -150,8 +150,9 @@ fails every CRD, so the engine rejects it at construction. Each CRD carries its
 own version slice, so a heterogeneous CRD is a separate entry.
 
 If a CRD matters only when another one is installed, keep `Absence: Optional` and
-list the other in `RequiredWith`: a missing CRD is then a `Fail` when any of those
-exists, with its name in the `requiredBy` detail. This is for built-in adapters
+list the other in `RequiredWith`: a CRD that is missing, or serves none of
+`SupportedVersions`, is then a `Fail` when any of those exists, with its name in
+the `requiredBy` detail. This is for built-in adapters
 only; the `AddonDefinition` API does not have it.
 
 #### `ConditionCheck` — a `status.conditions` predicate (ManagedResources & APIServices)

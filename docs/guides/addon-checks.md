@@ -706,7 +706,7 @@ spec:
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
 | `system_health` | The operator Deployment (`prometheus-operator` in `monitoring` by default) and its pods. When present: the standalone webhook Deployment and its pods, and a populated `caBundle` in the validating and mutating webhook configurations. | `deploymentName`, `webhookDeploymentName`, `webhookConfigurationName`, `restartWarnCount` |
-| `crd_health` | The `monitoring.coreos.com` CRDs are Established. A missing one is `Skipped`, or a `Fail` when an installed kind needs it (see below). | — |
+| `crd_health` | The `monitoring.coreos.com` CRDs are Established. A missing one is `Skipped`, and one that does not serve the version the operator uses is a `Warn`; either is a `Fail` when an installed kind needs it (see below). | — |
 | `instance_health` | Every `Prometheus`, `Alertmanager`, `PrometheusAgent`, and `ThanosRuler` (all namespaces unless `namespaces` narrows the scan) reports `Reconciled=True` and `Available=True`. | — |
 
 **Set the names for your install.** The default Deployment name fits the upstream
@@ -737,12 +737,12 @@ is installed, so an install with only Alertmanager, or only agents, is not a
 `Fail`. A controller that starts also needs the kinds it reads, and the operator
 cannot run without them:
 
-| Installed CRD | A `Fail` when missing |
+| Installed CRD | A `Fail` when missing or not serving the needed version |
 | --- | --- |
-| `Prometheus` | `ServiceMonitor`, `PodMonitor`, `Probe`, `PrometheusRule` |
-| `PrometheusAgent` | `ServiceMonitor`, `PodMonitor`, `Probe` |
-| `Alertmanager` | `AlertmanagerConfig` |
-| `ThanosRuler` | `PrometheusRule` |
+| `Prometheus` | `ServiceMonitor`, `PodMonitor`, `Probe`, `PrometheusRule` (`v1`) |
+| `PrometheusAgent` | `ServiceMonitor`, `PodMonitor`, `Probe` (`v1`) |
+| `Alertmanager` | `AlertmanagerConfig` (`v1alpha1`) |
+| `ThanosRuler` | `PrometheusRule` (`v1`) |
 
 Any other missing CRD is `Skipped`, including a workload kind you use but lost,
 because Fathom cannot tell that from a kind you never installed. Look for the

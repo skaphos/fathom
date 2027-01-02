@@ -227,6 +227,12 @@ func TestPrometheusOperator_ControllerCRDs(t *testing.T) {
 				assertHasOutcome(t, result.Checks, "CustomResourceDefinition", name, adapter.OutcomeFail, workload+promOpCRDSuffix+" is installed and needs it")
 				assertHasDetail(t, result.Checks, "CustomResourceDefinition", name, adapter.DetailAbsent, "true")
 				assertHasDetail(t, result.Checks, "CustomResourceDefinition", name, "requiredBy", workload+promOpCRDSuffix)
+
+				// The controllers watch one fixed version, so a CRD that does
+				// not serve it is as bad as a missing one.
+				objs := append(promOpObjectsWithCRDs(installed...), establishedCRD(name, "v9", true, true))
+				result = runPromOp(t, newFakeClient(t, objs...), nil)
+				assertHasOutcome(t, result.Checks, "CustomResourceDefinition", name, adapter.OutcomeFail, "serves no recognized version, but "+workload+promOpCRDSuffix)
 			})
 		}
 	}

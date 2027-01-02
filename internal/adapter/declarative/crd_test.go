@@ -86,6 +86,12 @@ func TestCRD_RequiredWith(t *testing.T) {
 		"no companion":         {newFakeClient(t), adapter.OutcomeSkipped, "CRD not found"},
 		"second companion":     {newFakeClient(t, establishedCRD("bazes.example.io", "v1", true, true)), adapter.OutcomeFail, "bazes.example.io is installed and needs it"},
 		"unreadable companion": {unreadable, adapter.OutcomeError, "failed to read bars.example.io"},
+		"unsupported version, no companion": {newFakeClient(t, establishedCRD("foos.example.io", "v2", true, true)),
+			adapter.OutcomeWarn, "CRD serves no recognized version"},
+		"unsupported version, companion": {newFakeClient(t, establishedCRD("foos.example.io", "v2", true, true), establishedCRD("bars.example.io", "v1", true, true)),
+			adapter.OutcomeFail, "CRD serves no recognized version, but bars.example.io is installed and needs it"},
+		"supported version, companion": {newFakeClient(t, establishedCRD("foos.example.io", "v1", true, true), establishedCRD("bars.example.io", "v1", true, true)),
+			adapter.OutcomePass, "CRD established"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			checks, err := check.Evaluate(EvalContext{Ctx: context.Background(), Client: tc.client, Family: "crd_health"})
