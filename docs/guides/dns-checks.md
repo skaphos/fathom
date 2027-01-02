@@ -166,6 +166,22 @@ An unreachable resolver never satisfies `absent: true`. Fathom reports a
 network/execution fault rather than treating lack of a reply as proof that the
 name is absent.
 
+## Run cadence
+
+The operator runs a `DNSCheck` when:
+
+1. it first sees the check,
+2. the check's spec changes (its generation increments),
+3. `spec.interval` has elapsed since the previous run started, or
+4. the `fathom.skaphos.io/run-now` annotation changes to a fresh non-empty
+   value.
+
+A label, another annotation, or a status write is not a trigger. An operator
+restart resumes the schedule from `status.lastRunTime`. `spec.interval`
+defaults to `1m` when omitted.
+
+A run that ends in `Error` is not retried early; use run-now.
+
 ## Run it now
 
 A `DNSCheck` re-evaluates on its `interval`. To make it look right now, write

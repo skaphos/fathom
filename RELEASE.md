@@ -70,9 +70,17 @@ incompatible CRD changes and stops. Before merging the release PR:
 `scripts/upgrade_path_gate_test.go` (run by `go -C tools tool task test`, so
 also by `ci`) enforces this: the file is well formed with strictly increasing
 versions; released entries and `floor` are unchanged against the latest
-`v*` tag; every `SANCTIONED` crd-compat finding has a matching entry among
-the unreleased entries, of which there is at most one; and in a release PR
-the unreleased entry carries the version being cut.
+published release; every `SANCTIONED` crd-compat finding has a matching entry
+among the unreleased entries, of which there is at most one; and in a release
+PR the unreleased entry carries the version being cut.
+
+The checks against the latest published release need the release tags. In CI
+only the `crd-compat` job fetches them, so they run there
+(`go -C tools tool task verify-upgrade-path`) and are skipped in the `Test`
+job. The compatibility gates block a merge: the required `Build` check fails
+unless the `crd-compat` job succeeded. "Latest published release" means the highest final release tag that is
+published and not listed as failed, not the highest tag; see
+[A tag whose release was never published](#a-tag-whose-release-was-never-published).
 
 ## 4. Tag-Triggered Publish
 
@@ -227,6 +235,8 @@ release commits. The first release after 0.7.0 still has to show that:
   passes for it as shown in
   [Verify and apply crds.yaml](#verify-and-apply-crdsyaml). The file is new in
   that release;
+- once the release is published, `./scripts/latest-published-release.sh`
+  prints its tag, and not before;
 - if `checks` fails, **Re-run failed jobs** on the Release run also runs the
   `release` job that was skipped. The recovery steps under
   "If CI or e2e did not pass" depend on it, and it can only be seen when a
@@ -652,6 +662,14 @@ was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
 
+## DNSCheck interval
+
+Before 1.0.0 a `DNSCheck` ignored `spec.interval` and ran back-to-back (#394).
+From 1.0.0 it runs once per interval. Expect far fewer probe Pods and a
+`status.lastRunTime` that advances at the configured cadence. A DNS change is
+now noticed up to one interval later; write a fresh value to the
+`fathom.skaphos.io/run-now` annotation to force a run.
+
 ## Minimum Kubernetes version
 
 Release 1.0.0 supports Kubernetes 1.35 to 1.37 and refuses clusters older than
@@ -797,6 +815,85 @@ No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
 
+## Add-on result changes in 1.0.0
+
+Release 1.0.0 corrects several built-in results compared with 0.7.0 (#439).
+Review alerts that match one exact result before upgrading.
+
+**cert-manager, `Error` to `Fail`:**
+
+- With `webhookProbe: "true"`, when the API server cannot call cert-manager's
+  webhook, when that webhook rejects the probe, or when the cert-manager CRDs or
+  the install namespace are missing.
+- `issuer_health` and `certificate_health`, when the cert-manager CRDs are
+  missing.
+
+A probe that could not run, for example because RBAC or another webhook refused
+it, stays `Error`. No setting restores the old result; without `webhookProbe`, the
+dry run does not happen at all.
+
+- The shipped alert matches `Fail|Error`, so it still fires. The `result` label
+  changes and is part of the alert's identity, so a pending or firing alert
+  resolves and starts a new 10-minute wait. An alert on `Error` alone stops
+  firing for these cases, and one on `Fail` alone starts.
+- `Error` always decides its family's result, but `Fail` counts toward
+  `failRatio`. With `failRatio` set on `system_health`, a broken webhook is now
+  one failed check among many and can stay under the ratio, so the family may
+  report `Warn` or `Pass`. Remove `failRatio` from that family, or lower it, if a
+  broken webhook must fail it.
+
+**Other add-ons, `Error` to `Fail` or `Skipped`:** when an add-on's CRD is
+deleted while the operator runs, the check now reports the API as not installed:
+`Fail` for a required add-on, `Skipped` for an optional one. For an optional
+add-on (KEDA, VPA, or a runtime definition marked optional), the check can then be
+green; watch `status.absent` if the add-on must be present. No setting restores
+the `Error`.
+
+**KEDA, `Warn` to `Pass`:** a `ScaledObject` whose `Paused` condition is
+`Unknown` now passes. KEDA up to 2.17 reports that on every object that was never
+paused. `Paused=True` is still a `Warn`. No setting restores the old `Warn`.
+
+**Istio, `Fail` to `Pass`:** a revisioned control plane passes once
+`deploymentName`, `injectorWebhookName`, and `validatorWebhookName` are all
+overridden. The new `webhookServiceName` threshold covers installs that name the
+Service differently from the Deployment. Setting it to `istiod` restores the old
+result.
+
+**Istio, `Pass` to `Fail` in one case:** a default `istiod` with a revision tag,
+checked with `deploymentName: istiod-<rev>` and the tag's webhook name, used to
+pass. It now fails, because the check mixes two control planes. The same goes for
+any install that renames the Deployment and a webhook but keeps the Service
+`istiod`. Setting `webhookServiceName: istiod` restores `Pass`.
+
+## fathomctl uninstall --export no longer overwrites
+
+From release 1.0.0, `fathomctl uninstall --purge-crds --export <file>` never
+overwrites a file. Through 0.7.0 a second run wrote its export over the
+first, which could be the only copy of resources the first run had deleted.
+
+- **A script that reuses one file name must change.** When `<file>` exists
+  and there is something to uninstall, the command refuses with
+  `export-exists`, exits `1` and changes nothing. Pass a new file name on each
+  run, or move the earlier export away first. With nothing left to uninstall
+  the command does not look at the file: it prints
+  `Fathom is not installed; nothing to remove.` and exits `0`, as before.
+- **A purge can now refuse where it used to start.** When a Fathom resource
+  carries a finalizer other than `foregroundDeletion` and `orphan`, the two
+  that Kubernetes adds to a resource during deletion and removes itself, the
+  command refuses with `held-by-finalizer`, exits `1` and changes nothing.
+  Before, it deleted every other resource and then failed.
+- **A purge deletes only what it listed.** A resource that was replaced or
+  edited after it was exported is reported and left alone, and the CRDs stay.
+  Before, it was deleted with the rest.
+- **From the `Purging` line on, the export is always kept.** The command
+  prints `Purging …` before its first delete. A run that fails after that
+  line keeps `<file>`, says so, and the next run needs another file name. A
+  run that fails before it removes the file it wrote, so the same command
+  works again.
+
+[When a purge stops](docs/reference/fathomctl.md#when-a-purge-stops) says what
+each message means and how to finish the uninstall.
+
 ## Rollback / Fix Forward
 
 - If the release workflow fails after the tag lands for a transient reason, use
@@ -820,8 +917,11 @@ unchanged.
 - If Release Please generated the wrong version or notes, fix the underlying
   commits and let it regenerate the next release PR.
 - Manual tag creation should be reserved for emergency recovery only. Tag the
-  release commit itself; the check rejects any other. A manual tag waits for CI
-  and e2e like any other.
+  release commit itself; the check rejects any other. Make it an annotated tag
+  (`git tag -a vX.Y.Z -m vX.Y.Z <commit>`), as the release bot does: an
+  annotated tag carries the date it was made, and the baseline checks count
+  the time a release may still be under way from that date. A manual tag waits
+  for CI and e2e like any other.
 
 ### If CI or e2e did not pass
 
@@ -839,23 +939,9 @@ the failed first attempt pushed stays as it is until the retry gets through.
 - **The release commit is really broken.** Fix it on `main` and cut a patch
   release. Version X.Y.Z then exists only as a tag and a changelog entry, with
   no GitHub Release and no artifacts. Do not move the tag to the fix: the
-  release-commit check rejects it.
-
-  The tag still counts as the last release for the two gates that compare
-  against the highest `v*` tag, `scripts/check-crd-compat.sh` and
-  `scripts/upgrade_path_gate_test.go`. For the patch this means:
-
-  - The CRDs at X.Y.Z are the compatibility baseline. Taking back a field that
-    only X.Y.Z added counts as an incompatible change, although nobody
-    received it.
-  - An `upgrade-path.yaml` entry for X.Y.Z counts as released and cannot be
-    edited or removed, although no X.Y.Z `fathomctl` exists. With
-    `stop: true`, it sends users to a `fathomctl` they cannot download.
-
-  Neither gate can skip a tag yet. If the patch needs either change, do not
-  get it through with an allowlist entry: that would ship in `fathomctl` as a
-  sanctioned change to a release nobody has. Raise it with the maintainers
-  before merging the fix.
+  release-commit check rejects it. See
+  [A tag whose release was never published](#a-tag-whose-release-was-never-published)
+  for what the patch has to carry.
 - **There is no run for the commit.** GitHub starts both runs when the release
   PR merges, and they cannot be started by hand. If they show up late, use
   **Re-run failed jobs** on the Release run. If they never do, or a run was
@@ -870,6 +956,89 @@ reads, and `RELEASE_CI_TIMEOUT=0` makes it answer once and exit:
 git switch --detach vX.Y.Z
 GITHUB_REPOSITORY=skaphos/fathom GH_TOKEN="$(gh auth token)" RELEASE_CI_TIMEOUT=0 \
   ./scripts/check-release-ci.sh HEAD
+```
+
+### A tag whose release was never published
+
+A release tag exists from the moment the release PR merges. It is not a
+release until the workflow has published it, and it stays if the workflow
+never does. Never move or delete such a tag.
+
+The checks that compare against "the last release" take their baseline from
+`scripts/latest-published-release.sh`: the CRD compatibility gate
+(`scripts/check-crd-compat.sh`) and the upgrade-path tests. The baseline is the
+highest final release tag that has a published GitHub Release and is not
+listed in `.failed-release-tags.yaml`. A prerelease is never the baseline, so
+the fixes between a release candidate and its release are not held against the
+candidate, and a candidate that was never published needs no entry.
+
+Which tags are out is decided in a reviewed change, in that file. GitHub is
+asked only to confirm it, and the checks fail when the two disagree:
+
+| Tag above the baseline | What the checks do |
+| --- | --- |
+| Final release, not published yet, tagged less than seven days ago | Skip it: its release can still be on its way. The baseline is the release before |
+| Final release, not published, older than seven days, not listed | Fail, until a maintainer has the release published or the tag listed |
+| Listed in `.failed-release-tags.yaml` | Skip it |
+| Listed, but it has a published GitHub Release | Fail, until the entry is removed |
+| A prerelease, published or not | Skip it |
+
+Seven days is long enough for a failed run to be looked at and re-run, after a
+weekend if need be. One run of the release workflow takes about an hour and
+cannot take more than eight. The seven days count from the tag's own date,
+which for an annotated tag is the day it was made.
+
+From the eighth day the checks fail for everyone, on every pull request and on
+contributors' machines. That is deliberate, and only a maintainer can clear
+it. A pull request that adds the entry passes.
+
+**When a release has failed for good,** add its tag to
+`.failed-release-tags.yaml` in the pull request that prepares the patch
+release:
+
+```yaml
+- tag: vX.Y.Z
+  reason: e2e failed on the release commit; replaced by vX.Y.(Z+1)
+  issue: https://github.com/skaphos/fathom/issues/NNN
+```
+
+The patch release then has to carry this:
+
+- **CRDs.** They are checked against the last published release. The patch
+  may take back a field that only X.Y.Z added.
+- **`upgrade-path.yaml`.** An entry for X.Y.Z is not released history. In the
+  patch's release PR, change its `version` to the patch version, and correct
+  `stop` and `sanctioned` if the fix changed them. The gate insists on the
+  rename: above the last published release there may be one entry only, for
+  the version being cut.
+- **Changelog.** release-please keeps the X.Y.Z section and starts the patch's
+  notes after it. Add a line to the X.Y.Z section saying the version was not
+  published.
+- **Version numbers.** X.Y.Z is used up. release-please counts on from it, so
+  the next release is a higher version, never X.Y.Z again.
+
+**While a release is still waiting for its checks,** about an hour, avoid
+merging changes to CRD schemas or to `upgrade-path.yaml`. They are checked
+against the release before, and would be checked against the new one as soon
+as it is published. A pull request whose CI ran before the release was
+published stays green afterwards, so once the release is out, re-run CI on
+every open pull request that touches CRDs or `upgrade-path.yaml`.
+
+To see which release the checks use, from a clone that has the tags:
+
+```bash
+./scripts/latest-published-release.sh
+```
+
+It needs to reach GitHub; a token is optional (`GH_TOKEN`). Without network it
+prints nothing and exits 3. The checks then stop and do not fall back to the
+highest tag, because nothing local says whether that tag was published. To run
+them offline, name the baseline yourself. It has to be a release tag of your
+clone:
+
+```bash
+CRD_COMPAT_BASELINE_REF=vX.Y.Z go -C tools tool task crd-compat
+CRD_COMPAT_BASELINE_REF=vX.Y.Z go -C tools tool task verify-upgrade-path
 ```
 
 ## Default Deployment Topology
