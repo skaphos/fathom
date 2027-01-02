@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -424,6 +425,13 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 					}
 				}
 				logWrite("delete", obj)
+				// An alpha object served from env.alpha is gone once it is
+				// deleted, as it would be on a server.
+				if gvk := obj.GetObjectKind().GroupVersionKind(); gvk.Version == alphaVersion && gvk.Group == "fathom.skaphos.io" {
+					env.alpha[gvk.Kind+"List"] = slices.DeleteFunc(env.alpha[gvk.Kind+"List"], func(u unstructured.Unstructured) bool {
+						return u.GetNamespace() == obj.GetNamespace() && u.GetName() == obj.GetName()
+					})
+				}
 				return c.Delete(ctx, obj, opts...)
 			},
 			DeleteAllOf: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteAllOfOption) error {

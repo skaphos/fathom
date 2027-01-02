@@ -422,9 +422,8 @@ Status fields to start with:
 - `status.lastRunTime` / `status.lastReportName` — when it last ran, and the
   `HealthReport` capturing the current verdict.
 - `status.lastRunTrigger` — last consumed `run-now` value (see
-  [On-demand runs](#on-demand-runs)). A `DNSCheck` evaluates on every
-  reconcile, so the annotation write itself causes the run; this field is what
-  makes it observable.
+  [On-demand runs](#on-demand-runs)). A fresh value runs the check without
+  waiting for `spec.interval`; this field is what makes that run observable.
 
 Rules worth knowing:
 
@@ -438,9 +437,19 @@ Rules worth knowing:
   masking unrelated failures in the aggregate.
 - **An unreachable resolver never satisfies `absent: true`.** That is a network
   fault, not evidence a name was retired, and it reports `Error`.
+- **A check runs once per `spec.interval`.** It also runs when it is first
+  seen, when its spec changes, and on a fresh `run-now` value. A label, another
+  annotation, or a status write is not a trigger.
 - **The next run is scheduled one cadence from when the previous run *started***,
   not from when it finished, so the effective cadence equals the declared one.
-  A minimum gap applies if a run consumes its whole cadence.
+  A minimum gap of five seconds applies to interval-driven runs if a run
+  consumes its whole cadence; a spec change or a fresh `run-now` value is not
+  held back by it.
+- **The schedule is read from `status.lastRunTime`.** A restarted operator, or a
+  replica that takes over leadership, waits out the rest of the interval instead
+  of running every check at once; a check that is overdue runs immediately. A
+  stored start slightly ahead of the operator's clock delays the next run by
+  that skew.
 - **`spec.timeout` bounds the whole run, not each pair.** A check with many pairs
   and a small bound truncates: see `Complete` below.
 

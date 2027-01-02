@@ -365,6 +365,12 @@ an aggregate-result transition. `NodeCertificateCheck` uses the cadence to
 refresh the rolled-up node-agent report, in addition to the ConfigMap-watch
 events its agents generate.
 
+`DNSCheckReconciler` decides each run from stored status: a reconcile launches
+probe Pods only on first sight, a spec change, a fresh run-now value, or once
+`spec.interval` has passed since `status.lastRunTime`, which records when the
+previous run started. A reconcile that is not due requeues for the remainder,
+so a restart resumes the schedule.
+
 `NodeHealthCheckReconciler` deliberately requeues, refreshes
 `status.lastRunTime`, and publishes its interval on the **capped agent
 cadence**, `min(spec.interval, 5m)`, not on `spec.interval`: report freshness

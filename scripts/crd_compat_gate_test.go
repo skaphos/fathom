@@ -22,6 +22,11 @@ func runCRDCompat(t *testing.T, env map[string]string) (bool, string) {
 
 	cmd := exec.Command("bash", "check-crd-compat.sh")
 	cmd.Env = os.Environ()
+	if _, fixture := env["CRD_COMPAT_OLD_DIR"]; fixture {
+		// A fixture names its own baseline, which the gate refuses where a
+		// baseline is required. That setting is for the live run only.
+		cmd.Env = append(cmd.Env, "RELEASE_BASELINE_REQUIRED=")
+	}
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -93,13 +98,22 @@ func writeFixture(t *testing.T, oldCRD, newCRD, allowlist string) map[string]str
 }
 
 // TestCRDCompatAgainstBaseline is the live gate run CI performs: the current
-// config/crd/bases against the latest release tag with the committed
+// config/crd/bases against the latest published release with the committed
 // allowlist. It must pass — this feature's own sanctioned tightenings are
 // seeded in .crd-compat-allowlist.yaml. (With no v* tag reachable, e.g. a
 // shallow clone, the script passes with a no-baseline notice, so this stays
-// green there too.)
+// green there too. Without network the baseline cannot be determined and the
+// test is skipped; see latestReleaseTag.)
 func TestCRDCompatAgainstBaseline(t *testing.T) {
-	ok, out := runCRDCompat(t, nil)
+	var env map[string]string
+	if out, err := exec.Command("git", "tag", "--list", "v*").Output(); err == nil && len(out) > 0 && !baselineRequired() {
+		// The baseline is looked up once for the whole package. Where a
+		// baseline is required nobody may name it, and the gate works it
+		// out by itself.
+		tag, _ := latestReleaseTag(t)
+		env = map[string]string{"CRD_COMPAT_BASELINE_REF": tag}
+	}
+	ok, out := runCRDCompat(t, env)
 	if !ok {
 		t.Fatalf("check-crd-compat.sh failed against the release baseline:\n%s", out)
 	}

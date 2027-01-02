@@ -67,6 +67,8 @@ const (
 	reasonNamespaceMissing      = "namespace-missing"
 	reasonRollbackRefused       = "rollback-refused"
 	reasonUnknownKinds          = "unknown-kinds"
+	reasonHeldByFinalizer       = "held-by-finalizer"
+	reasonExportExists          = "export-exists"
 	reasonLeftoverStoredVersion = "leftover-stored-version"
 )
 
