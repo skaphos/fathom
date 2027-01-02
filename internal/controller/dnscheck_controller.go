@@ -127,6 +127,7 @@ type DNSCheckReconciler struct {
 // finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // A DNSCheck resolves from its OWN namespace (FR-031), so the operator must
 // place a pod in a namespace it does not own. It cannot borrow the per-addon
 // impersonation path: that identity lives in the operator's namespace and no
@@ -134,15 +135,15 @@ type DNSCheckReconciler struct {
 // namespaced either — a DNSCheck may be created anywhere, and the set of
 // namespaces is unknown when this manifest is rendered.
 //
-// create and get are added here; list and delete already exist for the orphan
-// sweeper (internal/probe/sweeper.go). get is required because the launcher
-// polls the pod it created. watch is deliberately NOT requested: polling needs
-// none, and a cluster-wide Pod watch would expose far more than pod placement
-// requires. Neither are pods/exec, pods/log, or pods/portforward.
+// get is required because the launcher polls the pod it created, and delete
+// because it removes that pod when the probe is done. watch is deliberately
+// NOT requested: polling needs none, and a cluster-wide Pod watch would expose
+// far more than pod placement requires. Neither are pods/exec, pods/log, or
+// pods/portforward.
 //
 // docs/reference/operator-rbac.md carries the full justification, and
 // operator_rbac_doc_test.go fails if this marker and that page disagree.
-// +kubebuilder:rbac:groups="",resources=pods,verbs=create;get
+// +kubebuilder:rbac:groups="",resources=pods,verbs=create;get;delete
 
 // Reconcile evaluates a DNSCheck and mirrors the outcome into status, metrics,
 // events, and history.

@@ -133,6 +133,7 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 // finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // The node-agent infrastructure grants below are identical to the
 // NodeCertificateCheck controller's: both kinds provision the same object
 // shapes, and controller-gen merges identical rules. They are repeated here
@@ -143,7 +144,7 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update
 // NodeCondition items are graded from the Node object. The operator reads
 // exactly the nodes its agent pods landed on, one Get each through an
