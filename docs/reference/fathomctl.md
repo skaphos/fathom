@@ -210,6 +210,15 @@ per node before the token can complete; see
 give `--wait` an explicit `--timeout` if the conservative default does not
 cover the cluster's rollout conditions.
 
+An `AddonCheck` backed by a runtime `AddonDefinition` runs from a queue: one
+check per definition at a time, and up to four definitions at once. The operator
+gives each check at most 30 seconds, including reading it and publishing the
+result, whatever its `spec.timeout` says. The default timeout therefore allows
+30 seconds for every selected check in the definition with the most of them,
+and more when you select over four definitions. It covers queueing behind the
+other checks you selected. It does not cover other work already in the
+operator's queue, or retries; use `--timeout` if you need more.
+
 ### Output
 
 Table output shows one row per target (`TARGET`, `STATUS`, or with `--wait`
