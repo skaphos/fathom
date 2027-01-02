@@ -279,7 +279,7 @@ hatch (and several of *those* fold back to declarative once the `expiry-threshol
 | Trident | SKA-514 | Declarative | Deployment + DaemonSet + CSIDriver + backend `condition-status` |
 | kube-state-metrics | SKA-515 | Declarative | Deployment ready |
 | Prometheus Operator | SKA-64 | Declarative | Deployment (+ webhook) + Prometheus/Alertmanager status |
-| Velero | SKA-67 | Declarative | Deployment + BSL `condition-status` + `recency` (last backup) |
+| Velero | SKA-67 | Declarative | Deployment + BSL phase (`FieldCheck`; Velero has no status conditions) + `ScheduledRunCheck` (outcome of each Schedule's recent Backups, and an optional maximum age) |
 | Aqua | SKA-516 | Declarative | DaemonSet + Deployment (+ webhook) |
 | Azure WI webhook | SKA-517 | Declarative | Deployment + `webhook-present` |
 | Dynatrace | SKA-518 | Declarative | Deployments + DaemonSet + StatefulSet + DynaKube condition |
