@@ -91,7 +91,6 @@ fathom-system/fathom-controller-manager cluster create apps/daemonsets
 fathom-system/fathom-controller-manager cluster create authentication.k8s.io/tokenreviews
 fathom-system/fathom-controller-manager cluster create authorization.k8s.io/subjectaccessreviews
 fathom-system/fathom-controller-manager cluster create core/configmaps
-fathom-system/fathom-controller-manager cluster create core/events
 fathom-system/fathom-controller-manager cluster create core/pods
 fathom-system/fathom-controller-manager cluster create core/serviceaccounts
 fathom-system/fathom-controller-manager cluster create events.k8s.io/events
@@ -111,22 +110,14 @@ fathom-system/fathom-controller-manager cluster get core/nodes
 fathom-system/fathom-controller-manager cluster get core/pods
 fathom-system/fathom-controller-manager cluster get core/serviceaccounts
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addonchecks
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addonchecks/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addondefinitionbindings
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addondefinitionbindings/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addondefinitions
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/addondefinitions/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/clusterhealths
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/clusterhealths/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/dnschecks
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/dnschecks/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/healthchecks
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/healthchecks/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/healthreports
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/nodecertificatechecks
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/nodecertificatechecks/status
 fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/nodehealthchecks
-fathom-system/fathom-controller-manager cluster get fathom.skaphos.io/nodehealthchecks/status
 fathom-system/fathom-controller-manager cluster get networking.k8s.io/networkpolicies
 fathom-system/fathom-controller-manager cluster get rbac.authorization.k8s.io/rolebindings
 fathom-system/fathom-controller-manager cluster get rbac.authorization.k8s.io/roles
@@ -148,17 +139,8 @@ fathom-system/fathom-controller-manager cluster list fathom.skaphos.io/nodehealt
 fathom-system/fathom-controller-manager cluster list networking.k8s.io/networkpolicies
 fathom-system/fathom-controller-manager cluster list rbac.authorization.k8s.io/rolebindings
 fathom-system/fathom-controller-manager cluster list rbac.authorization.k8s.io/roles
-fathom-system/fathom-controller-manager cluster patch core/events
 fathom-system/fathom-controller-manager cluster patch events.k8s.io/events
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/addonchecks/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/addondefinitionbindings/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/addondefinitions/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/clusterhealths/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/dnschecks/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/healthchecks/status
 fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/healthreports
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/nodecertificatechecks/status
-fathom-system/fathom-controller-manager cluster patch fathom.skaphos.io/nodehealthchecks/status
 fathom-system/fathom-controller-manager cluster update admissionregistration.k8s.io/validatingadmissionpolicies
 fathom-system/fathom-controller-manager cluster update admissionregistration.k8s.io/validatingadmissionpolicybindings
 fathom-system/fathom-controller-manager cluster update apps/daemonsets
@@ -196,6 +178,7 @@ fathom-system/fathom-controller-manager cluster watch networking.k8s.io/networkp
 fathom-system/fathom-controller-manager cluster watch rbac.authorization.k8s.io/rolebindings
 fathom-system/fathom-controller-manager cluster watch rbac.authorization.k8s.io/roles
 fathom-system/fathom-controller-manager namespace=fathom-system create coordination.k8s.io/leases
+fathom-system/fathom-controller-manager namespace=fathom-system create core/events
 fathom-system/fathom-controller-manager namespace=fathom-system delete core/configmaps
 fathom-system/fathom-controller-manager namespace=fathom-system get coordination.k8s.io/leases
 fathom-system/fathom-controller-manager namespace=fathom-system impersonate core/serviceaccounts name=fathom-addon-argocd
@@ -215,4 +198,5 @@ fathom-system/fathom-controller-manager namespace=fathom-system impersonate core
 fathom-system/fathom-controller-manager namespace=fathom-system impersonate core/serviceaccounts name=fathom-addon-node-local-dns
 fathom-system/fathom-controller-manager namespace=fathom-system impersonate core/serviceaccounts name=fathom-addon-velero
 fathom-system/fathom-controller-manager namespace=fathom-system impersonate core/serviceaccounts name=fathom-addon-vpa
+fathom-system/fathom-controller-manager namespace=fathom-system patch core/events
 fathom-system/fathom-controller-manager namespace=fathom-system update coordination.k8s.io/leases
