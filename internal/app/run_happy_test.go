@@ -41,8 +41,6 @@ func TestMain(m *testing.M) {
 		UseExistingCluster:    ptr.To(false),
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
-		// Never a real cluster, whatever USE_EXISTING_CLUSTER says.
-		UseExistingCluster: ptr.To(false),
 	}
 	if dir := firstEnvtestBinaryDir(); dir != "" {
 		env.BinaryAssetsDirectory = dir
