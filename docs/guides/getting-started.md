@@ -26,7 +26,7 @@ this guide top-to-bottom and pick up the model as you go.
   standard in v3.8 and later).
 - At least one add-on Fathom can check. This guide uses
   [cert-manager](https://cert-manager.io/); the same shape applies to the
-  other sixteen built-in adapters (see [Add-on checks](addon-checks.md)).
+  other seventeen built-in adapters (see [Add-on checks](addon-checks.md)).
 - Permission to install CRDs and a cluster-scoped operator (typically
   cluster-admin for the install step).
 
@@ -89,7 +89,10 @@ A few things worth knowing up front:
 - **CRDs install once with Helm.** (`fathomctl` applies them on every install
   and upgrade.) Helm installs CRDs from the chart's `crds/` directory
   on first install only; it never upgrades or removes them. Before a breaking
-  `helm upgrade`, apply the new CRDs with `kubectl` yourself. The exception is
+  `helm upgrade`, apply the new CRDs with `kubectl` yourself. Releases after
+  0.7.0 attach them to the GitHub Release as `crds.yaml`; see
+  [Verify and apply crds.yaml](../../RELEASE.md#verify-and-apply-crdsyaml).
+  The exception is
   a CRD whose **scope** changed (e.g. `clusterhealths` became cluster-scoped in
   chart 0.2.13): the API server rejects an in-place scope change, so delete the
   old CRD first (`kubectl delete crd clusterhealths.fathom.skaphos.io` — this
@@ -262,7 +265,7 @@ AddonCheck ──runs──▶ status + HealthReport (history)
 
 - **[Concepts](concepts.md)** — the full mental model: the resource kinds,
   what drives work vs. aggregates, and result severity.
-- **[Add-on checks](addon-checks.md)** — all seventeen built-in adapters,
+- **[Add-on checks](addon-checks.md)** — all eighteen built-in adapters,
   their families, and the threshold knobs.
 - **[Node certificate checks](node-certificate-checks.md)** — *(newer kind;
   see its Availability note)* scan on-disk X.509 certificates on every node and

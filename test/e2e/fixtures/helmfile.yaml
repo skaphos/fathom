@@ -60,6 +60,8 @@ repositories:
     url: https://charts.deliveryhero.io
   - name: azure-workload-identity
     url: https://azure.github.io/azure-workload-identity/charts
+  - name: vmware-tanzu
+    url: https://vmware-tanzu.github.io/helm-charts
 
 releases:
   - name: cilium
@@ -396,6 +398,122 @@ releases:
         # Single-node kind cluster: one replica (chart default is 2) keeps the
         # PDB satisfiable and the footprint small.
         replicaCount: 1
+
+  # Velero backs up to an S3 server that runs inside the cluster, so the shard
+  # needs no cloud account: S3Mock keeps objects in its own filesystem and accepts
+  # any credentials. The access key below is a placeholder the AWS plugin needs to
+  # sign requests with; nothing checks it. The Schedule takes a real, tiny backup
+  # (the ConfigMaps in `default`) every two minutes, so backup_health is asserted
+  # against a Backup that Velero completed.
+  - name: velero
+    namespace: velero
+    labels:
+      addon: velero
+    chart: vmware-tanzu/velero
+    version: 12.2.6
+    needs:
+      - kube-system/cilium
+    createNamespace: true
+    wait: true
+    timeout: 600
+    values:
+      # The CRDs come from the chart's crds/ directory on a fresh cluster.
+      - upgradeCRDs: false
+        # The chart still defaults to 1.18.2. 1.18.3 changed the cron library.
+        image:
+          # The chart's digest field drops the tag, so the digest rides along here.
+          tag: v1.18.5@sha256:cb6211a50cc2e14392399b071ff2346585edf5f93a5039b61a5f3f7f88aab71e
+        initContainers:
+          # Plugin 1.14.x pairs with Velero 1.18.x.
+          - name: velero-plugin-for-aws
+            image: docker.io/velero/velero-plugin-for-aws:v1.14.5@sha256:10e721576fcdad8b3cf2824015f8bab859d86282bb70f4492be80bec00ff5d84
+            volumeMounts:
+              - name: plugins
+                mountPath: /target
+        credentials:
+          secretContents:
+            cloud: |
+              [default]
+              aws_access_key_id=placeholder
+              aws_secret_access_key=placeholder
+        snapshotsEnabled: false
+        configuration:
+          backupStorageLocation:
+            - name: default
+              provider: aws
+              bucket: velero
+              default: true
+              # The first validation can run before S3Mock is up; retry quickly.
+              validationFrequency: 10s
+              config:
+                region: us-east-1
+                s3ForcePathStyle: "true"
+                s3Url: http://s3mock.velero.svc:9090
+        schedules:
+          e2e:
+            schedule: "*/2 * * * *"
+            template:
+              ttl: 1h
+              includedNamespaces:
+                - default
+              includedResources:
+                - configmaps
+              snapshotVolumes: false
+          # Never runs: the spec expects backup_health to warn about it.
+          paused:
+            paused: true
+            schedule: "0 2 * * *"
+            template:
+              ttl: 1h
+              includedNamespaces:
+                - default
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        extraObjects:
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              name: s3mock
+              namespace: velero
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app: s3mock
+              template:
+                metadata:
+                  labels:
+                    app: s3mock
+                spec:
+                  containers:
+                    - name: s3mock
+                      image: docker.io/adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+                      env:
+                        - name: COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS
+                          value: velero
+                      ports:
+                        - containerPort: 9090
+                      readinessProbe:
+                        httpGet:
+                          path: /velero
+                          port: 9090
+                      resources:
+                        requests:
+                          cpu: 10m
+                          memory: 256Mi
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: s3mock
+              namespace: velero
+            spec:
+              selector:
+                app: s3mock
+              ports:
+                - port: 9090
+                  targetPort: 9090
 
   # kube-prometheus-stack, trimmed to the operator, its admission webhook, one
   # Prometheus and one Alertmanager. The instances are real, so Fathom's

@@ -142,7 +142,9 @@ cluster to install or operate Fathom, see the prescriptive
 The chart carries the nine `fathom.skaphos.io` CRDs in its native `crds/`
 directory. Helm installs CRDs on first install only and never upgrades or
 removes them, so with plain Helm, apply new CRDs with `kubectl` before a
-breaking `helm upgrade`.
+breaking `helm upgrade`. Releases after 0.7.0 attach them to the GitHub Release
+as `crds.yaml`; see
+[Verify and apply crds.yaml](RELEASE.md#verify-and-apply-crdsyaml).
 
 `fathomctl install`, `upgrade`, `uninstall` and `status` manage the same chart,
 embedded in each `fathomctl` at its own version, as a Helm release that `helm`

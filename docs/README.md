@@ -20,7 +20,7 @@ Task-oriented guides for installing and using Fathom live in
 | --- | --- |
 | [Getting started](guides/getting-started.md) | Install the operator and go from an empty cluster to one cluster-wide verdict in ~15 minutes. |
 | [Concepts](guides/concepts.md) | The platform-team mental model: the resource kinds, what drives work vs. aggregates, and result severity. |
-| [Add-on checks](guides/addon-checks.md) | Configure `AddonCheck`s for the seventeen built-in adapters — families, thresholds, roll-up, troubleshooting. |
+| [Add-on checks](guides/addon-checks.md) | Configure `AddonCheck`s for the eighteen built-in adapters — families, thresholds, roll-up, troubleshooting. |
 | [Node certificate checks](guides/node-certificate-checks.md) | Scan on-disk X.509 certificates on every node and catch expiry before an outage. *(Newer kind — included in recent builds; not in older ones.)* |
 | [Node health checks](guides/node-health-checks.md) | Filesystem headroom, node conditions, kubelet and container-runtime liveness on every node, with an explicit privilege posture per check type. *(Ships from v0.6.0.)* |
 | [Monitoring & alerting](guides/monitoring.md) | Consume results via `kubectl`, Prometheus metrics, and tracing; wire alerts and gates. |

@@ -80,6 +80,12 @@ func TestE2EShardPlannerClassifiesPaths(t *testing.T) {
 		// Anchors on either side of the DNSCheck rows.
 		{path: "test/e2e/externaldns_test.go", want: "external-dns"},
 		{path: "test/e2e/coredns_test.go", want: "core"},
+		{path: "internal/adapter/declarative/velero.go", want: "velero"},
+		{path: "test/e2e/velero_test.go", want: "velero"},
+		{path: "config/samples/fathom_v1_addoncheck_velero.yaml", want: "velero"},
+		{path: "config/rbac/addons/addon-velero.yaml", want: "velero"},
+		// Evaluators are shared surface even when one adapter uses them.
+		{path: "internal/adapter/declarative/scheduledrun.go", want: "all"},
 		// The Prometheus Operator adapter is not the kube-state-metrics adapter,
 		// nor the chart's own ServiceMonitor and PrometheusRule support.
 		{path: "internal/adapter/declarative/prometheusoperator.go", want: "prometheus-operator"},

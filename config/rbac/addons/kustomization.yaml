@@ -19,6 +19,7 @@ resources:
 - addon-metrics-server.yaml
 - addon-node-local-dns.yaml
 - addon-prometheus-operator.yaml
+- addon-velero.yaml
 - addon-vpa.yaml
 - operator-impersonate.yaml
 configurations:

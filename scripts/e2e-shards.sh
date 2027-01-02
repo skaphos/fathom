@@ -30,7 +30,7 @@
 
 set -euo pipefail
 
-OPT_IN_SHARDS="external-dns metrics-server envoy-gateway istio argocd node-local-dns azure-workload-identity kube-state-metrics prometheus-operator"
+OPT_IN_SHARDS="external-dns metrics-server envoy-gateway istio argocd node-local-dns azure-workload-identity kube-state-metrics velero prometheus-operator"
 
 # STANDALONE_SHARDS are shards that are not addons. `lifecycle` installs,
 # upgrades and uninstalls Fathom with fathomctl on a cluster where the
@@ -92,6 +92,11 @@ shard_for_file() {
     test/e2e/prometheusoperator_test.go) echo prometheus-operator ;;
     config/samples/*_prometheus_operator.yaml) echo prometheus-operator ;;
     config/rbac/addons/addon-prometheus-operator.yaml) echo prometheus-operator ;;
+
+    internal/adapter/declarative/velero*) echo velero ;;
+    test/e2e/velero_test.go) echo velero ;;
+    config/samples/*_velero.yaml) echo velero ;;
+    config/rbac/addons/addon-velero.yaml) echo velero ;;
 
     # --- The fathomctl lifecycle shard: its own spec and fixtures. The verbs
     # themselves (internal/cli, deploy/helm) are shared surface below.

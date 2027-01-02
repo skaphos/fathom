@@ -45,11 +45,12 @@ var _ = Describe("argocd AddonCheck", Ordered, Label("argocd"), func() {
 		By("clearing any prior argocd AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", argocdSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the argocd AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", argocdSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply argocd AddonCheck sample")
 	})
 
@@ -152,5 +153,9 @@ var _ = Describe("argocd AddonCheck", Ordered, Label("argocd"), func() {
 				argocdSampleNS, argocdSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(argocdSampleName, argocdSampleNS)
 	})
 })

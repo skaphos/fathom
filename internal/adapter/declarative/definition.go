@@ -204,7 +204,8 @@ func (d AddonDefinition) defaultPosture() Posture {
 // contributes zero or more CheckResults, all tagged with Name. The engine
 // evaluates components in a fixed within-family order: Workloads, then CRDs,
 // then ManagedResources, then Fields, then APIServices, then Webhooks, then
-// CronJobs, then ConfigMaps, then Annotations, then PodProjections.
+// CronJobs, then ConfigMaps, then Annotations, then PodProjections, then
+// ScheduledRuns.
 type FamilyDefinition struct {
 	// ordered is populated only by the runtime compiler; built-ins retain bucket order.
 	ordered []Evaluator
@@ -252,6 +253,11 @@ type FamilyDefinition struct {
 	// azure-workload-identity projection_sanity signal that catches pods
 	// admitted while the webhook was not mutating.
 	PodProjections []PodProjectionCheck
+	// ScheduledRuns score whether custom resources that schedule work keep
+	// producing successful runs, each run being its own custom resource — the
+	// velero backup_health signal (Schedule and its Backups). Built-in only: the
+	// runtime AddonDefinition vocabulary does not expose it.
+	ScheduledRuns []ScheduledRunCheck
 }
 
 // evaluators returns the family's components in the fixed within-family order.
@@ -262,7 +268,7 @@ func (f FamilyDefinition) evaluators() []Evaluator {
 	evals := make([]Evaluator, 0,
 		len(f.Workloads)+len(f.CRDs)+len(f.ManagedResources)+len(f.Fields)+
 			len(f.APIServices)+len(f.Webhooks)+len(f.CronJobs)+len(f.ConfigMaps)+
-			len(f.Annotations)+len(f.PodProjections))
+			len(f.Annotations)+len(f.PodProjections)+len(f.ScheduledRuns))
 	for _, w := range f.Workloads {
 		evals = append(evals, w)
 	}
@@ -292,6 +298,9 @@ func (f FamilyDefinition) evaluators() []Evaluator {
 	}
 	for _, p := range f.PodProjections {
 		evals = append(evals, p)
+	}
+	for _, s := range f.ScheduledRuns {
+		evals = append(evals, s)
 	}
 	return evals
 }
@@ -669,4 +678,75 @@ type PodProjectionCheck struct {
 	// MissingOutcome scores a live opted-in pod missing the injection; defaults
 	// to OutcomeFail.
 	MissingOutcome adapter.Outcome
+}
+
+// ScheduledRunCheck scores custom resources that schedule work by the runs they
+// submitted, where each run is a separate custom resource in the same namespace
+// that names its schedule in a label (a Velero Schedule and its Backups). Every
+// schedule gets exactly one result, so ratio thresholds count schedules.
+//
+// It does not read the schedule's cron expression. Deciding when a run was due
+// would mean matching the addon's own parser, and parsers disagree. The gap that
+// leaves, a controller that runs but stops submitting, is covered by the optional
+// maximum age. Runs that belong to no listed schedule are ignored.
+type ScheduledRunCheck struct {
+	// APIVersion is the group/version of both the schedule and the run kind.
+	APIVersion string
+	// Kind and ListKind identify the schedule resource.
+	Kind     string
+	ListKind string
+	// ListName is the stable placeholder Name used on list-level CheckResults;
+	// defaults to Kind.
+	ListName string
+	// Absence scores an uninstalled resource API (Required -> Fail, Optional ->
+	// Skipped), tagged with the adapter.DetailAbsent marker.
+	Absence Posture
+	// PausedPath is the schedule's boolean pause field. A paused schedule is a
+	// Warn and its runs are not scored. Empty means the kind cannot be paused.
+	PausedPath []string
+	// PhasePath is the schedule's string phase field, and RejectedPhases are the
+	// values that mean the addon refuses to run it -> Fail. A schedule that still
+	// has no phase after the grace period was never processed -> Warn. An empty
+	// PhasePath disables both.
+	PhasePath      []string
+	RejectedPhases []string
+	// LastSubmittedPath is the RFC3339 time a schedule last submitted a run. It
+	// tells a schedule whose runs are gone from one that never ran.
+	LastSubmittedPath []string
+
+	// RunKind and RunListKind identify the run resource.
+	RunKind     string
+	RunListKind string
+	// RunScheduleLabel is the label on a run that holds its schedule's name.
+	RunScheduleLabel string
+	// RunPhasePath is the run's string phase field.
+	RunPhasePath []string
+	// RunStartedPath is the run's RFC3339 start time. Runs are ordered and aged by
+	// metadata.creationTimestamp, or by this when it is earlier, which means the
+	// object was re-created from elsewhere.
+	RunStartedPath []string
+	// RunPhases maps each finished phase to what the run achieved: Pass for a
+	// complete run, Warn for an incomplete run that still left a usable result,
+	// Fail for a run that left nothing. A phase in neither RunPhases nor
+	// IgnoredRunPhases is unfinished.
+	RunPhases map[string]adapter.Outcome
+	// IgnoredRunPhases are phases of runs that no longer count, such as one that
+	// is being deleted.
+	IgnoredRunPhases []string
+
+	// GraceThresholdKey overrides DefaultGrace from policy thresholds (a Go
+	// duration); "" disables the override.
+	GraceThresholdKey string
+	// DefaultGrace is how long after its submission a run may stay unfinished
+	// before it is a Warn. Six times as long is a Fail, and may not exceed
+	// FirstRunGrace; a longer override is an Error.
+	DefaultGrace time.Duration
+	// FirstRunGrace is how long an accepted schedule may go without submitting
+	// its first run before it is a Warn. It is also the longest gap between runs
+	// across which failures add up when no usable run is left.
+	FirstRunGrace time.Duration
+	// MaxAgeThresholdKey names the policy threshold (a Go duration) that fails a
+	// schedule whose newest usable run was submitted longer ago than that. There is no
+	// default, because none fits every cadence; "" disables it.
+	MaxAgeThresholdKey string
 }

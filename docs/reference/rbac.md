@@ -13,8 +13,8 @@ Each adapter declares its grants in Go (`adapter.RBACDeclarer`); this
 page and the manifests under `config/rbac/addons/` are generated from
 those declarations. **Every** grant carries a defensive **justification** — why it
 is needed and why a narrower grant would not suffice — and the CI guard fails any
-grant (read or write) that is not justified. Verbs are read-only
-(`get`/`list`/`watch`) unless the justification, prefixed
+grant (read or write) that is not justified, and any verb the adapter does not
+call. Verbs are read-only (`get`/`list`) unless the justification, prefixed
 `WRITE EXCEPTION`, defends a write; the only writes are the ephemeral
 probe Pods (CoreDNS and NodeLocal DNSCache dns_resolution, kube-state-metrics
 metrics_endpoint) and the cert-manager admission dry-run.
@@ -48,11 +48,12 @@ ServiceAccount: `fathom-addon-cert-manager` (namespace `fathom-system`)
 
 | API group | Resources | Verbs | Justification (why this, and why not less) |
 | --- | --- | --- | --- |
-| apps | deployments | get, list, watch | Read the cert-manager controller/webhook/cainjector Deployments to score rollout readiness. list+watch (not just get) because the component names are policy-overridable and may span namespaces; read-only — health is derived from status, never mutated. |
-| core | pods, services | get, list, watch | Read component Pods (restart counts, readiness) and the webhook Service (that the admission endpoint exists) before probing. list is required because Pod names are dynamic (ReplicaSet hashes); read-only and scoped to these two core kinds, not the core group at large. |
-| admissionregistration.k8s.io | mutatingwebhookconfigurations, validatingwebhookconfigurations | get, list, watch | Read cert-manager's webhook configurations to confirm its admission wiring is present. Read-only — Fathom never edits webhook config; a narrower single-name get is impossible because the configuration names vary by install. |
-| apiextensions.k8s.io | customresourcedefinitions | get, list, watch | Read the cert-manager CRDs to verify they are Established and serve the expected API version. list is needed to check several CRDs and to distinguish absent from unhealthy; read-only. |
-| cert-manager.io | certificates, clusterissuers, issuers | get, list, watch | Read Certificate/Issuer/ClusterIssuer status to score issuance health. Scoped to cert-manager's own API group only (not a blanket custom-resource read) and read-only. |
+| apps | deployments | get | Get the cert-manager controller, webhook, and cainjector Deployments by name to score rollout readiness. get only — a policy-overridable name or namespace still resolves to one named Get; read-only. |
+| core | pods | list | List the component Pods by label selector for restart counts and readiness behind the Deployments. list (not get) because Pod names are dynamic (ReplicaSet hashes); read-only. |
+| core | services | get | Get the webhook Service by name to confirm the admission endpoint is routable. get only — one named Get per policy namespace; read-only. |
+| admissionregistration.k8s.io | mutatingwebhookconfigurations, validatingwebhookconfigurations | get | Get cert-manager's validating and mutating webhook configurations by name to confirm its admission wiring. get only — two named Gets; not restricted to fixed names because the configuration name is policy-overridable. Read-only — Fathom never edits webhook config. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get each cert-manager CRD by name to verify it is Established and serves the expected API version. get only — each CRD is fetched individually, and a NotFound already distinguishes absent from unhealthy; read-only. |
+| cert-manager.io | certificates, clusterissuers, issuers | list | List Certificates, Issuers, and ClusterIssuers to score issuance health from their status. list only — the checks enumerate objects and never Get one by name. Scoped to cert-manager's own API group only (not a blanket custom-resource read) and read-only. |
 | cert-manager.io | certificates, issuers | create | WRITE EXCEPTION: create a Certificate/Issuer with DryRunAll to exercise the admission webhook path without persisting anything. create is the only verb that triggers admission, and DryRun guarantees no object is stored; a read cannot prove the webhook is actually serving. Scoped to these two kinds only, no update/delete. |
 
 ## cilium
@@ -61,9 +62,9 @@ ServiceAccount: `fathom-addon-cilium` (namespace `fathom-system`)
 
 | API group | Resources | Verbs | Justification (why this, and why not less) |
 | --- | --- | --- | --- |
-| apps | deployments, daemonsets | get, list, watch | Read the cilium-operator Deployment and the cilium agent DaemonSet to score readiness. list+watch because Cilium is Optional and may be absent, and the workload names are policy-overridable; read-only. |
-| core | pods | get, list, watch | Read the operator/agent Pods for restart counts and readiness behind their controllers. list is required because Pod names are dynamic; read-only. |
-| apiextensions.k8s.io | customresourcedefinitions | get, list, watch | Read the core Cilium CRDs to verify they are Established and serve a supported version. list is needed to check several CRDs at once; read-only. |
+| apps | deployments, daemonsets | get | Get the cilium-operator Deployment and the cilium agent DaemonSet by name to score readiness and detect the installed version. get only — a policy-overridable name still resolves to one named Get, and a NotFound is how absence is detected; read-only. |
+| core | pods | list | List the operator and agent Pods by label selector for restart counts and readiness behind their controllers. list (not get) because Pod names are dynamic; read-only. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get each core Cilium CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched individually by name, never listed; read-only. |
 
 ## coredns
 
@@ -71,10 +72,11 @@ ServiceAccount: `fathom-addon-coredns` (namespace `fathom-system`)
 
 | API group | Resources | Verbs | Justification (why this, and why not less) |
 | --- | --- | --- | --- |
-| apps | deployments | get, list, watch | Read the CoreDNS Deployment to score replica/rollout readiness. list+watch because the deployment name is policy-overridable; read-only. |
-| core | pods, services | get, list, watch | Read CoreDNS Pods (restart counts, readiness) and the kube-dns Service (the probe's resolution target). list is required because Pod names are dynamic; read-only and limited to these two core kinds. |
+| apps | deployments | get | Get the CoreDNS Deployment (and the DNS autoscaler Deployment when policy names one) by name to score replica/rollout readiness. get only — a policy-overridable name still resolves to one named Get; read-only. |
+| core | pods | get, list | List the CoreDNS Pods by label selector for restart counts and readiness (list, because Pod names are dynamic), and Get the short-lived DNS probe Pod while polling it to completion. Read-only. |
+| core | services | get | Get the cluster DNS Service by name to confirm it has a cluster IP. get only — a single named Get; read-only. |
 | core | pods | create, delete | WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check to measure resolution from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe real in-cluster DNS. The Pod is deleted as soon as it completes — no update, no long-lived workload. |
-| discovery.k8s.io | endpointslices | get, list, watch | Read the EndpointSlices behind the DNS Service to confirm it has ready backends. list is required to enumerate slices for the Service; read-only. |
+| discovery.k8s.io | endpointslices | list | List the EndpointSlices labeled with the DNS Service name to confirm it has ready backends. list (not get) because slice names are dynamic; read-only. |
 
 ## descheduler
 
@@ -114,10 +116,10 @@ ServiceAccount: `fathom-addon-external-secrets` (namespace `fathom-system`)
 
 | API group | Resources | Verbs | Justification (why this, and why not less) |
 | --- | --- | --- | --- |
-| apps | deployments | get, list, watch | Read the three ESO Deployments (controller, webhook, cert-controller) to score readiness. list+watch because the names/namespace are policy-overridable; read-only. |
-| core | pods | get, list, watch | Read ESO Pods for restart counts and readiness behind the Deployments. list is required because Pod names are dynamic; read-only. |
-| apiextensions.k8s.io | customresourcedefinitions | get, list, watch | Read the ESO CRDs to verify they are Established and serve a supported version. list is needed to check several CRDs; read-only. |
-| external-secrets.io | externalsecrets | get, list, watch | Read ExternalSecret Ready conditions to score sync health. Scoped to the external-secrets.io group and to ExternalSecrets only — deliberately NOT SecretStores or the synced Secrets themselves — and read-only, so the addon SA can never read secret material. |
+| apps | deployments | get | Get the three ESO Deployments (controller, webhook, cert-controller) by name to score readiness and detect the installed version. get only — three named Gets in the policy-overridable namespace; read-only. |
+| core | pods | list | List the ESO Pods by label selector for restart counts and readiness behind the Deployments. list (not get) because Pod names are dynamic; read-only. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get each ESO CRD by name to verify it is Established, serves a supported version, and to pick the served ExternalSecret version. get only — each CRD is fetched individually by name, never listed; read-only. |
+| external-secrets.io | externalsecrets | list | List ExternalSecrets to score sync health from their Ready condition. list only — the scan enumerates objects and never Gets one by name. Scoped to the external-secrets.io group and to ExternalSecrets only — deliberately NOT SecretStores or the synced Secrets themselves — and read-only, so the addon SA can never read secret material. |
 
 ## istio
 
@@ -196,6 +198,17 @@ ServiceAccount: `fathom-addon-prometheus-operator` (namespace `fathom-system`)
 | admissionregistration.k8s.io | validatingwebhookconfigurations, mutatingwebhookconfigurations | get | Get the operator's ValidatingWebhookConfiguration and MutatingWebhookConfiguration by name to verify each caBundle is populated. get only — one named configuration of each kind, never a list. resourceNames would break the webhookConfigurationName override; read-only. |
 | apiextensions.k8s.io | customresourcedefinitions | get | Get each monitoring.coreos.com CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched by name, never listed; read-only. |
 | monitoring.coreos.com | prometheuses, alertmanagers, prometheusagents, thanosrulers | list | List the four kinds the operator runs as workloads to score their Reconciled and Available conditions. list only — instance names and namespaces are not known in advance. RBAC cannot limit a read to status, so the response carries each spec; the adapter reads only status.conditions. Deliberately excludes the Secrets those specs reference and the configuration kinds (ServiceMonitor, PodMonitor, Probe, ScrapeConfig, PrometheusRule, AlertmanagerConfig); read-only. |
+
+## velero
+
+ServiceAccount: `fathom-addon-velero` (namespace `fathom-system`)
+
+| API group | Resources | Verbs | Justification (why this, and why not less) |
+| --- | --- | --- | --- |
+| apps | deployments | get | Get the velero Deployment by name to score readiness and detect the installed version. get only — a policy-overridable name still resolves to one named Get; read-only. |
+| core | pods | list | List the Pods the velero Deployment selects for restart counts and readiness behind the Deployment. list (not get) because Pod names are dynamic; read-only. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get the 13 Velero CRDs by name to verify they are Established and serve a supported version. Velero refuses to start if any of them is missing. get only — each CRD is fetched individually by name, never listed; read-only. |
+| velero.io | backupstoragelocations, schedules, backups | list | List BackupStorageLocations to score status.phase, Schedules to read spec.paused, status.phase, and status.lastBackup, and Backups to read the schedule label, status.phase, and status.startTimestamp. Backups are needed because Schedule status records only that a Backup was submitted, not whether it succeeded. list only, because these objects have no fixed names. Kubernetes cannot grant single fields, so list returns whole objects, and a Backup or Schedule can hold commands users wrote as hooks. Velero's own credential fields are references to Secrets, which this role cannot read. The adapter reads only the fields named here, plus object metadata, and never reports the rest. Read-only. |
 
 ## vpa
 

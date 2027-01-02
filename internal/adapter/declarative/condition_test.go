@@ -254,7 +254,7 @@ func TestPolicyNamespaceResolution(t *testing.T) {
 	if got := policyNamespaces(adapter.FamilyPolicy{}, "kube-system"); len(got) != 1 || got[0] != "" {
 		t.Fatalf("empty policy: got %v, want an all-namespaces selector", got)
 	}
-	if got := policyNamespaces(adapter.FamilyPolicy{Namespaces: []string{"a", "b"}}, "kube-system"); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+	if got := policyNamespaces(adapter.FamilyPolicy{Namespaces: []string{"a", "a", "b", "a"}}, "kube-system"); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("explicit namespaces: got %v, want [a b]", got)
 	}
 	if got := firstNamespace(adapter.FamilyPolicy{Namespaces: []string{"x", "y"}}, "def"); got != "x" {
