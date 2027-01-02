@@ -94,12 +94,13 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 		// An earlier uninstall that stopped after removing the release can
 		// leave operator-created objects behind; a rerun must finish the job
 		// (FR-030), not report that there is nothing to remove.
-		leftovers, err := operatorCreatedObjects(ctx, c, nil)
+		leftovers, unserved, err := operatorCreatedObjects(ctx, c, nil)
 		if err != nil {
 			return err
 		}
 		if len(leftovers) == 0 && (!opts.purgeCRDs || len(crds) == 0) {
 			_, _ = fmt.Fprintln(out, "Fathom is not installed; nothing to remove.")
+			warnUnservedPolicies(cmd.ErrOrStderr(), unserved)
 			return nil
 		}
 		if len(leftovers) > 0 && !opts.purgeCRDs {
@@ -164,11 +165,12 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 			return err
 		}
 	}
-	n, err := deleteOperatorCreated(ctx, f, c, in, opts.timeout)
+	n, unserved, err := deleteOperatorCreated(ctx, f, c, in, opts.timeout)
 	if err != nil {
 		return fmt.Errorf("remove operator-created objects: %w", err)
 	}
 	_, _ = fmt.Fprintf(out, "Removed %d operator-created object(s).\n", n)
+	warnUnservedPolicies(cmd.ErrOrStderr(), unserved)
 
 	if opts.purgeCRDs {
 		// The operator could write (a HealthReport, say) until it stopped

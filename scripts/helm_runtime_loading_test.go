@@ -20,7 +20,10 @@ func renderRuntimeChart(t *testing.T, args ...string) ([]map[string]any, string,
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm is not installed")
 	}
-	cmd := exec.Command("helm", append([]string{"template", "runtime-test", runtimeChart}, args...)...)
+	// Without a version, helm assumes the one it was built with, which the
+	// chart's kubeVersion may refuse.
+	kubeVersion := readKubernetesVersions(t).Vars.Floor
+	cmd := exec.Command("helm", append([]string{"template", "runtime-test", runtimeChart, "--kube-version", kubeVersion}, args...)...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, string(output), err

@@ -111,6 +111,7 @@ fathomctl upgrade
 rolls out the new operator, keeping the release's values. It refuses, before
 changing anything:
 
+- a cluster older than the Kubernetes version the chart supports;
 - an incompatible CRD change that no release sanctions, and any CRD scope
   change;
 - a sanctioned incompatible change, until you repeat the command with

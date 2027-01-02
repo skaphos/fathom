@@ -308,8 +308,9 @@ func newUpgradeCommand(f *factory) *cobra.Command {
 		Long: `upgrade moves the installed Fathom release to exactly this fathomctl's
 version, from the chart embedded in it. It first prints the plan: each CRD
 added, updated or unchanged, the upgrade path, and the operator images. It
-refuses, before changing anything, a downgrade, a skipped stop, a CRD scope
-change and any incompatible CRD change the release does not sanction;
+refuses, before changing anything, an unsupported Kubernetes version, a
+downgrade, a skipped stop, a CRD scope change and any incompatible CRD change
+the release does not sanction;
 sanctioned incompatible changes need --accept-incompatible-crds (--yes never
 implies it). Then it applies the CRDs, waits for them to be Established, and
 only then rolls out the operator, keeping the release's values.
@@ -364,6 +365,10 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 			return pendingRefusal(in, unsafe)
 		}
 	}
+	kubeVersion, err := preflightKubernetesVersion(ctx, f, version, in)
+	if err != nil {
+		return err
+	}
 	// A dry run changes nothing, so a read-only identity may still see the plan.
 	if !opts.dryRun {
 		if err := preflightPermissions(ctx, f, env.c, lifecyclePermissions("upgrade", in.Namespace, permissionScope{})); err != nil {
@@ -400,7 +405,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	// images always on top (FR-007, FR-025).
 	vals := mergeValues(mergeValues(in.values, env.userValues), imageValues(version))
 	plan.Values = redactValues(vals)
-	if _, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true}); err != nil {
+	if _, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true, KubeVersion: kubeVersion}); err != nil {
 		return err
 	}
 
@@ -467,7 +472,7 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 	}
 	if _, err := env.rc.Upgrade(ctx, releaseRequest{
 		Name: in.Release, Namespace: in.Namespace, Version: version,
-		Values: mergeValues(env.userValues, imageValues(version)), ReuseValues: true, Timeout: opts.timeout,
+		Values: mergeValues(env.userValues, imageValues(version)), ReuseValues: true, Timeout: opts.timeout, KubeVersion: kubeVersion,
 	}); err != nil {
 		return fmt.Errorf("%w\nThe CRDs are already at v%s's schema; the operator was not upgraded. To recover:\n"+
 			"  inspect: helm history %s -n %s\n"+

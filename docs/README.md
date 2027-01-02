@@ -55,6 +55,9 @@ The architecturally significant decisions are recorded as ADRs:
 - [ADR-0006 — Node metrics through the operator endpoint](adr/0006-node-metrics-through-operator.md)
 - [ADR-0007 — Runtime addon-definition loading](adr/0007-runtime-addon-definition-loading.md)
 - [ADR-0008 — fathomctl lifecycle through the Helm library](adr/0008-fathomctl-lifecycle-via-helm-library.md)
+- [ADR-0009 — Stable v1 with a single served version](adr/0009-stable-v1-single-served-version.md)
+- [ADR-0010 — HealthReport retention](adr/0010-healthreport-retention.md)
+- [ADR-0011 — Kubernetes version support window](adr/0011-supported-kubernetes-versions.md)
 
 ## RFCs
 

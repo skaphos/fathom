@@ -369,8 +369,9 @@ The agent is built for least privilege:
   the node-name annotation immutable on update. Owner-reference-only adoption
   by the operator and a legitimate same-node report refresh remain allowed.
 
-  Requires ServiceAccount-token node info (GA in Kubernetes 1.33) and the
-  `ValidatingAdmissionPolicy` feature (GA 1.30).
+  This relies on the node claim in ServiceAccount tokens and on
+  `ValidatingAdmissionPolicy`. Every Kubernetes version Fathom supports has
+  both on by default.
 - **Hardened and dedicated.** It runs from its own image. Its existing listener
   and port remain for compatibility and `/healthz`; `/metrics` returns 404.
 - **Network-isolated.** The operator creates a NetworkPolicy with each

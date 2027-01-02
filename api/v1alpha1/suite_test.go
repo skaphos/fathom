@@ -12,6 +12,7 @@ import (
 
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -40,6 +41,9 @@ func TestMain(m *testing.M) {
 	// start is fatal: a broken environment, not an absent one.
 	if envTestAssetsAvailable() {
 		testEnv = &envtest.Environment{
+			// USE_EXISTING_CLUSTER applies only while this is nil; these tests
+			// must never run against a real cluster.
+			UseExistingCluster:    ptr.To(false),
 			CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 			ErrorIfCRDPathMissing: true,
 		}
@@ -50,6 +54,8 @@ func TestMain(m *testing.M) {
 		var err error
 		cfg, err = testEnv.Start()
 		if err != nil {
+			// A rejected CRD fails Start after the API server is up.
+			_ = testEnv.Stop()
 			panic("start envtest: " + err.Error())
 		}
 		k8sClient, err = client.New(cfg, client.Options{Scheme: scheme.Scheme})
