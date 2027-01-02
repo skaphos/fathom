@@ -139,8 +139,8 @@ Coming **from 0.7.x**, one step to a narrow selection is enough:
 - Delete the node checks that will be off while 0.7.x still runs.
 - Apply the overlay with the old prefix and namespace. `<p>manager-role` and
   `<p>leader-election-role` are narrowed in place.
-- Delete the Role and RoleBinding `<p>addon-impersonator`, **always**: they allow impersonating all 16
-  reader accounts. Delete the `<p>addon-<name>` objects of every adapter that is off.
+- Delete the Role and RoleBinding `<p>addon-impersonator`, **always**: 0.7.x installed them, and
+  they allow impersonating every reader account that 0.7.x had. Delete the `<p>addon-<name>` objects of every adapter that is off.
 
 Without a selection, `<p>addon-impersonator` is left too. It grants nothing new then, and can be
 deleted once the new manager runs. Proved by T055 and T061.

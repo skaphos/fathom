@@ -126,9 +126,11 @@ var _ = DescribeTable("node-agent teardown through the filtered manager cache",
 		foreignDS.Namespace = namespace.Name
 		Expect(k8sClient.Create(ctx, foreignDS)).To(Succeed())
 
+		// Neither is the check's: the DaemonSet, and the RoleBinding under the
+		// earlier binding name, which names the agent's ServiceAccount.
 		err := revokeNodeAgent(ctx, cachedClient, k8sClient, foreignOwner, roleName)
 		Expect(err).To(MatchError(And(
-			ContainSubstring("rolebinding"),
+			ContainSubstring("RoleBinding"),
 			ContainSubstring("not controlled"),
 			ContainSubstring("DaemonSet"),
 		)))
@@ -310,12 +312,18 @@ func TestEnsureScopedReportRBACRejectsUnexpectedImmutableRoleRef(t *testing.T) {
 	}
 	owner := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "owner", Namespace: "ns", UID: types.UID("owner-uid")}}
 	name := scopedReportAccessName("agent")
+	// The owner's own binding: a roleRef cannot be corrected by an update, so
+	// this stays an error even though the object is not a collision.
+	controller := true
 	binding := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", CreationTimestamp: metav1.Now()},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "foreign"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "ns", CreationTimestamp: metav1.Now(),
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "ConfigMap", Name: owner.Name, UID: owner.UID, Controller: &controller}},
+		},
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "foreign"},
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner, binding).Build()
-	err := ensureScopedReportRBAC(context.Background(), c, scheme, owner, nil, "agent", []string{"report-node-a"})
+	err := ensureScopedReportRBAC(context.Background(), c, c, scheme, owner, nil, "agent", []string{"report-node-a"})
 	if err == nil || !strings.Contains(err.Error(), "immutable roleRef") {
 		t.Fatalf("ensureScopedReportRBAC() error = %v, want immutable roleRef error", err)
 	}
@@ -395,7 +403,7 @@ func TestClearNodeAgentAccessAttemptsBothGrantsWhenUpdatesFail(t *testing.T) {
 	}
 }
 
-func TestClearSharedAgentBindingAccessRefusesForeignBinding(t *testing.T) {
+func TestClearSharedAgentBindingAccessNeverWritesABindingTheOwnerDoesNotControl(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -404,21 +412,24 @@ func TestClearSharedAgentBindingAccessRefusesForeignBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "owner", Namespace: "ns", UID: types.UID("owner-uid")}}
-	binding := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "ns"},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: defaultNodeAgentRoleName},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "victim", Namespace: "ns"}},
-	}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner, binding).Build()
-	if err := clearSharedAgentBindingAccess(context.Background(), c, c, owner, "agent", defaultNodeAgentRoleName); err == nil || !strings.Contains(err.Error(), "not controlled") {
-		t.Fatalf("clearSharedAgentBindingAccess() error = %v, want ownership refusal", err)
-	}
-	got := &rbacv1.RoleBinding{}
-	if err := c.Get(context.Background(), client.ObjectKeyFromObject(binding), got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Subjects) != 1 || got.Subjects[0].Name != "victim" {
-		t.Fatalf("foreign RoleBinding subjects changed: %+v", got.Subjects)
+	for subject, wantCollision := range map[string]bool{"other": false, "agent": true} {
+		binding := &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "ns"},
+			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: defaultNodeAgentRoleName},
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: subject, Namespace: "ns"}},
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner.DeepCopy(), binding).Build()
+		err := clearSharedAgentBindingAccess(context.Background(), c, c, owner, "agent", defaultNodeAgentRoleName)
+		if isNameCollision(err) != wantCollision || (!wantCollision && err != nil) {
+			t.Fatalf("subject %q: clearSharedAgentBindingAccess() error = %v, want a collision = %v", subject, err, wantCollision)
+		}
+		got := &rbacv1.RoleBinding{}
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(binding), got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Subjects) != 1 || got.Subjects[0].Name != subject {
+			t.Fatalf("subject %q: the RoleBinding's subjects changed: %+v", subject, got.Subjects)
+		}
 	}
 }
 

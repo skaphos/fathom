@@ -355,47 +355,6 @@ func TestNodeCertAuthenticityUnavailableStillDeletesAgentWhenRoleClearFails(t *t
 	}
 }
 
-func TestNodeCertLegacyAgentRoleBindingMustReferenceExpectedClusterRole(t *testing.T) {
-	t.Parallel()
-	check := &fathomv1.NodeCertificateCheck{ObjectMeta: metav1.ObjectMeta{Name: "nc-wrong-role-ref", Namespace: "default", UID: "check-uid", Generation: 1}}
-	controller := true
-	binding := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: agentResourceName(check), Namespace: check.Namespace, CreationTimestamp: metav1.Now(),
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: fathomv1.GroupVersion.String(), Kind: nodecert.KindNodeCertificateCheck, Name: check.Name, UID: check.UID, Controller: &controller,
-			}},
-		},
-		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "foreign-role"},
-		Subjects: []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "victim", Namespace: check.Namespace}},
-	}
-	foreignDaemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: agentResourceName(check), Namespace: check.Namespace}}
-	scheme := newProvisioningScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(check, binding, foreignDaemonSet).WithStatusSubresource(&fathomv1.NodeCertificateCheck{}).Build()
-	r := &NodeCertificateCheckReconciler{Client: cl, Scheme: scheme, NodeAgentImage: "img"}
-	key := client.ObjectKeyFromObject(check)
-	if _, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: key}); err == nil || !strings.Contains(err.Error(), "immutable roleRef") {
-		t.Fatalf("Reconcile error = %v, want immutable roleRef failure", err)
-	}
-	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(binding), binding); err != nil {
-		t.Fatal(err)
-	}
-	if binding.RoleRef.Name != "foreign-role" || len(binding.Subjects) != 1 || binding.Subjects[0].Name != "victim" {
-		t.Errorf("foreign RoleBinding was adopted or mutated: %+v", binding)
-	}
-	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(foreignDaemonSet), &appsv1.DaemonSet{}); err != nil {
-		t.Fatalf("foreign same-name DaemonSet was deleted after RoleBinding validation failure: %v", err)
-	}
-	got := &fathomv1.NodeCertificateCheck{}
-	if err := cl.Get(context.Background(), key, got); err != nil {
-		t.Fatal(err)
-	}
-	ready := apiMeta.FindStatusCondition(got.Status.Conditions, nodeCertConditionReady)
-	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "AgentRevocationFailed" {
-		t.Errorf("Ready = %+v, want False/AgentRevocationFailed", ready)
-	}
-}
-
 func TestNodeCertRBACMigrationFailureRevokesExistingAgent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

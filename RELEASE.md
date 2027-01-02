@@ -553,6 +553,47 @@ revocation and agent teardown. If cleanup also fails, the affected check
 reports `Ready=False / AgentRevocationFailed`; resolve migration and cleanup
 errors before removing any legacy RBAC.
 
+## Node-agent name collisions
+
+The operator no longer takes over an object that already has a name a
+node-agent needs. For a `NodeCertificateCheck` named `<check>` those are
+`<check>-node-agent` and `<check>-node-agent-report-access`; for a
+`NodeHealthCheck`, `<check>-node-health-agent` and
+`<check>-node-health-agent-report-access`. Earlier releases updated a
+ServiceAccount, Role, RoleBinding, NetworkPolicy or DaemonSet found under one
+of those names and made the check its owner. Now the operator writes such an
+object only when the check controls it, that is, when it carries a controller
+owner reference to the check. Otherwise the object is left as it is, no agent
+runs, and the check reports `Ready=False / NameCollision` with the object's
+kind and name. Once the object is removed the check recovers within about a
+minute.
+
+Objects from Fathom 0.7.0 are not affected: every one carries a controller
+owner reference to its check, so an upgrade keeps converging them in place.
+
+A RoleBinding under the earlier binding name, which is `<check>-node-agent` or
+`<check>-node-health-agent`, that the check does not control and that names the
+agent's ServiceAccount stops provisioning and is reported as `NameCollision`.
+Delete the RoleBinding, or remove the agent's ServiceAccount from its
+subjects, and the check recovers within about a minute. One that does not name
+the agent's ServiceAccount is left alone.
+
+Before upgrading, look for node-agent objects that no check controls. A check
+deleted with `kubectl delete --cascade=orphan` leaves its objects behind with
+Fathom's labels and no owner:
+
+```bash
+kubectl get serviceaccounts,roles,rolebindings,networkpolicies,daemonsets \
+  --all-namespaces -l fathom.skaphos.io/component \
+  -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[*].name'
+```
+
+A row whose `OWNER` is `<none>` is controlled by no check. Delete it if a check
+of that name should run, or leave it and name the check differently. Other
+objects under one of these names carry no Fathom label and are not listed;
+after the upgrade either kind surfaces as `NameCollision` on the check, which
+names it.
+
 ## Node metrics security migration
 
 This release changes the supported scrape boundary for node detail metrics.
@@ -620,6 +661,33 @@ sub-millisecond duration. For records without it, compare the HealthReport's
 was raised only to fit wall-time figures, keep it.
 The run bound still has to absorb Pod start-up, which `runMillis` now shows
 directly.
+
+## HealthReport size limit
+
+Starting in 1.0.0, a `HealthReport` takes at most 512 KiB, which is about 1,000 to
+1,500 results. Before, the API server refused a report that was too large. Now the
+worst results are stored, and the new optional field `spec.truncation` says how many
+were left out. Reports that fit do not change.
+
+Update the CRDs before the operator. `helm upgrade` does not do that, so Helm users
+must [apply `crds.yaml`](#verify-and-apply-crdsyaml) first. With the old
+`healthreports` CRD the API server drops the new field without an error, and the
+report does not record that results were left out. The operator then logs an error
+and records a `HealthReportCRDOutdated` warning event on the check for each such
+report.
+
+Tools that count or compare `spec.checks` must read `spec.truncation` too.
+
+Condition and event messages are now at most 1,024 bytes long. A longer one is cut and
+ends in `... (shortened)`.
+
+## DNSCheck interval
+
+Before 1.0.0 a `DNSCheck` ignored `spec.interval` and ran back-to-back (#394).
+From 1.0.0 it runs once per interval. Expect far fewer probe Pods and a
+`status.lastRunTime` that advances at the configured cadence. A DNS change is
+now noticed up to one interval later; write a fresh value to the
+`fathom.skaphos.io/run-now` annotation to force a run.
 
 ## Minimum Kubernetes version
 
@@ -765,6 +833,192 @@ kubectl -n fathom-system get deployment fathom-controller-manager \
 No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
+
+## Roles by capability
+
+Release 1.0.0 splits the operator's ClusterRole. Each check kind that needs
+writes, the active probes and each adapter now have their own roles; see
+[Permissions by capability](docs/reference/capabilities.md). What a default
+install may do does not grow, and it loses 18 permissions that nothing uses; see
+[Removed permissions](#removed-permissions).
+
+**If you limited the node-check writes to one namespace, change your overlay
+before you upgrade.** In 0.7.x those writes were in `fathom-manager-role`, and an
+overlay could patch them out there. In 1.0.0 they are in
+`fathom-manager-node-certificate-check` and `fathom-manager-node-health-check`.
+An overlay that only patches `fathom-manager-role` either fails to build or
+**grants the writes in every namespace again**. Use the overlay in
+[Restricted installs](docs/reference/operator-rbac.md#restricted-installs). To
+check the result before you apply it:
+
+```bash
+kubectl kustomize <your-overlay> > rendered.yaml
+yq -N 'select(.kind == "ClusterRole") | .metadata.name as $role | .rules[] |
+  select(.verbs | join(" ") | test("create|update|patch|delete|\*")) |
+  select((.resources // []) | join(" ") |
+    test("(^| )(configmaps|serviceaccounts|daemonsets|roles|rolebindings|networkpolicies|\*)( |$)")) |
+  $role + ": " + (.verbs | join(",")) + " on " + (.resources | join(","))' rendered.yaml
+```
+
+This lists every ClusterRole that grants one of those writes, with
+[yq](https://github.com/mikefarah/yq) version 4. It must print nothing. Without the
+overlay it prints the two node-check roles.
+
+Also expect this:
+
+- `config/rbac/addons/` is now `config/rbac/capabilities/`. An overlay that builds
+  `config/rbac` or `config/default` still gets everything; one that names files
+  below `addons/` has to change.
+- While the roles are replaced, the running 0.7.x manager can log `Forbidden`
+  errors for a few seconds, and a check that runs in that moment can report an
+  error. Later runs recover without any action.
+- With Helm, `leaderElect=false` no longer takes away the operator's `delete` on
+  ConfigMaps in its own namespace. The node checks need it on clusters that
+  enforce owner-reference permissions, so it is now in their Roles.
+- `fathomctl upgrade` and `helm upgrade` delete the objects that 1.0.0 no longer
+  has. `fathomctl upgrade` first checks that you may delete them; see
+  [Permissions](docs/reference/fathomctl.md#permissions).
+- `kubectl apply` deletes nothing, so the Role and RoleBinding
+  `fathom-addon-impersonator` stay behind. One Role per adapter,
+  `fathom-addon-impersonator-<adapter>`, replaces them. Once the new manager runs,
+  delete the old ones:
+
+  ```bash
+  kubectl -n fathom-system rollout status deployment/fathom-controller-manager
+  kubectl -n fathom-system delete rolebinding,role fathom-addon-impersonator
+  ```
+
+### Removed permissions
+
+Until 0.7.x the operator held these in every namespace. 1.0.0 removes them, because
+no request by the operator needs them:
+
+| Resource | Verbs removed | What the operator uses |
+| --- | --- | --- |
+| `events` in the core group | `create`, `patch` | `events` in `events.k8s.io`, which it keeps. Leader election records core events next to its Lease, and its own Role still allows that in the operator namespace |
+| `addonchecks/status` | `get`, `patch` | `update` |
+| `addondefinitionbindings/status` | `get`, `patch` | `update` |
+| `addondefinitions/status` | `get`, `patch` | `update` |
+| `clusterhealths/status` | `get`, `patch` | `update` |
+| `dnschecks/status` | `get`, `patch` | `update` |
+| `healthchecks/status` | `get`, `patch` | `update` |
+| `nodecertificatechecks/status` | `get`, `patch` | `update` |
+| `nodehealthchecks/status` | `get`, `patch` | `update` |
+
+Only the operator's own ServiceAccount is affected. If you gave that account other
+work, or if we missed a use, the API server refuses the request and the operator
+log names it. For a status:
+
+```text
+addonchecks.fathom.skaphos.io "my-check" is forbidden: User "system:serviceaccount:fathom-system:fathom-controller-manager" cannot patch resource "addonchecks/status" in API group "fathom.skaphos.io" in the namespace "my-namespace"
+```
+
+For an event, the log line starts with `Server rejected event` and the error says
+`cannot create resource "events" in API group ""`. A lost event changes no check
+result.
+
+To look for either:
+
+```bash
+kubectl -n fathom-system logs deployment/fathom-controller-manager | grep -i "is forbidden"
+```
+
+Please report what you find as an issue. Until it is fixed, this role restores all
+18. Keep only the lines you need:
+
+<!-- removed-permissions:restore:begin -->
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-restored-permissions
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [fathom.skaphos.io]
+    resources:
+      - addonchecks/status
+      - addondefinitionbindings/status
+      - addondefinitions/status
+      - clusterhealths/status
+      - dnschecks/status
+      - healthchecks/status
+      - nodecertificatechecks/status
+      - nodehealthchecks/status
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-restored-permissions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-restored-permissions
+subjects:
+  - kind: ServiceAccount
+    name: fathom-controller-manager
+    namespace: fathom-system
+```
+
+<!-- removed-permissions:restore:end -->
+
+With kustomize, add the file to the `resources` of your overlay. The Helm chart has
+no value for extra roles: set `name` and `namespace` in `subjects` to the
+ServiceAccount of your release, for example `fathom-fathom-operator`, and apply the
+file with `kubectl apply -f`.
+
+## Add-on result changes in 1.0.0
+
+Release 1.0.0 corrects several built-in results compared with 0.7.0 (#439).
+Review alerts that match one exact result before upgrading.
+
+**cert-manager, `Error` to `Fail`:**
+
+- With `webhookProbe: "true"`, when the API server cannot call cert-manager's
+  webhook, when that webhook rejects the probe, or when the cert-manager CRDs or
+  the install namespace are missing.
+- `issuer_health` and `certificate_health`, when the cert-manager CRDs are
+  missing.
+
+A probe that could not run, for example because RBAC or another webhook refused
+it, stays `Error`. No setting restores the old result; without `webhookProbe`, the
+dry run does not happen at all.
+
+- The shipped alert matches `Fail|Error`, so it still fires. The `result` label
+  changes and is part of the alert's identity, so a pending or firing alert
+  resolves and starts a new 10-minute wait. An alert on `Error` alone stops
+  firing for these cases, and one on `Fail` alone starts.
+- `Error` always decides its family's result, but `Fail` counts toward
+  `failRatio`. With `failRatio` set on `system_health`, a broken webhook is now
+  one failed check among many and can stay under the ratio, so the family may
+  report `Warn` or `Pass`. Remove `failRatio` from that family, or lower it, if a
+  broken webhook must fail it.
+
+**Other add-ons, `Error` to `Fail` or `Skipped`:** when an add-on's CRD is
+deleted while the operator runs, the check now reports the API as not installed:
+`Fail` for a required add-on, `Skipped` for an optional one. For an optional
+add-on (KEDA, VPA, or a runtime definition marked optional), the check can then be
+green; watch `status.absent` if the add-on must be present. No setting restores
+the `Error`.
+
+**KEDA, `Warn` to `Pass`:** a `ScaledObject` whose `Paused` condition is
+`Unknown` now passes. KEDA up to 2.17 reports that on every object that was never
+paused. `Paused=True` is still a `Warn`. No setting restores the old `Warn`.
+
+**Istio, `Fail` to `Pass`:** a revisioned control plane passes once
+`deploymentName`, `injectorWebhookName`, and `validatorWebhookName` are all
+overridden. The new `webhookServiceName` threshold covers installs that name the
+Service differently from the Deployment. Setting it to `istiod` restores the old
+result.
+
+**Istio, `Pass` to `Fail` in one case:** a default `istiod` with a revision tag,
+checked with `deploymentName: istiod-<rev>` and the tag's webhook name, used to
+pass. It now fails, because the check mixes two control planes. The same goes for
+any install that renames the Deployment and a webhook but keeps the Service
+`istiod`. Setting `webhookServiceName: istiod` restores `Pass`.
 
 ## fathomctl uninstall --export no longer overwrites
 
@@ -951,14 +1205,17 @@ default it renders:
 - A `controller-manager-metrics-service` exposing `:8443` (HTTPS).
 - The Deployment with `--metrics-bind-address=:8443` injected by
   `manager_metrics_patch.yaml`.
-- Per-addon least-privilege RBAC (`config/rbac/addons/`): one ServiceAccount +
-  read-only ClusterRole + binding per built-in adapter, plus a namespaced
-  `impersonate` Role for the operator. These are **generated** from the adapters
+- One set of roles per capability (`config/rbac/capabilities/`): a ClusterRole
+  for each check kind the operator runs itself and, per built-in adapter, a
+  ServiceAccount + read-only ClusterRole + binding and a namespaced
+  `impersonate` Role for the operator. What active probes need is in roles of
+  their own. These are **generated** from the adapters
   (`task gen:addon-rbac`, gated by `verify-generated`); the operator impersonates
   each addon ServiceAccount at run time so it reads under least privilege rather
   than an aggregate role. This changes adapter reads from cached to live
   (per-check) API calls — impersonation cannot use the manager cache. The full
-  matrix is `docs/reference/rbac.md`.
+  matrix is `docs/reference/rbac.md`, and `docs/reference/capabilities.md` lists
+  every role by capability.
 
 The operator-side default probe image is `ghcr.io/skaphos/fathom-probe:vX.Y.Z`
 (same `vX.Y.Z` as the operator) and is launched on-demand by probe-using

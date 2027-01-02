@@ -437,10 +437,7 @@ type conditionSpec struct {
 }
 
 func (c conditionSpec) condition(generation int64) fathomv1alpha1.DefinitionStatusCondition {
-	message := c.Message
-	if len(message) > definitions.MaxStringBytes {
-		message = message[:definitions.MaxStringBytes]
-	}
+	message := shortenText(c.Message, definitions.MaxStringBytes)
 	reason := c.Reason
 	if len(reason) > definitions.MaxConditionReasonBytes {
 		reason = reason[:definitions.MaxConditionReasonBytes]
@@ -508,7 +505,7 @@ type AddonDefinitionBindingReconciler struct {
 // here. The authority check reads definitions and reader ServiceAccounts, and
 // both are watched.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 

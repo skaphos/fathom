@@ -1,0 +1,106 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: velero
+    fathom.skaphos.io/capability: addon-velero
+  name: addon-velero
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: velero
+    fathom.skaphos.io/capability: addon-velero
+  name: addon-velero
+rules:
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - list
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
+- apiGroups:
+  - velero.io
+  resources:
+  - backupstoragelocations
+  - schedules
+  - backups
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: velero
+    fathom.skaphos.io/capability: addon-velero
+  name: addon-velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: addon-velero
+subjects:
+- kind: ServiceAccount
+  name: addon-velero
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: velero
+    fathom.skaphos.io/capability: addon-velero
+  name: addon-impersonator-velero
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - addon-velero
+  resources:
+  - serviceaccounts
+  verbs:
+  - impersonate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: velero
+    fathom.skaphos.io/capability: addon-velero
+  name: addon-impersonator-velero
+  namespace: system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: addon-impersonator-velero
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

@@ -122,11 +122,13 @@ Full documentation lives in [`docs/`](docs/README.md).
   meaning of status fields and condition reasons.
 - [Configuration reference](docs/reference/configuration.md) — every flag, env
   var, and config-file key.
+- [Permissions by capability](docs/reference/capabilities.md) — every role a
+  default install has, and what it grants.
 - [RBAC reference](docs/reference/rbac.md) — generated least-privilege adapter
   permission matrix.
 - [Operator RBAC](docs/reference/operator-rbac.md) — per-rule justification of
-  the operator's own ClusterRole, the namespace-scoping analysis, and the
-  trust boundary.
+  the operator's own roles, the namespace-scoping analysis, and the trust
+  boundary.
 - [Network policies](docs/reference/network-policies.md) — operator, node-agent,
   and probe-pod NetworkPolicy posture, and the `metrics: enabled` label
   contract.
@@ -169,15 +171,16 @@ overrides. Metrics are served over HTTPS on `:8443`
 using controller-runtime's built-in authn/authz filter; see
 `deploy/helm/fathom-operator/values.yaml` for the full value reference.
 
-The chart sources its CRDs and the manager ClusterRole rules from `config/`
-(kustomize stays the source of truth). Regenerate the derived bits with
+The chart's CRDs come from `config/` (kustomize stays the source of truth), and
+its roles from the same source as the ones there: the operator's RBAC markers and
+the adapters' declared rules. Regenerate the derived bits with
 `go -C tools tool task helm:sync`.
 
 Each addon adapter runs under its **own least-privilege ServiceAccount**: the
 operator holds no addon read permissions and instead impersonates a per-addon
 ServiceAccount for each check, so an adapter reads exactly what it declares. The
-per-addon ServiceAccounts, read-only ClusterRoles, and the operator's scoped
-`impersonate` Role are generated from the adapters (`task gen:addon-rbac`); the
+per-addon ServiceAccounts, their ClusterRoles, and the operator's `impersonate`
+Roles, one per adapter, are generated from the adapters (`task gen:addon-rbac`); the
 full permission matrix is [`docs/reference/rbac.md`](docs/reference/rbac.md).
 
 ## Spec validation

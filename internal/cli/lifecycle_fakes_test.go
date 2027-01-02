@@ -21,6 +21,7 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/meta/testrestmapper"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -181,16 +182,26 @@ func (r *fakeReleaseClient) Upgrade(ctx context.Context, req releaseRequest) (*h
 	if !ok {
 		return nil, errors.New("release not found")
 	}
+	from := rel.upgradesFrom()
 	cfg := req.Values
 	if req.ReuseValues {
-		cfg = mergeValues(rel.Config, req.Values)
+		cfg = mergeValues(from.Config, req.Values)
+	}
+	manifest, err := r.Render(ctx, releaseRequest{Name: req.Name, Namespace: req.Namespace, Version: req.Version, Values: cfg, Upgrade: true})
+	if err != nil {
+		return nil, err
 	}
 	rel.Revision++
+	rel.Manifest = manifest
 	if r.upgradeErr != nil {
+		if rel.Status == releaseDeployed {
+			from.Deployed = nil
+			rel.Deployed = &from
+		}
 		rel.Status, rel.ChartVersion, rel.AppVersion = releaseFailed, req.Version, req.Version
 		return nil, r.upgradeErr
 	}
-	rel.Status = releaseDeployed
+	rel.Status, rel.Deployed = releaseDeployed, nil
 	rel.ChartVersion, rel.AppVersion, rel.Config = req.Version, req.Version, cfg
 	return rel, r.writeManager(ctx, rel, r.operatorReady)
 }
@@ -361,6 +372,7 @@ func newLifecycleEnv(t *testing.T, objs ...client.Object) *lifecycleEnv {
 	}
 	env.c = fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).
 		WithStatusSubresource(&fathomv1.HealthCheck{}).
+		WithRESTMapper(testrestmapper.TestOnlyStaticRESTMapper(scheme)).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if gvk, err := apiutil.GVKForObject(obj, c.Scheme()); err == nil && env.getNoMatch[gvk.Version+"/"+gvk.Kind] {

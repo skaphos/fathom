@@ -1,0 +1,6 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- rbac.yaml

@@ -55,6 +55,8 @@ vars:
   # (x-release-please-version) and enforced by scripts/check-version-lockstep.sh
   # alongside internal/app/options.go DefaultNodeAgentImage.
   E2E_NODE_AGENT_IMG: '{{.E2E_NODE_AGENT_IMG | default "ghcr.io/skaphos/fathom-node-agent:v0.7.0"}}' # x-release-please-version
+  # controller-gen's operator roles, before they are split by capability.
+  RBAC_MARKERS_DIR: bin/rbac
   HELM_CHART_DIR: '{{.HELM_CHART_DIR | default "deploy/helm/fathom-operator"}}'
   # The lifecycle e2e shard (E2E_ADDONS=lifecycle) installs Fathom with
   # fathomctl itself, which deploys ghcr.io/skaphos/<image>:v<its version>.
@@ -87,7 +89,11 @@ tasks:
   manifests:
     desc: Generate CRDs, RBAC, and webhook manifests via controller-gen
     cmds:
-      - '{{.CONTROLLER_GEN}} rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases'
+      # The markers name one role per capability, and controller-gen writes them all
+      # into one file. The second command splits it: the core stays in
+      # config/rbac/role.yaml, and the rest goes to config/rbac/capabilities/.
+      - '{{.CONTROLLER_GEN}} rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases output:rbac:dir={{.RBAC_MARKERS_DIR}}'
+      - go run ./internal/adapter/rbacgen/operatorrbac/cmd {{.RBAC_MARKERS_DIR}}/role.yaml
 
   generate:
     desc: Generate DeepCopy implementations via controller-gen
@@ -95,9 +101,10 @@ tasks:
       - '{{.CONTROLLER_GEN}} object:headerFile="hack/boilerplate.go.txt" paths="./..."'
 
   gen:addon-rbac:
-    desc: Generate per-addon RBAC (config/rbac/addons/), the operator impersonate Role, the Helm data file, and the RBAC docs matrix from the adapters' declared RBAC (SKA-58)
+    desc: Generate the adapters' roles (config/rbac/capabilities/), the chart's RBAC data file, and the RBAC reference pages from the adapters' declared RBAC and the operator's markers (SKA-58)
     cmds:
-      - go run ./internal/adapter/rbacgen/cmd
+      - task: manifests
+      - go run ./internal/adapter/rbacgen/cmd {{.RBAC_MARKERS_DIR}}/role.yaml
 
   gen:runtime-definitions:
     desc: Generate the runtime definition inventory and all-nine-kind samples
@@ -114,7 +121,7 @@ tasks:
       - task: helm:sync
       - task: docs:api-ref
       - |
-        paths="api/ config/ pkg/addondefinition/inventory_generated.go {{.HELM_CHART_DIR}}/crds/ {{.HELM_CHART_DIR}}/files/manager-rules.yaml {{.HELM_CHART_DIR}}/files/addon-rbac.yaml docs/reference/api.md docs/reference/rbac.md"
+        paths="api/ config/ pkg/addondefinition/inventory_generated.go {{.HELM_CHART_DIR}}/crds/ {{.HELM_CHART_DIR}}/files/capability-rbac.yaml docs/reference/api.md docs/reference/rbac.md docs/reference/capabilities.md"
         untracked_generated="$(git ls-files --others --exclude-standard -- $paths)"
         if ! git diff --exit-code -- $paths || [ -n "$untracked_generated" ]; then
           if [ -n "$untracked_generated" ]; then
@@ -149,22 +156,13 @@ tasks:
   # --- Helm chart (derived from config/; kustomize stays source of truth) ---
 
   helm:sync:
-    desc: Regenerate the chart's derived CRDs, manager RBAC rules and sample alert rules from config/
+    desc: Regenerate the chart's derived CRDs, RBAC data file and sample alert rules
     cmds:
       # CRDs: Helm-native crds/ dir is installed as-is (never upgraded by Helm).
-      - task: manifests
+      # files/capability-rbac.yaml, and the manifests it follows from.
+      - task: gen:addon-rbac
       - rm -f {{.HELM_CHART_DIR}}/crds/*.yaml
       - cp config/crd/bases/*.yaml {{.HELM_CHART_DIR}}/crds/
-      # Manager RBAC rules: extract just the `rules:` list (no metadata) so the
-      # clusterrole template can embed it via .Files.Get. No yq dependency —
-      # print the lines after `rules:` up to the next top-level key. List items
-      # start with `-`, so they are never mistaken for a key. Deterministic
-      # everywhere (incl. CI): role.yaml is itself controller-gen output.
-      - |
-        set -euo pipefail
-        out="{{.HELM_CHART_DIR}}/files/manager-rules.yaml"
-        mkdir -p "$(dirname "$out")"
-        awk 'f && /^[A-Za-z]/ {f=0} /^rules:/ {f=1; next} f' config/rbac/role.yaml > "$out"
       # Sample alert rules: the chart's opt-in PrometheusRule embeds the
       # kustomize sample's rule groups verbatim (de-indented to a top-level
       # list) so the two install paths can never drift (skaphos/fathom#276).

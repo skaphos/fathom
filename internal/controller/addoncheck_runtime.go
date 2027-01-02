@@ -16,12 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -238,6 +236,11 @@ type RuntimeFence struct {
 	// run, so two runs of the same generation under different policies are not
 	// interchangeable evidence.
 	CheckPolicy string
+	// RunTrigger is the run-now token that was due when the run started, empty
+	// when none was. It is captured here because the run answers only requests
+	// made before it began; one written later stays due. Like Provenance it is
+	// outside the supersession comparison.
+	RunTrigger string
 	// Epoch is the leadership epoch observed when the run was admitted.
 	Epoch *fathomv1.DefinitionLeaderEpoch
 }
@@ -542,6 +545,11 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		}
 	}
 
+	runTrigger, due := runTriggerDue(fenced.Annotations, fenced.Status.LastRunTrigger)
+	if !due {
+		runTrigger = ""
+	}
+
 	return RuntimeFence{
 		DefinitionUID:         authority.Definition.UID,
 		DefinitionGeneration:  authority.Definition.Generation,
@@ -553,6 +561,7 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		CheckUID:              fenced.UID,
 		CheckGeneration:       fenced.Generation,
 		CheckPolicy:           addonCheckPolicyFingerprint(&fenced),
+		RunTrigger:            runTrigger,
 		Epoch:                 epoch,
 	}, &fenced, evaluator, nil
 }
@@ -879,18 +888,24 @@ func (r *AddonCheckRuntimeRunner) publish(
 	published.Status.LastRunTime = &metav1.Time{Time: now}
 	published.Status.LastResult = string(aggregate)
 	published.Status.LatestAttemptAt = &metav1.Time{Time: now}
+	// Recorded in the verdict's own write, so a matching lastRunTrigger means
+	// that run finished. The value comes from the pre-run fence, not from
+	// fenced, which may already carry a newer request this run did not answer.
+	if fence.RunTrigger != "" {
+		published.Status.LastRunTrigger = fence.RunTrigger
+	}
 
 	if verdict, ok := addonCheckCompletedVerdict(aggregate); ok {
 		published.Status.LatestAttemptOutcome = fathomv1.AddonCheckAttemptCompleted
 		published.Status.LatestAttemptReason = reasonRunCompleted
-		published.Status.LatestAttemptMessage = boundedText(message, addonCheckStatusTextLimit)
+		published.Status.LatestAttemptMessage = shortenText(message, addonCheckStatusTextLimit)
 		// A completed run REPLACES current evidence, and its observedAt is its
 		// own — including the all-Skipped case, whose "observedAt/revision/
 		// context advances after successful publication fences".
 		published.Status.LastSuccessfulEvaluation = &fathomv1.AddonCheckEvidence{
 			Verdict:    verdict,
 			Coverage:   coverage,
-			Message:    boundedText(coverageMessage, addonCheckStatusTextLimit),
+			Message:    shortenText(coverageMessage, addonCheckStatusTextLimit),
 			ObservedAt: metav1.Time{Time: now},
 			Revision:   addonCheckEvidenceRevision(fence),
 			Authority:  addonCheckEvidenceAuthority(fence),
@@ -912,7 +927,7 @@ func (r *AddonCheckRuntimeRunner) publish(
 		// it is pinned directly by TestCompletedEvidenceFoldAndNarrowing.
 		published.Status.LatestAttemptOutcome = fathomv1.AddonCheckAttemptError
 		published.Status.LatestAttemptReason = reasonIncompleteEvaluation
-		published.Status.LatestAttemptMessage = boundedText(fmt.Sprintf(
+		published.Status.LatestAttemptMessage = shortenText(fmt.Sprintf(
 			"the run completed but aggregated to %s, which is not completed evidence; the previous observation is preserved",
 			aggregate), addonCheckStatusTextLimit)
 		setAddonCheckFreshness(published, reasonIncompleteEvaluation, now)
@@ -921,14 +936,14 @@ func (r *AddonCheckRuntimeRunner) publish(
 	// Ready=True means this run executed to completion with eligible inputs. It
 	// is not a verdict: contracts/runtime.md, "Ready denotes executable/
 	// completed, freshness denotes recency, and neither means Pass."
-	apiMeta.SetStatusCondition(&published.Status.Conditions, metav1.Condition{
+	setCondition(&published.Status.Conditions, metav1.Condition{
 		Type:   addonCheckConditionReady,
 		Status: metav1.ConditionTrue,
 		// The fenced generation, not the live object's: the condition describes
 		// the revision this run was actually attributed to.
 		ObservedGeneration: fence.CheckGeneration,
 		Reason:             reasonRunCompleted,
-		Message:            boundedText(message, addonCheckStatusTextLimit),
+		Message:            shortenText(message, addonCheckStatusTextLimit),
 	})
 	setAddonCheckAccepted(published, nil)
 	if equality.Semantic.DeepEqual(fenced.Status, published.Status) {
@@ -960,6 +975,10 @@ func (r *AddonCheckRuntimeRunner) publish(
 // observedAt, revision and context are never read, let alone written, from
 // here — "Attempt Error still preserves previous completed evidence", and
 // "Failed attempts cannot renew the observation timestamp."
+//
+// LastRunTrigger is left alone for the same reason. LastResult still holds the
+// previous verdict, so consuming a request here would pass that off as its
+// answer. The request stays due and the pool's retry serves it.
 //
 // The compare-and-swap base is the object the caller handed in. A status write
 // that loses the swap is dropped rather than retried: something newer has
@@ -997,18 +1016,18 @@ func (r *AddonCheckRuntimeRunner) record(
 	recorded.Status.LatestAttemptAt = &metav1.Time{Time: now}
 	recorded.Status.LatestAttemptOutcome = fathomv1.AddonCheckAttemptError
 	recorded.Status.LatestAttemptReason = boundedText(attempt.Reason, addonCheckStatusReasonLimit)
-	recorded.Status.LatestAttemptMessage = boundedText(attempt.Message, addonCheckStatusTextLimit)
+	recorded.Status.LatestAttemptMessage = shortenText(attempt.Message, addonCheckStatusTextLimit)
 	setAddonCheckFreshness(recorded, attempt.Reason, now)
 	if attempt.policyValidated {
 		setAddonCheckAccepted(recorded, attempt.policyErrs)
 	}
-	apiMeta.SetStatusCondition(&recorded.Status.Conditions, metav1.Condition{
+	setCondition(&recorded.Status.Conditions, metav1.Condition{
 		Type:   addonCheckConditionReady,
 		Status: metav1.ConditionFalse,
 		// The live generation: no fence attributed this attempt to an older one.
 		ObservedGeneration: check.Generation,
 		Reason:             boundedText(attempt.Reason, addonCheckStatusReasonLimit),
-		Message:            boundedText(attempt.Message, addonCheckStatusTextLimit),
+		Message:            shortenText(attempt.Message, addonCheckStatusTextLimit),
 	})
 	if equality.Semantic.DeepEqual(check.Status, recorded.Status) {
 		return nil
@@ -1176,7 +1195,7 @@ func addonCheckEvidenceEligibility(reason string) fathomv1.AddonCheckEvidenceFre
 func setAddonCheckFreshness(check *fathomv1.AddonCheck, reason string, now time.Time) {
 	freshness, explanation := addonCheckFreshness(check, reason, now)
 	check.Status.EvidenceFreshness = freshness
-	check.Status.EvidenceFreshnessReason = boundedText(explanation, addonCheckStatusTextLimit)
+	check.Status.EvidenceFreshnessReason = shortenText(explanation, addonCheckStatusTextLimit)
 }
 
 // addonCheckFreshness answers two independent questions in one value, in the
@@ -1214,25 +1233,16 @@ func addonCheckFreshness(check *fathomv1.AddonCheck, reason string, now time.Tim
 	return fathomv1.AddonCheckEvidenceCurrent, ""
 }
 
-// boundedText bounds a status string to a schema limit in BOTH units the
-// contract names: "Strings ≤1,024 UTF-8 bytes and 1,024 code points" and
-// "String character bounds do not replace UTF-8 byte bounds."
+// boundedText bounds a reason or an identifier to a schema limit in BOTH units the
+// contract names: "Strings ≤1,024 UTF-8 bytes and 1,024 code points" and "String
+// character bounds do not replace UTF-8 byte bounds." Messages use shortenText,
+// which marks the cut; a marker would make these values invalid.
 //
 // Cutting at a rune boundary at or before the byte limit satisfies both at
 // once, because a code point is at least one byte — and it is the only cut that
 // leaves valid UTF-8, which the API server requires.
 func boundedText(text string, limit int) string {
-	if limit <= 0 {
-		return ""
-	}
-	if len(text) <= limit {
-		return text
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-	return text[:cut]
+	return cutText(text, limit, "")
 }
 
 // now is the runner's clock.

@@ -1,0 +1,98 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: metrics-server
+    fathom.skaphos.io/capability: addon-metrics-server
+  name: addon-metrics-server
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: metrics-server
+    fathom.skaphos.io/capability: addon-metrics-server
+  name: addon-metrics-server
+rules:
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - list
+- apiGroups:
+  - apiregistration.k8s.io
+  resources:
+  - apiservices
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: metrics-server
+    fathom.skaphos.io/capability: addon-metrics-server
+  name: addon-metrics-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: addon-metrics-server
+subjects:
+- kind: ServiceAccount
+  name: addon-metrics-server
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: metrics-server
+    fathom.skaphos.io/capability: addon-metrics-server
+  name: addon-impersonator-metrics-server
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - addon-metrics-server
+  resources:
+  - serviceaccounts
+  verbs:
+  - impersonate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: metrics-server
+    fathom.skaphos.io/capability: addon-metrics-server
+  name: addon-impersonator-metrics-server
+  namespace: system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: addon-impersonator-metrics-server
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

@@ -43,7 +43,12 @@ const (
 // `list` returns full Pod objects — spec and status, not just metadata — so
 // this grant does expose pod contents cluster-wide; the sweeper itself reads
 // only labels, phase, and timestamps, and never logs pod contents.
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list;delete
+//
+// It cleans up after DNSCheck and after the adapters that launch probe pods, so
+// each of the two capabilities declares it. The generator writes the second one
+// out per adapter.
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list;delete,roleName=manager-dns-check
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list;delete,roleName=manager-active-probes
 
 // Sweeper reaps orphaned probe pods. Launcher.Run deletes its pod via an
 // in-process defer, so a probe pod orphans whenever the operator dies between

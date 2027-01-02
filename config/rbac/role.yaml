@@ -1,4 +1,5 @@
----
+# Generated from the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task manifests`.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -7,60 +8,24 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - configmaps
+  - namespaces
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
   - serviceaccounts
   verbs:
-  - create
   - get
   - list
-  - update
   - watch
 - apiGroups:
-  - ""
-  resources:
-  - namespaces
-  - nodes
-  verbs:
-  - get
-- apiGroups:
-  - ""
-  resources:
-  - pods
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-- apiGroups:
-  - ""
   - events.k8s.io
   resources:
   - events
   verbs:
   - create
   - patch
-- apiGroups:
-  - admissionregistration.k8s.io
-  resources:
-  - validatingadmissionpolicies
-  - validatingadmissionpolicybindings
-  verbs:
-  - create
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - apps
-  resources:
-  - daemonsets
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch
 - apiGroups:
   - fathom.skaphos.io
   resources:
@@ -88,16 +53,6 @@ rules:
   - nodecertificatechecks/status
   - nodehealthchecks/status
   verbs:
-  - get
-  - patch
-  - update
-- apiGroups:
-  - fathom.skaphos.io
-  resources:
-  - dnschecks/finalizers
-  - nodecertificatechecks/finalizers
-  - nodehealthchecks/finalizers
-  verbs:
   - update
 - apiGroups:
   - fathom.skaphos.io
@@ -109,25 +64,4 @@ rules:
   - get
   - list
   - patch
-  - watch
-- apiGroups:
-  - networking.k8s.io
-  resources:
-  - networkpolicies
-  verbs:
-  - create
-  - get
-  - list
-  - update
-  - watch
-- apiGroups:
-  - rbac.authorization.k8s.io
-  resources:
-  - rolebindings
-  - roles
-  verbs:
-  - create
-  - get
-  - list
-  - update
   - watch

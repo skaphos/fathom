@@ -53,9 +53,10 @@ func appendEntry(entries []webhookEntry, name string, cc admissionv1.WebhookClie
 //     certificate against its system trust roots.
 //   - When ExpectedService is set, an entry whose clientConfig does not
 //     reference the expected backing service (including URL-based
-//     clientConfigs) -> Fail. The expected namespace follows the family's
-//     resolved namespace (first policy namespace, else ServiceNamespace) —
-//     the backing service lives wherever the addon was installed.
+//     clientConfigs) -> Fail. Policy can rename the service (see
+//     expectedService). The expected namespace follows the family's resolved
+//     namespace (first policy namespace, else ServiceNamespace) — the backing
+//     service lives wherever the addon was installed.
 //
 // Whether the backing service's endpoints are ready is not checked by
 // default: the serving workload is usually the same one a WorkloadCheck in the
@@ -69,6 +70,7 @@ func (wc WebhookCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	if wc.NameThresholdKey != "" {
 		name = stringThreshold(ec.Policy, wc.NameThresholdKey, wc.Name)
 	}
+	wc.ExpectedService = wc.expectedService(ec.Policy, name) // wc is this call's copy
 	ref := adapter.TargetRef{APIVersion: "admissionregistration.k8s.io/v1", Kind: wc.Kind, Name: name}
 
 	var entries []webhookEntry
@@ -129,7 +131,7 @@ func (wc WebhookCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	}
 	if len(misdirected) > 0 {
 		details["misdirectedWebhooks"] = strings.Join(misdirected, ",")
-		problems = append(problems, fmt.Sprintf("%d of %d webhooks do not target the expected backing service", len(misdirected), len(entries)))
+		problems = append(problems, fmt.Sprintf("%d of %d webhooks do not target the expected backing service %s%s", len(misdirected), len(entries), details["expectedService"], wc.overrideHint()))
 	}
 	wiring := result(ec.Family, ref, adapter.OutcomePass, "webhook configuration is wired", details, started)
 	if len(problems) > 0 {
@@ -142,6 +144,35 @@ func (wc WebhookCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 		checks = append(checks, wc.endpointsResult(ec, expectedNS))
 	}
 	return checks, nil
+}
+
+// expectedService resolves the backing service name for the configuration called
+// name: an explicit override first, then the workload's override when policy
+// renamed this configuration as well, else ExpectedService.
+func (wc WebhookCheck) expectedService(policy adapter.FamilyPolicy, name string) string {
+	expected := wc.ExpectedService
+	if wc.WorkloadNameThresholdKey != "" && name != wc.Name {
+		expected = stringThreshold(policy, wc.WorkloadNameThresholdKey, expected)
+	}
+	if wc.ExpectedServiceThresholdKey != "" {
+		expected = stringThreshold(policy, wc.ExpectedServiceThresholdKey, expected)
+	}
+	return expected
+}
+
+// overrideHint names the thresholds that decide which configuration is read and
+// which service it must target, for the misdirected-webhook summary.
+func (wc WebhookCheck) overrideHint() string {
+	if wc.ExpectedServiceThresholdKey == "" {
+		return ""
+	}
+	var keys []string
+	for _, key := range []string{wc.NameThresholdKey, wc.WorkloadNameThresholdKey, wc.ExpectedServiceThresholdKey} {
+		if key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return " (for a renamed install, check the thresholds " + strings.Join(keys, ", ") + ")"
 }
 
 // endpointsResult scores whether the expected backing service has at least one

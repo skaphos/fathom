@@ -1,3 +1,6 @@
+# This is the core: what Fathom needs whatever else is turned on. The roles of each
+# capability are in capabilities/, and config/default adds the ones that are on by
+# default.
 resources:
 # All RBAC will be applied under this service account in
 # the deployment namespace. You may comment out this resource
@@ -9,9 +12,6 @@ resources:
 - role_binding.yaml
 - leader_election_role.yaml
 - leader_election_role_binding.yaml
-# Per-addon least-privilege RBAC + the operator's scoped impersonate Role,
-# generated from the adapters' declared RBAC by `task gen:addon-rbac` (SKA-58).
-- addons
 # The following RBAC configurations are used to protect
 # the metrics endpoint with authn/authz. These configurations
 # ensure that only authorized users and service accounts
@@ -45,4 +45,7 @@ resources:
 # used by the operator; documented in docs/reference/fathomctl.md.
 - fathomctl_viewer_role.yaml
 - fathomctl_runner_role.yaml
+# The roles of every capability that is on by default. They are part of this
+# directory, so that an overlay that builds on it alone is complete.
+- capabilities
 

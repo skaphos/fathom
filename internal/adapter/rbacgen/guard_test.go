@@ -6,6 +6,8 @@ SPDX-License-Identifier: MIT
 package rbacgen_test
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +16,9 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/skaphos/fathom/internal/adapter/rbacgen"
+	"github.com/skaphos/fathom/internal/adapter/rbacgen/operatorrbac"
 	"github.com/skaphos/fathom/internal/app"
+	"github.com/skaphos/fathom/internal/capability"
 	"github.com/skaphos/fathom/pkg/adapter"
 )
 
@@ -57,6 +61,29 @@ func TestModelGrantsAreJustified(t *testing.T) {
 	}
 }
 
+// TestModelWritesNeedActiveProbes: without active probes a built-in reader account
+// must hold no write verb, so every write is tagged with that capability.
+func TestModelWritesNeedActiveProbes(t *testing.T) {
+	if v := rbacgen.UntaggedWrites(rbacgen.Collect(app.BuiltInAdapters())); len(v) > 0 {
+		t.Errorf("writes that turning active probes off would leave behind:\n%s", strings.Join(v, "\n"))
+	}
+	write := adapter.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "create"}}
+	tagged := write
+	tagged.Capability = adapter.CapabilityActiveProbes
+	got := rbacgen.UntaggedWrites([]rbacgen.AddonRBAC{addon("rogue", write), addon("ok", tagged, readPods)})
+	if len(got) != 1 || !strings.Contains(got[0], "rogue") {
+		t.Errorf("UntaggedWrites = %v, want the one write of rogue", got)
+	}
+}
+
+// TestCapabilityNamesAgree ties the tag in the adapter contract, which cannot
+// import internal/capability, to the capability it names.
+func TestCapabilityNamesAgree(t *testing.T) {
+	if adapter.CapabilityActiveProbes != capability.ActiveProbes {
+		t.Errorf("pkg/adapter calls active probes %q, internal/capability %q", adapter.CapabilityActiveProbes, capability.ActiveProbes)
+	}
+}
+
 // TestUnjustifiedGrantsCatchesViolations proves the guard actually flags an
 // unjustified grant — a write with no Justification, a READ with no Justification,
 // a write whose Justification lacks the WRITE EXCEPTION marker, and an addon with
@@ -94,71 +121,68 @@ func TestUnjustifiedGrantsCatchesViolations(t *testing.T) {
 	}
 }
 
-// TestCommittedAddonRolesAreReadOnly re-parses the committed per-addon
-// ClusterRoles under config/rbac/addons/ and fails if any grants a write verb
-// that the model does not declare (and justify). This guards the shipped artifact
-// independently of the generator, so a hand-edit that broadens a role cannot pass
-// review (SKA-58).
+// TestCommittedAddonRolesAreReadOnly re-parses the committed roles of the reader
+// accounts under config/rbac/capabilities/ and fails if any grants a write verb
+// that the model does not declare (and justify), or grants one outside the
+// active-probes directory. This guards the shipped artifact independently of the
+// generator, so a hand-edit that broadens a role cannot pass review (SKA-58).
 func TestCommittedAddonRolesAreReadOnly(t *testing.T) {
-	root := repoRoot(t)
-	allowed := allowedWrites(rbacgen.Collect(app.BuiltInAdapters()))
-
-	dir := filepath.Join(root, "config", "rbac", "addons")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read %s: %v", dir, err)
-	}
-
-	var checkedRoles int
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "addon-") || !strings.HasSuffix(e.Name(), ".yaml") {
-			continue
+	addons := rbacgen.Collect(app.BuiltInAdapters())
+	allowed := allowedWrites(addons)
+	dir := filepath.Join(repoRoot(t), "config", "rbac", "capabilities")
+	checked := map[string]bool{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Name() != "rbac.yaml" {
+			return err
 		}
-		body, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		body, err := os.ReadFile(path)
 		if err != nil {
-			t.Fatalf("read %s: %v", e.Name(), err)
+			return err
 		}
+		active := strings.Contains(path, string(filepath.Separator)+capability.ActiveProbes+string(filepath.Separator))
 		for _, doc := range strings.Split(string(body), "\n---\n") {
-			var obj struct {
-				Kind     string `json:"kind"`
-				Metadata struct {
-					Labels map[string]string `json:"labels"`
-				} `json:"metadata"`
-				Rules []struct {
-					APIGroups []string `json:"apiGroups"`
-					Resources []string `json:"resources"`
-					Verbs     []string `json:"verbs"`
-				} `json:"rules"`
-			}
+			var obj operatorrbac.Object
 			if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-				t.Fatalf("parse doc in %s: %v", e.Name(), err)
+				return fmt.Errorf("parse %s: %w", path, err)
 			}
-			if obj.Kind != "ClusterRole" {
+			// The operator's own roles in these files are pinned elsewhere.
+			if obj.Kind != "ClusterRole" || !strings.HasPrefix(obj.Metadata.Name, adapter.AddonServiceAccountPrefix) {
 				continue
 			}
-			checkedRoles++
 			addon := obj.Metadata.Labels[adapter.AddonLabel]
 			if addon == "" {
-				t.Errorf("%s: ClusterRole has no %s label", e.Name(), adapter.AddonLabel)
+				t.Errorf("%s: ClusterRole has no %s label", path, adapter.AddonLabel)
+			}
+			if !active {
+				checked[addon] = true
 			}
 			for _, r := range obj.Rules {
 				for _, v := range r.Verbs {
 					if adapter.IsReadVerb(v) {
 						continue
 					}
+					if !active {
+						t.Errorf("%s: addon %q may %s %v without active probes", path, addon, v, r.Resources)
+					}
 					for _, g := range r.APIGroups {
 						for _, res := range r.Resources {
 							if !allowed[writeKey{addon, g, res, v}] {
-								t.Errorf("%s: unjustified write %q on group=%q resource=%q for addon %q — the committed role grants a write the adapter does not declare (and justify)", e.Name(), v, g, res, addon)
+								t.Errorf("%s: unjustified write %q on group=%q resource=%q for addon %q — the committed role grants a write the adapter does not declare (and justify)", path, v, g, res, addon)
 							}
 						}
 					}
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if checkedRoles == 0 {
-		t.Fatalf("no committed addon ClusterRoles found under %s — did generation run?", dir)
+	for _, a := range addons {
+		if !checked[a.Addon] {
+			t.Errorf("no committed ClusterRole for the reader of %s under %s — did generation run?", a.Addon, dir)
+		}
 	}
 }
 

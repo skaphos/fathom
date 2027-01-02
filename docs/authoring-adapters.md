@@ -165,7 +165,8 @@ declarative.ConditionCheck{
     DefaultNamespace:  "envoy-gateway-system",
     ConditionType:     "Programmed",
     ExpectedStatus:    "True",
-    // AbsentCondition / Mismatch default to OutcomeFail.
+    // AbsentCondition / Mismatch default to OutcomeFail. StatusOutcomes scores
+    // specific statuses ahead of Mismatch (see the KEDA definition).
 }
 ```
 
@@ -257,6 +258,11 @@ declarative.WebhookCheck{
     NameThresholdKey: "injectorWebhookName", // policy override for renamed configs
     ExpectedService:  "istiod",        // "" disables the service assertion
     ServiceNamespace: "istio-system",  // set together with ExpectedService
+    // policy override for a renamed service; always wins
+    ExpectedServiceThresholdKey: "webhookServiceName",
+    // the service shares its workload's name, so follow that override when the
+    // webhook configuration is renamed too
+    WorkloadNameThresholdKey: "deploymentName",
     Absence:          declarative.Required,
 }
 ```
@@ -587,9 +593,18 @@ Rules for every grant:
   its `Justification` with **`WRITE EXCEPTION`** and explain why the write is
   unavoidable (e.g. cert-manager's admission dry-run `create`, CoreDNS's probe
   pod `create`/`delete`). The guard rejects an unmarked write.
+- **Tag what only an active probe needs** with
+  `Capability: adapter.CapabilityActiveProbes`. Active probes start a pod or
+  create an object, even as a dry run. A tagged rule goes to a role of its own,
+  `addon-<addonType>-active`. Every write needs the tag, and so does a read that
+  only the probe makes. If one resource needs verbs of both sorts, write two rules.
 - The addon's ServiceAccount is named `addon-<addonType>` and labeled
   `fathom.skaphos.io/addon: <addonType>` (the reconciler resolves it by the
   label, so a `namePrefix` rename is fine).
+
+A new adapter also needs an entry in
+[`internal/capability/capability.go`](../internal/capability/capability.go), in
+`All()`. The roles are generated from that list.
 
 After changing rules, **regenerate** and commit the output:
 
@@ -597,10 +612,12 @@ After changing rules, **regenerate** and commit the output:
 $ go -C tools tool task gen:addon-rbac
 ```
 
-This writes `config/rbac/addons/addon-<name>.yaml` (SA + ClusterRole +
-binding), refreshes the operator impersonate Role, the Helm data file, and the
-generated matrix at [`docs/reference/rbac.md`](reference/rbac.md) (generated —
-don't hand-edit). `task verify-generated` (CI-gated) fails if the committed
+This writes `config/rbac/capabilities/addon-<name>/` (SA + ClusterRole +
+binding, and the operator's impersonate Role for that SA), the tagged rules under
+`config/rbac/capabilities/active-probes/addon-<name>/`, the Helm data file, the
+matrix at [`docs/reference/rbac.md`](reference/rbac.md) and
+[`docs/reference/capabilities.md`](reference/capabilities.md). All of it is
+generated; don't hand-edit it. `task verify-generated` (CI-gated) fails if the committed
 output drifts from your rules.
 
 ---
@@ -679,8 +696,9 @@ Copy this into your PR description and tick it off:
 - [ ] Every check sets `Family`, `TargetRef`, and a `Summary` on non-Pass results
 - [ ] Absence handled (`Required`/`Optional` posture; `MarkAbsent`)
 - [ ] Version detection/gating set if applicable (`VersionSource` referencing a `WorkloadCheck` (+ `SupportedVersions`))
-- [ ] RBAC declared with a `Justification` on every grant; writes marked `WRITE EXCEPTION`
-- [ ] `task gen:addon-rbac` run; `config/rbac/addons/`, Helm data, and `docs/reference/rbac.md` committed
+- [ ] Capability added to `All()` in `internal/capability/capability.go`
+- [ ] RBAC declared with a `Justification` on every grant; writes marked `WRITE EXCEPTION`; rules only active probes need tagged `adapter.CapabilityActiveProbes`
+- [ ] `task gen:addon-rbac` run; `config/rbac/capabilities/`, Helm data, `docs/reference/rbac.md` and `docs/reference/capabilities.md` committed
 - [ ] Unit tests added; coverage gate green (`task test` + `scripts/check-coverage.sh`)
 - [ ] Add-on added to the tiered e2e stack (helmfile `addon:` label, spec `Label`, opt-in/shard lists); `task test-e2e E2E_ADDONS=<name>` run (or a note why not)
 - [ ] `task lint`, `task staticcheck`, `task verify-generated` clean

@@ -98,6 +98,36 @@ func (f *fakeDNSLauncher) peakConcurrency() int {
 	return f.maxInFlight
 }
 
+func (f *fakeDNSLauncher) launches() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+// dnsTestClock is a settable DNSCheckReconciler.Clock, so a spec moves a check
+// through its schedule instead of waiting for it. It starts on a whole second
+// because that is the precision status.lastRunTime is stored at.
+type dnsTestClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newDNSTestClock() *dnsTestClock {
+	return &dnsTestClock{now: time.Now().Truncate(time.Second)}
+}
+
+func (c *dnsTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *dnsTestClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 func newDNSCheckReconciler(launcher dnsProbeRunner, concurrency int) *DNSCheckReconciler {
 	return &DNSCheckReconciler{
 		Client:              k8sClient,
@@ -698,21 +728,26 @@ var _ = Describe("DNSCheckReconciler", func() {
 			Targets: []fathomv1.DNSTarget{{Name: "steady.example.com", RecordType: fathomv1.DNSRecordA}},
 		})
 
-		r := newDNSCheckReconciler(&fakeDNSLauncher{}, 4)
+		launcher := &fakeDNSLauncher{}
+		clock := newDNSTestClock()
+		r := newDNSCheckReconciler(launcher, 4)
+		r.Clock = clock.Now
 		reconcileDNSCheck(ctx, r, check)
 		first := reloadDNSCheck(ctx, check).Status
 		Expect(first.LastReportName).NotTo(BeEmpty())
 		Expect(dnsHealthReports(ctx, ns, "stable")).To(HaveLen(1))
 
 		for range 3 {
+			clock.Advance(fathomv1.DefaultDNSCheckInterval)
 			reconcileDNSCheck(ctx, r, reloadDNSCheck(ctx, check))
 		}
 
 		later := reloadDNSCheck(ctx, check).Status
+		Expect(launcher.launches()).To(Equal(4), "each elapsed interval must run the check")
 		Expect(dnsHealthReports(ctx, ns, "stable")).To(HaveLen(1),
 			"an unchanged verdict must not grow history")
 		Expect(later.LastReportName).To(Equal(first.LastReportName))
-		Expect(later.LastRunTime.Time).To(BeTemporally(">=", first.LastRunTime.Time),
+		Expect(later.LastRunTime.Time).To(BeTemporally("==", first.LastRunTime.Add(3*fathomv1.DefaultDNSCheckInterval)),
 			"liveness must keep advancing even when history does not")
 	})
 
@@ -730,14 +765,17 @@ var _ = Describe("DNSCheckReconciler", func() {
 			return probe.Result{Outcome: probe.OutcomePass, Summary: "resolved"}, nil
 		}}
 		recorder := events.NewFakeRecorder(16)
+		clock := newDNSTestClock()
 		r := newDNSCheckReconciler(launcher, 4)
 		r.Recorder = recorder
+		r.Clock = clock.Now
 
 		reconcileDNSCheck(ctx, r, check)
 		Expect(dnsHealthReports(ctx, ns, "changing")).To(HaveLen(1))
 		passReport := reloadDNSCheck(ctx, check).Status.LastReportName
 
 		failing = true
+		clock.Advance(fathomv1.DefaultDNSCheckInterval)
 		reconcileDNSCheck(ctx, r, reloadDNSCheck(ctx, check))
 
 		got := reloadDNSCheck(ctx, check).Status
@@ -764,14 +802,18 @@ var _ = Describe("DNSCheckReconciler", func() {
 			}
 			return probe.Result{Outcome: probe.OutcomePass, Summary: "resolved"}, nil
 		}}
+		clock := newDNSTestClock()
 		r := newDNSCheckReconciler(launcher, 4)
+		r.Clock = clock.Now
 
 		// Five transitions would leave five records without pruning.
 		for i := range 5 {
 			failing = i%2 == 0
 			reconcileDNSCheck(ctx, r, reloadDNSCheck(ctx, check))
+			clock.Advance(fathomv1.DefaultDNSCheckInterval)
 		}
 
+		Expect(launcher.launches()).To(Equal(5))
 		Expect(dnsHealthReports(ctx, ns, "bounded")).To(HaveLen(int(limit)))
 	})
 
@@ -822,8 +864,11 @@ var _ = Describe("DNSCheckReconciler", func() {
 		})
 
 		launcher := &fakeDNSLauncher{}
+		clock := newDNSTestClock()
 		r := newDNSCheckReconciler(launcher, 4)
+		r.Clock = clock.Now
 		reconcileDNSCheck(ctx, r, check)
+		clock.Advance(fathomv1.DefaultDNSCheckInterval)
 		reconcileDNSCheck(ctx, r, reloadDNSCheck(ctx, check))
 
 		requests := launcher.requests()

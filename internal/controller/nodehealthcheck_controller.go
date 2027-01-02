@@ -125,13 +125,13 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/status,verbs=update
 // The operator creates dependents whose controller owner reference to the check
 // sets blockOwnerDeletion. Clusters running the
 // OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
 // that without update on the owner's /finalizers, even though Fathom sets no
 // finalizer.
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update,roleName=manager-node-health-check
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // The node-agent infrastructure grants below are identical to the
@@ -139,19 +139,24 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 // shapes, and controller-gen merges identical rules. They are repeated here
 // so this kind's needs are declared where its code is, not inherited from a
 // sibling that could be removed.
-// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// Clusters running the OwnerReferencesPermissionEnforcement admission plugin let
+// the operator set an owner on an existing report only if it may delete that
+// report. This is a Role in the operator namespace: cluster-wide it would reach
+// every ConfigMap.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=delete,namespace=system,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update,roleName=manager-node-health-check
 // NodeCondition items are graded from the Node object. The operator reads
 // exactly the nodes its agent pods landed on, one Get each through an
 // uncached reader — never a list, never a watch — so a compromised operator
 // token cannot enumerate the fleet through this grant (compare #255). This is
 // the only cluster-scoped read on nodes the operator holds.
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get,roleName=manager-node-health-check
 
 // Reconcile ensures the node-agent DaemonSet and its RBAC exist, merges the
 // per-node report ConfigMaps with the node conditions, rolls them into a
@@ -212,7 +217,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		accepted.Reason = conditionReasonSpecClamped
 		accepted.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, accepted)
+	setCondition(&check.Status.Conditions, accepted)
 
 	items := resolveNodeHealthItems(&check)
 
@@ -231,25 +236,34 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		// The generation is rejected whether or not revocation succeeds, so
 		// Accepted=False is written first: a failed Delete must never persist
 		// Accepted=True for a refused spec.
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: nodeHealthConditionAccepted, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: conditionReasonItemsRejected, Message: message,
 		})
-		if err := r.revokeAgent(ctx, &check); err != nil {
+		revoked := r.revokeAgent(ctx, &check)
+		if err := withoutCollisions(revoked); err != nil {
 			// The previous generation's agent — possibly host-network or root —
 			// may still be running; say so rather than leave its old posture
 			// advertised, and persist through failProvisioning (COR-2).
-			apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+			setCondition(&check.Status.Conditions, metav1.Condition{
 				Type: nodeHealthConditionPrivileged, Status: metav1.ConditionUnknown, ObservedGeneration: check.Generation,
 				Reason: "AgentRevocationFailed", Message: "The specification was rejected but the previous generation's node-agent DaemonSet could not be removed and may still be running with its earlier privileges: " + err.Error(),
 			})
 			return r.failProvisioning(ctx, log, before, &check, "AgentRevocationFailed", err)
 		}
 		r.setReady(&check, metav1.ConditionFalse, conditionReasonItemsRejected, message)
-		r.invalidateAgentConditions(&check, conditionReasonItemsRejected, "The specification was rejected; the node-agent DaemonSet has been removed and nothing is evaluated for this generation.")
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		// An object of the agent's name that the check does not control was
+		// not removed, so the messages name it instead of saying it is gone.
+		withdrawn := "The specification was rejected; the node-agent DaemonSet has been removed and nothing is evaluated for this generation."
+		notRunning := "No agent is running: the specification was rejected."
+		if left := leftAlone(revoked); left != "" {
+			withdrawn = "The specification was rejected and nothing is evaluated for this generation. " + left + "."
+			notRunning = "No agent of this check is running: the specification was rejected. " + left + "."
+		}
+		r.invalidateAgentConditions(&check, conditionReasonItemsRejected, withdrawn)
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: nodeHealthConditionPrivileged, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
-			Reason: conditionReasonItemsRejected, Message: "No agent is running: the specification was rejected.",
+			Reason: conditionReasonItemsRejected, Message: notRunning,
 		})
 		check.Status.DesiredNodes = 0
 		check.Status.ReportingNodes = 0
@@ -263,14 +277,14 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	authenticityEnforced, err := ensureReportAuthenticityPolicy(ctx, r.Client, log)
 	if err != nil {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type:               nodeHealthConditionAuthentic,
 			Status:             metav1.ConditionUnknown,
 			ObservedGeneration: check.Generation,
 			Reason:             reasonAuthenticityUnavailable,
 			Message:            "Report authenticity enforcement is unavailable: " + err.Error(),
 		})
-		if revokeErr := r.revokeAgent(ctx, &check); revokeErr != nil {
+		if revokeErr := withoutCollisions(r.revokeAgent(ctx, &check)); revokeErr != nil {
 			return r.failProvisioning(ctx, log, before, &check, "AgentRevocationFailed", errors.Join(
 				fmt.Errorf("report authenticity enforcement is unavailable: %w", err),
 				revokeErr,
@@ -278,9 +292,24 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		return r.failProvisioning(ctx, log, before, &check, "AdmissionPolicyProvisioningFailed", err)
 	}
+	// A name the agent needs that is held by an object this check does not
+	// control is a collision at whichever step meets it (#395).
+	fail := func(reason string, cause error) (ctrl.Result, error) {
+		if isNameCollision(cause) {
+			return r.failNameCollision(ctx, log, before, &check, cause)
+		}
+		return r.failProvisioning(ctx, log, before, &check, reason, cause)
+	}
+
 	saName, err := r.ensureAgentRBAC(ctx, &check)
+	// The one RBAC failure that does not stop the agent is reported when the
+	// reconcile is otherwise done.
+	undrained, err := splitUndrainedBinding(err)
 	if err != nil {
-		if revokeErr := r.revokeAgent(ctx, &check); revokeErr != nil {
+		if isNameCollision(err) {
+			return r.failNameCollision(ctx, log, before, &check, err)
+		}
+		if revokeErr := withoutCollisions(r.revokeAgent(ctx, &check)); revokeErr != nil {
 			return r.failProvisioning(ctx, log, before, &check, "AgentRevocationFailed", errors.Join(
 				fmt.Errorf("provision node-agent RBAC: %w", err),
 				fmt.Errorf("revoke node-agent after RBAC provisioning failed: %w", revokeErr),
@@ -292,11 +321,11 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// with their liveness listener open cluster-wide (#153). For a
 	// host-network agent the policy is inert — see setAgentPrivileged.
 	if err := r.ensureAgentNetworkPolicy(ctx, &check, items); err != nil {
-		return r.failProvisioning(ctx, log, before, &check, "NetworkPolicyProvisioningFailed", err)
+		return fail("NetworkPolicyProvisioningFailed", err)
 	}
 	ds, err := r.ensureDaemonSet(ctx, &check, saName, items)
 	if err != nil {
-		return r.failProvisioning(ctx, log, before, &check, "DaemonSetProvisioningFailed", err)
+		return fail("DaemonSetProvisioningFailed", err)
 	}
 	check.Status.DesiredNodes = ds.Status.DesiredNumberScheduled
 	r.setAgentReady(&check, ds)
@@ -313,7 +342,10 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "The current agent fleet could not be read, so report permissions and coverage are unknown: "+err.Error())
 		return r.failProvisioning(ctx, log, before, &check, "RBACProvisioningFailed", err)
 	}
-	if err := ensureScopedReportRBAC(ctx, r.Client, r.Scheme, &check, nodeHealthAgentLabels(&check), saName, reportNames); err != nil {
+	if err := ensureScopedReportRBAC(ctx, r.apiReader(), r.Client, r.Scheme, &check, nodeHealthAgentLabels(&check), saName, reportNames); err != nil {
+		if isNameCollision(err) {
+			return r.failNameCollision(ctx, log, before, &check, err)
+		}
 		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "Report permissions could not be provisioned, so agent readiness and coverage are unknown: "+err.Error())
 		return r.failProvisioning(ctx, log, before, &check, "RBACProvisioningFailed", err)
 	}
@@ -373,7 +405,11 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// stopped publishing, or cannot write its ConfigMap — raises no watch
 	// event, so only a timely requeue lets the stale-report window be seen.
 	// The roll-up transition cadence stays at interval inside rollup.
-	return r.finish(ctx, log, before, &check, nodeHealthRequeueAfter(&check))
+	result, err = r.finish(ctx, log, before, &check, nodeHealthRequeueAfter(&check))
+	if err == nil && undrained != nil {
+		return ctrl.Result{}, undrained
+	}
+	return result, err
 }
 
 func observeNodeHealthReports(namespace, check string, reports []nodehealth.NodeReport, expected map[string]struct{}) {
@@ -450,7 +486,13 @@ func (r *NodeHealthCheckReconciler) failProvisioning(ctx context.Context, log lo
 		r.setReportsNotCollected(check)
 	}
 	r.setReady(check, metav1.ConditionFalse, reason, cause.Error())
-	r.invalidateAgentConditions(check, reason, "Provisioning failed for this generation; the agent's state and coverage are unknown: "+cause.Error())
+	agentMessage := "Provisioning failed for this generation; the agent's state and coverage are unknown: " + cause.Error()
+	if reason == conditionReasonNameCollision {
+		// The agent's state is known here: it was withdrawn. Both node-scoped
+		// kinds carry the collision text alone.
+		agentMessage = cause.Error()
+	}
+	r.invalidateAgentConditions(check, reason, agentMessage)
 	if !equality.Semantic.DeepEqual(before, &check.Status) {
 		if err := r.Status().Update(ctx, check); err != nil {
 			log.Error(err, "failed to persist NodeHealthCheck status after provisioning failure", "reason", reason)
@@ -462,7 +504,7 @@ func (r *NodeHealthCheckReconciler) failProvisioning(ctx context.Context, log lo
 // setReportsNotCollected prevents an earlier generation's authenticity result
 // from being advertised when reconciliation stops before report collection.
 func (r *NodeHealthCheckReconciler) setReportsNotCollected(check *fathomv1.NodeHealthCheck) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAuthentic,
 		Status:             metav1.ConditionUnknown,
 		ObservedGeneration: check.Generation,
@@ -485,7 +527,7 @@ func (r *NodeHealthCheckReconciler) failEvaluation(ctx context.Context, log logr
 
 	message := fmt.Sprintf("Current evaluation is unavailable (%s): %v. The last complete verdict is retained.", phase, cause)
 	r.setReady(check, metav1.ConditionFalse, "EvaluationFailed", message)
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionCoverage,
 		Status:             metav1.ConditionUnknown,
 		ObservedGeneration: check.Generation,
@@ -519,6 +561,33 @@ func (r *NodeHealthCheckReconciler) revokeAgent(ctx context.Context, check *fath
 	return errors.Join(revokeErrors...)
 }
 
+// failNameCollision handles a name the node-agent needs being held by an
+// object this check does not control (#395). That object is not touched. What
+// the check itself controls is withdrawn: its DaemonSet is deleted and its
+// report access cleared. The condition names each object and what to do about
+// it.
+//
+// A collision is not returned as an error. Nothing tells the operator when the
+// other object goes, so the check is looked at again on a fixed, short period
+// instead of an error backoff that grows with every attempt.
+func (r *NodeHealthCheckReconciler) failNameCollision(ctx context.Context, log logr.Logger, before *fathomv1.NodeHealthCheckStatus, check *fathomv1.NodeHealthCheck, cause error) (ctrl.Result, error) {
+	revokeErr := r.revokeAgent(ctx, check)
+	if failed := withoutCollisions(revokeErr); failed != nil {
+		// The failure first: it is the one to act on, and a long message is cut at
+		// the end.
+		return r.failProvisioning(ctx, log, before, check, "AgentRevocationFailed", errors.Join(
+			fmt.Errorf("withdraw node-agent after a name collision: %w", failed),
+			cause,
+		))
+	}
+	collisions := collisionsIn(errors.Join(cause, revokeErr))
+	logNameCollision(log, before.Conditions, collisions)
+	// failProvisioning records and persists the condition; the error it hands
+	// back is for backoff, which a collision does not use.
+	_, _ = r.failProvisioning(ctx, log, before, check, conditionReasonNameCollision, collisions)
+	return ctrl.Result{RequeueAfter: nodeAgentCollisionRecheck}, nil
+}
+
 // invalidateAgentConditions marks the conditions that describe a provisioned
 // agent — AgentReady and CoverageComplete — False at the current generation.
 // Without this, a provisioning failure on a new generation persisted
@@ -527,33 +596,22 @@ func (r *NodeHealthCheckReconciler) revokeAgent(ctx context.Context, check *fath
 // observedGeneration, so the stale rows read as current.
 func (r *NodeHealthCheckReconciler) invalidateAgentConditions(check *fathomv1.NodeHealthCheck, reason, message string) {
 	for _, typ := range []string{nodeHealthConditionAgentReady, nodeHealthConditionCoverage} {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: typ, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: reason, Message: message,
 		})
 	}
 }
 
-// ensureAgentRBAC provisions the per-check ServiceAccount and drains any
-// owner-referenced legacy binding to the shared ClusterRole. The namespaced
-// report-access Role and RoleBinding grant the current permissions after pod
-// discovery.
+// ensureAgentRBAC provisions the agent's ServiceAccount and report-access
+// names (see provisionNodeAgentRBAC) and returns the ServiceAccount name.
 func (r *NodeHealthCheckReconciler) ensureAgentRBAC(ctx context.Context, check *fathomv1.NodeHealthCheck) (string, error) {
 	name := nodeHealthAgentResourceName(check)
-	labels := nodeHealthAgentLabels(check)
-
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: check.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = mergeLabels(sa.Labels, labels)
-		return controllerutil.SetControllerReference(check, sa, r.Scheme)
-	}); err != nil {
-		return "", err
+	err := provisionNodeAgentRBAC(ctx, r.apiReader(), r.Client, r.Scheme, check, name, nodeHealthAgentLabels(check), r.roleName())
+	if _, fatal := splitUndrainedBinding(err); fatal != nil {
+		return "", fatal
 	}
-
-	if err := clearSharedAgentBindingAccess(ctx, r.apiReader(), r.Client, check, name, r.roleName()); err != nil {
-		return "", err
-	}
-	return name, nil
+	return name, err
 }
 
 // ensureAgentNetworkPolicy converges the per-check NetworkPolicy that isolates
@@ -568,8 +626,8 @@ func (r *NodeHealthCheckReconciler) ensureAgentNetworkPolicy(ctx context.Context
 	apiServerPort := intstr.FromInt32(443)
 	apiServerEndpointPort := intstr.FromInt32(6443)
 
-	np := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: nodeHealthAgentResourceName(check), Namespace: check.Namespace}}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+	key := client.ObjectKey{Namespace: check.Namespace, Name: nodeHealthAgentResourceName(check)}
+	_, err := ensureOwned(ctx, r.apiReader(), r.Client, r.Scheme, check, key, func(np *networkingv1.NetworkPolicy, _ bool) error {
 		np.Labels = mergeLabels(np.Labels, nodeHealthAgentLabels(check))
 		np.Spec = networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{MatchLabels: nodeHealthAgentSelectorLabels(check)},
@@ -589,7 +647,7 @@ func (r *NodeHealthCheckReconciler) ensureAgentNetworkPolicy(ctx context.Context
 				},
 			}},
 		}
-		return controllerutil.SetControllerReference(check, np, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -614,10 +672,11 @@ func (r *NodeHealthCheckReconciler) ensureDaemonSet(ctx context.Context, check *
 	desired := r.desiredDaemonSet(check, saName, items)
 	desiredHash := nodeAgentSpecHash(desired)
 
-	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: check.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, ds, func() error {
+	key := types.NamespacedName{Namespace: check.Namespace, Name: name}
+	ds, err := ensureOwned(ctx, r.apiReader(), r.Client, r.Scheme, check, key, func(ds *appsv1.DaemonSet, creating bool) error {
 		ds.Labels = mergeLabels(ds.Labels, desired.Labels)
-		if ds.CreationTimestamp.IsZero() {
+		if creating {
+			// Selector is immutable: set it only on create.
 			ds.Spec.Selector = desired.Spec.Selector
 		}
 		if nodeAgentTemplateNeedsWrite(ds.Annotations[nodeAgentSpecHashAnnotation], desiredHash) {
@@ -629,11 +688,12 @@ func (r *NodeHealthCheckReconciler) ensureDaemonSet(ctx context.Context, check *
 				ds.Annotations[nodeAgentSpecHashAnnotation] = desiredHash
 			}
 		}
-		return controllerutil.SetControllerReference(check, ds, r.Scheme)
-	}); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	if err := r.Get(ctx, types.NamespacedName{Namespace: check.Namespace, Name: name}, ds); err != nil {
+	if err := r.Get(ctx, key, ds); err != nil {
 		return nil, err
 	}
 	return ds, nil
@@ -1006,7 +1066,7 @@ func (r *NodeHealthCheckReconciler) rollup(ctx context.Context, log logr.Logger,
 		check.Status.LastResult,
 		string(aggregate),
 	)
-	persistedReport, _, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persistedReport, _, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return err
 	}
@@ -1048,7 +1108,7 @@ func (r *NodeHealthCheckReconciler) setCoverage(check *fathomv1.NodeHealthCheck,
 				coverageGapSummary(expected, reported, ds.Status.DesiredNumberScheduled))
 		}
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 func (r *NodeHealthCheckReconciler) setAgentReady(check *fathomv1.NodeHealthCheck, ds *appsv1.DaemonSet) {
@@ -1064,7 +1124,7 @@ func (r *NodeHealthCheckReconciler) setAgentReady(check *fathomv1.NodeHealthChec
 		reason = "RolledOut"
 		message = "Node-agent DaemonSet is ready on all selected nodes."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAgentReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,
@@ -1102,7 +1162,7 @@ func (r *NodeHealthCheckReconciler) setAgentPrivileged(check *fathomv1.NodeHealt
 		condition.Message = "Node-agent runs with elevated privilege: " +
 			nodeHealthPrivilegeSummary(hostNetwork, root, nodeHealthHostMetricsPort(check), nodeHealthSocketPaths(items)) + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 func (r *NodeHealthCheckReconciler) setReadyFromState(check *fathomv1.NodeHealthCheck, ds *appsv1.DaemonSet, expected, reported map[string]struct{}) {
@@ -1125,7 +1185,7 @@ func (r *NodeHealthCheckReconciler) setReadyFromState(check *fathomv1.NodeHealth
 func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHealthCheck, rejections []reportRejection, enforced bool) {
 	forged := forgeryRejections(rejections)
 	if len(forged) == 0 {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeHealthConditionAuthentic, check.Generation, enforced))
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeHealthConditionAuthentic, check.Generation, enforced))
 		return
 	}
 
@@ -1142,7 +1202,7 @@ func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHeal
 	message := fmt.Sprintf("Rejected %d node report(s) that failed authenticity bindings: %s%s.",
 		len(forged), strings.Join(details, ", "), suffix)
 
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAuthentic,
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: check.Generation,
@@ -1150,12 +1210,12 @@ func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHeal
 		Message:            message,
 	})
 	if r.Recorder != nil {
-		r.Recorder.Eventf(check, nil, corev1.EventTypeWarning, eventReasonForgedReport, eventActionEvaluate, "%s", message)
+		recordWarning(r.Recorder, check, eventReasonForgedReport, eventActionEvaluate, "%s", message)
 	}
 }
 
 func (r *NodeHealthCheckReconciler) setReady(check *fathomv1.NodeHealthCheck, status metav1.ConditionStatus, reason, message string) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,

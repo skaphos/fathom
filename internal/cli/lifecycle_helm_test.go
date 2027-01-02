@@ -8,6 +8,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -101,6 +102,62 @@ func TestHelmReleaseClientRoundTrip(t *testing.T) {
 	// Uninstalling what is already gone is not an error.
 	if err := h.Uninstall(ctx, "fathom", "fathom-system", time.Second); err != nil {
 		t.Errorf("second Uninstall: %v", err)
+	}
+}
+
+// A failed latest revision comes with the last deployed one, which Helm upgrades
+// from. Without any, there is only the failed one.
+func TestHelmReleaseClientListsTheDeployedRevision(t *testing.T) {
+	ctx := context.Background()
+	h := memoryHelm(t)
+	req := releaseRequest{Name: "fathom", Namespace: "fathom-system", Version: "0.6.0", Values: imageValues("0.6.0"), Timeout: time.Second}
+	if _, err := h.Install(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.List(ctx, []string{"fathom-system"})
+	if err != nil || len(list) != 1 || list[0].Deployed != nil || !strings.Contains(list[0].Manifest, "kind: ClusterRole\n") {
+		t.Fatalf("List = %+v, %v; want the deployed revision with its manifest and no other", list, err)
+	}
+
+	newConfig := h.newConfig
+	h.newConfig = func(namespace string) (*action.Configuration, error) {
+		cfg, err := newConfig(namespace)
+		if err == nil {
+			cfg.KubeClient = &kubefake.FailingKubeClient{PrintingKubeClient: kubefake.PrintingKubeClient{Out: io.Discard}, UpdateError: errors.New("the API server went away")}
+		}
+		return cfg, err
+	}
+	req.Version, req.Values, req.ReuseValues = "0.7.0", mergeValues(imageValues("0.7.0"), map[string]any{"leaderElect": false}), true
+	if _, err := h.Upgrade(ctx, req); err == nil {
+		t.Fatal("the upgrade did not fail")
+	}
+	list, err = h.List(ctx, []string{"fathom-system"})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	latest, from := list[0], list[0].upgradesFrom()
+	if latest.Revision != 2 || latest.Status != releaseFailed || from.Revision != 1 || from.AppVersion != "0.6.0" {
+		t.Errorf("latest revision %d (%s), upgrades from %d at %s; want 2 (failed), 1 at 0.6.0", latest.Revision, latest.Status, from.Revision, from.AppVersion)
+	}
+	if strings.Contains(latest.Manifest, "-leader-election\n") || !strings.Contains(from.Manifest, "-leader-election\n") {
+		t.Error("the two revisions do not have their own manifests")
+	}
+
+	never := memoryHelm(t)
+	working := never.newConfig
+	never.newConfig = func(namespace string) (*action.Configuration, error) {
+		cfg, err := working(namespace)
+		if err == nil {
+			cfg.KubeClient = &kubefake.FailingKubeClient{PrintingKubeClient: kubefake.PrintingKubeClient{Out: io.Discard}, WaitError: errors.New("the API server went away")}
+		}
+		return cfg, err
+	}
+	if _, err := never.Install(ctx, req); err == nil {
+		t.Fatal("the install did not fail")
+	}
+	list, err = never.List(ctx, []string{"fathom-system"})
+	if err != nil || len(list) != 1 || list[0].Status != releaseFailed || list[0].Deployed != nil || list[0].upgradesFrom().Revision != 1 {
+		t.Errorf("after a failed install List = %+v, %v; want the failed revision alone", list, err)
 	}
 }
 

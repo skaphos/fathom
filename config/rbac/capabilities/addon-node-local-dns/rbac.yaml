@@ -1,0 +1,98 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: addon-node-local-dns
+  name: addon-node-local-dns
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: addon-node-local-dns
+  name: addon-node-local-dns
+rules:
+- apiGroups:
+  - apps
+  resources:
+  - daemonsets
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: addon-node-local-dns
+  name: addon-node-local-dns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: addon-node-local-dns
+subjects:
+- kind: ServiceAccount
+  name: addon-node-local-dns
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: addon-node-local-dns
+  name: addon-impersonator-node-local-dns
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - addon-node-local-dns
+  resources:
+  - serviceaccounts
+  verbs:
+  - impersonate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: addon-node-local-dns
+  name: addon-impersonator-node-local-dns
+  namespace: system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: addon-impersonator-node-local-dns
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

@@ -1,29 +1,25 @@
 {{- if .Values.rbac.create -}}
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ include "fathom-operator.fullname" . }}-manager
-  labels:
-    {{- include "fathom-operator.labels" . | nindent 4 }}
-rules:
-  {{/*
-  Manager rules are DERIVED from config/rbac/role.yaml via `task helm:sync`.
-  Never hand-edit files/manager-rules.yaml — kustomize is the source of truth.
-  */}}
-  {{- .Files.Get "files/manager-rules.yaml" | nindent 2 }}
+{{- /*
+The operator's own roles: the core's, which is always needed, and one per
+capability that runs a check kind. The adapters' roles are in addon-rbac.yaml.
+*/ -}}
+{{- $root := . -}}
+{{- $account := include "fathom-operator.serviceAccountName" . -}}
+{{- $data := include "fathom-operator.capabilityRBAC" . | fromYaml -}}
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "ClusterRole" "name" "manager" "account" $account "rules" $data.core.clusterRules) }}
+{{- with $data.core.namespaceRules }}
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ include "fathom-operator.fullname" . }}-manager
-  labels:
-    {{- include "fathom-operator.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ include "fathom-operator.fullname" . }}-manager
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "fathom-operator.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "Role" "name" "manager" "account" $account "rules" .) }}
+{{- end }}
+{{- range $capability := $data.capabilities }}
+{{- if and .defaultOn .operator }}
+{{- $name := printf "manager-%s" .id }}
+---
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "ClusterRole" "name" $name "account" $account "rules" .operator.clusterRules "capability" .id) }}
+{{- with .operator.namespaceRules }}
+---
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "Role" "name" $name "account" $account "rules" . "capability" $capability.id) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

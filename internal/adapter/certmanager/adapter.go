@@ -8,6 +8,7 @@ package certmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -42,7 +43,7 @@ var tracer = otel.Tracer("github.com/skaphos/fathom/internal/adapter/certmanager
 
 const (
 	Name               = "cert-manager"
-	Version            = "0.1.1"
+	Version            = "0.1.2"
 	FamilySystemHealth = adapter.Family("system_health")
 	FamilyIssuerHealth = adapter.Family("issuer_health")
 	FamilyCertHealth   = adapter.Family("certificate_health")
@@ -61,6 +62,11 @@ const (
 	thresholdCainjectorName   = "cainjectorName"
 	thresholdWebhookService   = "webhookServiceName"
 	thresholdWebhookConfig    = "webhookConfigName"
+
+	// admissionWebhookName is the webhooks[].name cert-manager's chart gives both
+	// its validating and its mutating webhook. The API server quotes it in the
+	// errors dryRunFailure reads.
+	admissionWebhookName = "webhook.cert-manager.io"
 )
 
 // crdSupport pairs a cert-manager CRD with the API versions Fathom understands
@@ -125,14 +131,14 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 			Justification: "Get each cert-manager CRD by name to verify it is Established and serves the expected API version. get only — each CRD is fetched individually, and a NotFound already distinguishes absent from unhealthy; read-only."},
 		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "clusterissuers", "issuers"}, Verbs: []string{"list"},
 			Justification: "List Certificates, Issuers, and ClusterIssuers to score issuance health from their status. list only — the checks enumerate objects and never Get one by name. Scoped to cert-manager's own API group only (not a blanket custom-resource read) and read-only."},
-		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "issuers"}, Verbs: []string{"create"},
+		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "issuers"}, Verbs: []string{"create"}, Capability: adapter.CapabilityActiveProbes,
 			Justification: "WRITE EXCEPTION: create a Certificate/Issuer with DryRunAll to exercise the admission webhook path without persisting anything. create is the only verb that triggers admission, and DryRun guarantees no object is stored; a read cannot prove the webhook is actually serving. Scoped to these two kinds only, no update/delete."},
 	}
 }
 
 // cert-manager's cluster permissions are NOT granted to the operator ServiceAccount.
 // They live on this adapter's per-addon ServiceAccount (RBACRules above), generated
-// into config/rbac/addons/addon-cert-manager.yaml; the operator only impersonates
+// into config/rbac/capabilities/addon-cert-manager/; the operator only impersonates
 // that ServiceAccount at run time (SKA-58). No +kubebuilder:rbac markers here.
 
 func (a Adapter) Run(ctx context.Context, req adapter.Request) (result adapter.Result, err error) {
@@ -512,15 +518,70 @@ func validateWebhookClients(clients []webhookClient, serviceName, serviceNamespa
 func (Adapter) checkAdmissionDryRun(ctx context.Context, c client.Client, namespace string) adapter.CheckResult {
 	started := time.Now()
 	target := adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Namespace: namespace, Name: "fathom-webhook-probe"}
-	issuer := dryRunIssuer(namespace)
-	if err := c.Create(ctx, issuer, dryRunCreate()); err != nil {
-		return check(FamilySystemHealth, target, adapter.OutcomeError, fmt.Sprintf("cert-manager issuer dry-run admission failed: %v", err), map[string]string{"component": "cert-manager-webhook", "resource": "Issuer"}, started)
-	}
-	certificate := dryRunCertificate(namespace)
-	if err := c.Create(ctx, certificate, dryRunCreate()); err != nil {
-		return check(FamilySystemHealth, target, adapter.OutcomeError, fmt.Sprintf("cert-manager certificate dry-run admission failed: %v", err), map[string]string{"component": "cert-manager-webhook", "resource": "Certificate"}, started)
+	for _, obj := range []*unstructured.Unstructured{dryRunIssuer(namespace), dryRunCertificate(namespace)} {
+		kind := obj.GetKind()
+		if err := c.Create(ctx, obj, dryRunCreate()); err != nil {
+			outcome, summary, details := dryRunFailure(err)
+			details["component"] = "cert-manager-webhook"
+			details["resource"] = kind
+			return check(FamilySystemHealth, target, outcome, fmt.Sprintf("cert-manager %s dry-run admission %s", strings.ToLower(kind), summary), details, started)
+		}
 	}
 	return check(FamilySystemHealth, target, adapter.OutcomePass, "cert-manager issuer and certificate dry-run admission succeeded", map[string]string{"component": "cert-manager-webhook"}, started)
+}
+
+// dryRunFailure scores a failed dry-run create. It is a Fail only when the error
+// is evidence about cert-manager:
+//
+//   - the API server could not call cert-manager's webhook (no endpoints, refused
+//     connection, TLS, timeout);
+//   - cert-manager's webhook rejected the object, which is valid for every
+//     cert-manager v1 release;
+//   - the cert-manager API or the install namespace does not exist (also marked
+//     absent, as for any other missing target).
+//
+// Everything else is an Error, because the request never tested cert-manager:
+// RBAC or quota refusals, another webhook or policy rejecting the probe object,
+// schema rejections, throttling, API server faults, and an expired check timeout.
+// A webhook chooses its own status code, so a rejection is attributed by name
+// before any code is read: another webhook's 404 is not a missing cert-manager.
+//
+// The API server carries the webhook's name only in the status message, so that
+// is what this matches; a client-side error is not an APIStatus and stays Error.
+//
+// The summary leaves out what a webhook or admission policy said when it refused:
+// that is free text from whoever wrote it. The API server's own messages stay.
+func dryRunFailure(err error) (adapter.Outcome, string, map[string]string) {
+	details := map[string]string{}
+	message := ""
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		message = status.Status().Message
+	}
+	switch {
+	case strings.HasPrefix(message, fmt.Sprintf("admission webhook %q denied the request", admissionWebhookName)):
+		return adapter.OutcomeFail, "failed: cert-manager's webhook rejected a valid object", details
+	case strings.HasPrefix(message, "admission webhook "):
+		return adapter.OutcomeError, "could not run: an admission webhook refused the probe object", details
+	case strings.Contains(message, "ValidatingAdmissionPolicy '"):
+		return adapter.OutcomeError, "could not run: a ValidatingAdmissionPolicy refused the probe object", details
+	case apierrors.IsInternalError(err) && strings.Contains(message, fmt.Sprintf("failed calling webhook %q", admissionWebhookName)):
+		return adapter.OutcomeFail, fmt.Sprintf("failed: %v", err), details
+	case crdutil.APINotServed(err) || apierrors.IsNotFound(err):
+		// The only object a create can report missing is its namespace.
+		return adapter.OutcomeFail, fmt.Sprintf("failed: %v", err), adapter.MarkAbsent(details)
+	}
+	return adapter.OutcomeError, fmt.Sprintf("could not run: %v", err), details
+}
+
+// listFailure scores a failed list. A missing API means cert-manager is not
+// installed, which is a Fail like any other missing target; any other error
+// leaves the objects' state unknown.
+func listFailure(family adapter.Family, target adapter.TargetRef, err error, started time.Time) adapter.CheckResult {
+	if crdutil.APINotServed(err) {
+		return check(family, target, adapter.OutcomeFail, fmt.Sprintf("cert-manager %s API is not installed", target.Kind), adapter.MarkAbsent(nil), started)
+	}
+	return check(family, target, adapter.OutcomeError, fmt.Sprintf("failed to list cert-manager %ss: %v", strings.ToLower(target.Kind), err), nil, started)
 }
 
 func dryRunCreate() *client.CreateOptions {
@@ -605,7 +666,7 @@ func (Adapter) checkIssuers(ctx context.Context, c client.Client, policy adapter
 func listIssuerObjects(ctx context.Context, c client.Client, list *unstructured.UnstructuredList, opts []client.ListOption, kind, namespace string) []adapter.CheckResult {
 	started := time.Now()
 	if err := c.List(ctx, list, opts...); err != nil {
-		return []adapter.CheckResult{check(FamilyIssuerHealth, adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: kind, Namespace: namespace, Name: strings.ToLower(kind) + "s"}, adapter.OutcomeError, fmt.Sprintf("failed to list cert-manager %s resources: %v", strings.ToLower(kind), err), nil, started)}
+		return []adapter.CheckResult{listFailure(FamilyIssuerHealth, adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: kind, Namespace: namespace, Name: strings.ToLower(kind) + "s"}, err, started)}
 	}
 	checks := make([]adapter.CheckResult, 0, len(list.Items))
 	for i := range list.Items {
@@ -645,7 +706,7 @@ func (Adapter) checkCertificates(ctx context.Context, c client.Client, policy ad
 		}
 		started := time.Now()
 		if err := c.List(ctx, &certificates, listOpts...); err != nil {
-			checks = append(checks, check(FamilyCertHealth, adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Namespace: namespace, Name: "certificates"}, adapter.OutcomeError, fmt.Sprintf("failed to list cert-manager certificates: %v", err), nil, started))
+			checks = append(checks, listFailure(FamilyCertHealth, adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Namespace: namespace, Name: "certificates"}, err, started))
 			continue
 		}
 		for i := range certificates.Items {

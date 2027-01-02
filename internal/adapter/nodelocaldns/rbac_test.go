@@ -35,6 +35,10 @@ func TestRBACRulesDeclaresProbeException(t *testing.T) {
 		if hasResource(r, "pods") && hasVerb(r, "create") && hasVerb(r, "delete") {
 			found = true
 		}
+		// Turning active probes off must remove it.
+		if r.Capability != adapter.CapabilityActiveProbes {
+			t.Errorf("write rule %+v is not tagged as an active probe", r)
+		}
 	}
 	if !found {
 		t.Error("expected a pods create;delete write exception for the probe pod")

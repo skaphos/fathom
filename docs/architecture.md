@@ -201,6 +201,10 @@ focuses on controller ownership and data flow.
 - **Timeout:** bounded by `spec.timeout` if set and positive, else a built-in
   default of `30s` (`defaultAddonCheckTimeout`). The run executes under a
   `context.WithTimeout`.
+- **Report size:** every controller keeps its reports under 512 KiB through one
+  function (`internal/controller/healthreport_size.go`), which records what it left
+  out in `spec.truncation`. The verdict and status are computed from all results
+  before that.
 - **History retention:** after creating a `HealthReport`, it prunes the oldest
   reports for this `AddonCheck` down to `spec.historyLimit` (default `10`,
   minimum `1`). Reports are located by the labels
@@ -364,6 +368,12 @@ defaults). `AddonCheck` uses that cadence to re-run the adapter and refresh
 an aggregate-result transition. `NodeCertificateCheck` uses the cadence to
 refresh the rolled-up node-agent report, in addition to the ConfigMap-watch
 events its agents generate.
+
+`DNSCheckReconciler` decides each run from stored status: a reconcile launches
+probe Pods only on first sight, a spec change, a fresh run-now value, or once
+`spec.interval` has passed since `status.lastRunTime`, which records when the
+previous run started. A reconcile that is not due requeues for the remainder,
+so a restart resumes the schedule.
 
 `NodeHealthCheckReconciler` deliberately requeues, refreshes
 `status.lastRunTime`, and publishes its interval on the **capped agent

@@ -35,6 +35,10 @@ func TestRBACRulesDeclaresDryRunException(t *testing.T) {
 		if hasVerb(r, "create") && hasResource(r, "certificates") && hasResource(r, "issuers") {
 			found = true
 		}
+		// Turning active probes off must remove it.
+		if r.Capability != adapter.CapabilityActiveProbes {
+			t.Errorf("write rule %+v is not tagged as an active probe", r)
+		}
 	}
 	if !found {
 		t.Error("expected a certificates;issuers create write exception for the dry-run probe")
