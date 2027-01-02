@@ -427,11 +427,15 @@ rules:
 	if dir := firstEnvtestBinaryDir(); dir != "" {
 		control.BinaryAssetsDirectory = dir
 	}
+	// The audit positions this suite keeps need a log that is never rotated. The
+	// default rotates it at 100 MB; one run of the suite writes a few.
+	//
 	// The owner reference plugin is on in OpenShift. It makes the operator need
 	// update on /finalizers and delete on report ConfigMaps (#397).
 	control.ControlPlane.GetAPIServer().Configure().
 		Append("audit-policy-file", policy).
 		Append("audit-log-path", env.auditPath).
+		Append("audit-log-maxsize", "0").
 		Append("enable-admission-plugins", "OwnerReferencesPermissionEnforcement")
 	// Registered first: a partly started control plane must stop as well.
 	t.Cleanup(func() {

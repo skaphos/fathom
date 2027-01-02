@@ -8,10 +8,13 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/skaphos/fathom/internal/adapter/impersonation"
 )
@@ -112,7 +115,7 @@ func (e auditEvent) refusedBy() string {
 
 // auditEnd is the current end of the audit log. An assertion that an action
 // causes a request starts there, so that the same request made earlier for
-// another reason does not count.
+// another reason does not count. It may fall inside an event, see auditLines.
 func (r *permissionRun) auditEnd() int64 {
 	r.Helper()
 	info, err := os.Stat(r.env.auditPath)
@@ -131,23 +134,12 @@ func (r *permissionRun) audit() auditSummary {
 func (r *permissionRun) auditFrom(start int64) auditSummary {
 	r.Helper()
 	summary := auditSummary{requested: map[grant]bool{}}
-	file, err := os.Open(r.env.auditPath)
-	if err != nil {
-		r.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	if _, err := file.Seek(start, io.SeekStart); err != nil {
-		r.Fatal(err)
-	}
-	raw, err := io.ReadAll(file)
+	lines, err := auditLines(r.env.auditPath, start)
 	if err != nil {
 		r.Fatal(err)
 	}
 	operator := impersonation.SAUsername(permissionNamespace, r.account)
-	for line := range bytes.Lines(raw) {
-		if !bytes.HasSuffix(line, []byte("\n")) {
-			break // still being written
-		}
+	for _, line := range lines {
 		var event auditEvent
 		if err := json.Unmarshal(line, &event); err != nil {
 			r.Fatalf("parse audit event: %v", err)
@@ -178,4 +170,93 @@ func (r *permissionRun) auditFrom(start int64) auditSummary {
 		}
 	}
 	return summary
+}
+
+// auditLines returns the whole lines of the log at path that begin at or after
+// from. The API server appends while this reads, and a file can grow in the
+// middle of a write, so both ends may be inside a line. A line that from cuts was
+// begun earlier and is left out, and so is one that is not finished yet.
+func auditLines(path string, from int64) ([][]byte, error) {
+	file, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() < from {
+		return nil, fmt.Errorf("audit log %s has %d bytes, less than the earlier position %d: it was rotated or truncated", path, info.Size(), from)
+	}
+	// Start one byte early: at a line boundary that byte is the newline before it.
+	if _, err := file.Seek(max(from-1, 0), io.SeekStart); err != nil {
+		return nil, err
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return nil, err
+	}
+	if from > 0 {
+		_, raw, _ = bytes.Cut(raw, []byte("\n"))
+	}
+	var lines [][]byte
+	for line := range bytes.Lines(raw) {
+		if bytes.HasSuffix(line, []byte("\n")) {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+func TestAuditLines(t *testing.T) {
+	const first, second, third = `{"n":1}` + "\n", `{"n":2}` + "\n", `{"n":3}` + "\n"
+	for _, tc := range []struct {
+		name    string
+		written string
+		from    int
+		// appended is written after the position was taken.
+		appended string
+		want     []string
+	}{
+		{name: "from the start", written: first + second, want: []string{first, second}},
+		{name: "from a line boundary", written: first + second, from: len(first), want: []string{second}},
+		{name: "from inside a line", written: first + second + third, from: len(first) + 3, want: []string{third}},
+		{name: "from inside the first line", written: first + second, from: 1, want: []string{second}},
+		{name: "from just before a newline", written: first + second, from: len(first) - 1, want: []string{second}},
+		{name: "from the end", written: first + second, from: len(first + second)},
+		{name: "an unfinished last line", written: first + second[:4], want: []string{first}},
+		{name: "appended after the position", written: first, from: len(first), appended: second + third, want: []string{second, third}},
+		{name: "a line finished after the position", written: first + second[:4], from: len(first) + 4, appended: second[4:] + third, want: []string{third}},
+		{name: "a line still unfinished after the position", written: first + second[:4], from: len(first) + 4, appended: second[4:6]},
+		{name: "an empty log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.log")
+			if err := os.WriteFile(path, []byte(tc.written+tc.appended), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lines, err := auditLines(path, int64(tc.from))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, line := range lines {
+				got = append(got, string(line))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("auditLines = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("a log shorter than the position", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "audit.log")
+		if err := os.WriteFile(path, []byte(first), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := auditLines(path, int64(len(first)+1)); err == nil {
+			t.Error("auditLines accepted a log that shrank")
+		}
+	})
 }
