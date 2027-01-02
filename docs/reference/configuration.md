@@ -286,8 +286,9 @@ use an impersonating client for `fathom-addon-<addon>` so each adapter reads
 only the resources declared in [RBAC reference](rbac.md).
 
 Leave it empty only for local out-of-cluster runs against a privileged
-kubeconfig; empty disables adapter impersonation and the adapter receives the
-operator client.
+kubeconfig; empty disables adapter impersonation, and adapters read the API server
+directly as the kubeconfig's user. That user needs the grants in the
+[RBAC reference](rbac.md) for every add-on you check.
 
 ## Tracing
 
