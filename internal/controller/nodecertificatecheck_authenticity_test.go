@@ -349,8 +349,11 @@ var _ = Describe("NodeCertificateCheck report authenticity (#155)", Label(minK8s
 	})
 
 	It("keeps report identity immutable for both node-scoped kinds while allowing adoption and same-node refresh (#338)", func() {
+		// A name no other spec uses: the test API server runs no garbage
+		// collector, so a deleted check's objects stay behind, and a later
+		// check of the same name does not take them over (#395).
 		check := &fathomv1.NodeCertificateCheck{
-			ObjectMeta: metav1.ObjectMeta{Name: "nc-identity", Namespace: "default"},
+			ObjectMeta: metav1.ObjectMeta{Name: "nc-report-identity", Namespace: "default"},
 		}
 		Expect(k8sClient.Create(ctx, check)).To(Succeed())
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, check))).To(Succeed()) })
@@ -385,7 +388,7 @@ var _ = Describe("NodeCertificateCheck report authenticity (#155)", Label(minK8s
 			}
 			// Grant this deliberately non-canonical fixture's name so every update
 			// reaches admission; these assertions exercise the policy, not RBAC.
-			Expect(ensureScopedReportRBAC(ctx, k8sClient, k8sClient.Scheme(), check, agentLabels(check), serviceAccount, []string{cm.Name})).To(Succeed())
+			Expect(ensureScopedReportRBAC(ctx, k8sClient, k8sClient, k8sClient.Scheme(), check, agentLabels(check), serviceAccount, []string{cm.Name})).To(Succeed())
 			// The API server's RBAC authorizer may observe a new RoleBinding just
 			// after its storage write completes. Wait for the exact create and
 			// update grants before using it so a propagation race cannot mask

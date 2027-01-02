@@ -78,6 +78,13 @@ regardless of `spec.interval`; when that run completes it records the value in
   verdict, so `status.lastRunTrigger == <value>` means "that run finished".
   `fathomctl run --wait` and automation should match on it rather than on
   `lastRunTime` moving.
+- A run answers only the value it saw when it started. A value written while a
+  run is in progress stays due and gets its own run.
+- An `AddonCheck` backed by a runtime `AddonDefinition` runs from a queue. The
+  value stays pending while the run is queued. It also stays pending when an
+  attempt fails or is refused: `status.latestAttemptReason` and `Ready=False`
+  say why, `lastResult` keeps the previous verdict, and the operator retries
+  with backoff. An operator restart does not lose the request.
 - A run with no annotation, or with the already-consumed value, never clears
   `status.lastRunTrigger`; re-applying a spent value does nothing, and
   removing the annotation after consumption is not itself a change (for
@@ -293,6 +300,7 @@ Freshness and coverage rules:
 | `ReportsAuthentic` | `False / ForgedReportRejected` | One or more reports failed a binding only a writer passing off another node's report can fail — a payload disagreeing with the node-name annotation, or a report at a non-canonical ConfigMap name. The message names the ConfigMaps (up to five) and the reason. The rejected reports are excluded from the aggregate. | Investigate: some principal with ConfigMap write in the namespace is attempting to steer a node's verdict. Check who holds `configmaps` write there, and confirm the report-authenticity `ValidatingAdmissionPolicy` is enforced. |
 | `Ready` | `False / RBACProvisioningFailed` | Per-check ServiceAccount or namespaced report Role/RoleBinding provisioning failed. The Role grants the agent `create` on ConfigMaps plus `get`/`update` only on the names of its current node reports; a legacy owner-referenced binding is drained during migration. The historical verdict is retained. When the failure is during legacy RBAC migration, successful cleanup uses this reason; cleanup failure uses `AgentRevocationFailed`. | Check operator RBAC and admission failures. |
 | `Ready` | `False / AgentRevocationFailed` | Admission enforcement or RBAC provisioning failed and cleanup also failed while revoking the previous agent. The message joins the original provisioning error with the cleanup error; the historical verdict is retained and agent state and coverage are unknown. | Restore Role/RoleBinding update and DaemonSet delete access, then retry. Remove the DaemonSet manually if urgent. |
+| `Ready` | `False / NameCollision` | An object with a name the node-agent needs already exists in the check's namespace and this check does not control it: the `<check>-node-agent` ServiceAccount, NetworkPolicy or DaemonSet, or the `<check>-node-agent-report-access` Role or RoleBinding. A RoleBinding under the earlier binding name, `<check>-node-agent`, that the check does not control and that names the agent's ServiceAccount is reported the same way; one that does not name it is left alone. The operator recognises an object as the check's by its controller owner reference to the check. It leaves the other object as it found it, grants it nothing, and runs no agent; a DaemonSet and report access the check already had are withdrawn. `AgentReady` and `CoverageComplete` carry the same reason, and the historical verdict is retained. The message names each object and what controls it. A collision is not counted as a reconcile error, so `FathomReconcileErrors` does not fire for it; it shows as a `NameCollision` Warning event, this condition, and in time the stale-check alert. | Delete the named object, or recreate the check under another name. For the RoleBinding under the earlier binding name, removing the agent's ServiceAccount from its subjects is enough. The operator looks again every minute, so the check recovers within about a minute of the object going. An object left by a deleted check of the same name clears once garbage collection removes it; one left by `kubectl delete --cascade=orphan` has to be deleted by hand. |
 | `Ready` | `False / DaemonSetProvisioningFailed` | Creating/updating the node-agent DaemonSet failed. | Check admission policies, security policies, and image settings. |
 | `Ready` | `False / AdmissionPolicyProvisioningFailed` | Creating/updating the report-authenticity `ValidatingAdmissionPolicy` or its binding failed. | Check operator RBAC on `admissionregistration.k8s.io` and cluster API support. |
 | `Ready` | `False / NetworkPolicyProvisioningFailed` | Creating/updating the per-check node-agent `NetworkPolicy` failed. | Check operator RBAC on `networking.k8s.io` and admission policies. |
@@ -370,6 +378,7 @@ node identity, an incomplete window freezes `lastResult`, `lastReportName`,
 | `Ready` | `False / NoMatchingNodes` / `AwaitingReports` / `PartialReports` / `AgentRollingOut` | As for `NodeCertificateCheck`; the previous verdict is frozen, not cleared. | As for `NodeCertificateCheck`. |
 | `Ready` | `False / RBACProvisioningFailed` / `AdmissionPolicyProvisioningFailed` / `NetworkPolicyProvisioningFailed` / `DaemonSetProvisioningFailed` | Provisioning failed; the condition is persisted and the historical verdict is retained. Per-check report RBAC uses a namespaced Role granting the agent `create` on ConfigMaps and `get`/`update` only on current report names. During migration, any owned legacy binding to the shared ClusterRole is drained. Early ServiceAccount or legacy-binding RBAC migration failures, and admission-policy failures, attempt access revocation and DaemonSet deletion independently. | As for `NodeCertificateCheck`. |
 | `Ready` | `False / AgentRevocationFailed` | Admission enforcement, item validation, or early ServiceAccount/legacy-binding RBAC migration failed and cleanup also failed. Both access revocation and DaemonSet deletion are attempted independently; the message includes the cleanup error and joins the original failure when applicable. The historical verdict remains retained. | Restore Role/RoleBinding update and DaemonSet delete access, then retry; remove the agent manually if urgent. |
+| `Ready` | `False / NameCollision` | As for `NodeCertificateCheck`, for the names `<check>-node-health-agent` and `<check>-node-health-agent-report-access`. | As for `NodeCertificateCheck`. |
 | `Ready` | `False / EvaluationFailed` | A ConfigMap/Pod list, Node read, or HealthReport write failed during evaluation. The historical result, time, report name, and node results are retained; `AgentReady` is unchanged. | Fix the API or RBAC failure and retry. |
 | `CoverageComplete` | `Unknown / EvaluationFailed` | Current coverage could not be evaluated because an API operation failed; the last complete verdict, time, report name, and node results remain retained. | Fix the API or RBAC failure and retry. |
 | `CoverageComplete` | `True / AllNodesReporting` | Every node in scope published a fresh evaluation. | None. |
@@ -415,9 +424,8 @@ Status fields to start with:
 - `status.lastRunTime` / `status.lastReportName` — when it last ran, and the
   `HealthReport` capturing the current verdict.
 - `status.lastRunTrigger` — last consumed `run-now` value (see
-  [On-demand runs](#on-demand-runs)). A `DNSCheck` evaluates on every
-  reconcile, so the annotation write itself causes the run; this field is what
-  makes it observable.
+  [On-demand runs](#on-demand-runs)). A fresh value runs the check without
+  waiting for `spec.interval`; this field is what makes that run observable.
 
 Rules worth knowing:
 
@@ -431,9 +439,19 @@ Rules worth knowing:
   masking unrelated failures in the aggregate.
 - **An unreachable resolver never satisfies `absent: true`.** That is a network
   fault, not evidence a name was retired, and it reports `Error`.
+- **A check runs once per `spec.interval`.** It also runs when it is first
+  seen, when its spec changes, and on a fresh `run-now` value. A label, another
+  annotation, or a status write is not a trigger.
 - **The next run is scheduled one cadence from when the previous run *started***,
   not from when it finished, so the effective cadence equals the declared one.
-  A minimum gap applies if a run consumes its whole cadence.
+  A minimum gap of five seconds applies to interval-driven runs if a run
+  consumes its whole cadence; a spec change or a fresh `run-now` value is not
+  held back by it.
+- **The schedule is read from `status.lastRunTime`.** A restarted operator, or a
+  replica that takes over leadership, waits out the rest of the interval instead
+  of running every check at once; a check that is overdue runs immediately. A
+  stored start slightly ahead of the operator's clock delays the next run by
+  that skew.
 - **`spec.timeout` bounds the whole run, not each pair.** A check with many pairs
   and a small bound truncates: see `Complete` below.
 

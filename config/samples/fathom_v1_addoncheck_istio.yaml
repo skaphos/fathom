@@ -16,9 +16,10 @@ spec:
         - istio-system
       thresholds:
         restartWarnCount: "3"
-        # A revisioned control plane renames the Deployment; point the check
-        # at it:
+        # A revisioned control plane renames all three; override them together:
         # deploymentName: "istiod-1-30"
+        # injectorWebhookName: "istio-sidecar-injector-1-30"
+        # validatorWebhookName: "istio-validator-1-30-istio-system"
     ztunnel_health:
       # Ambient L4 node proxy. Optional: a sidecar-mode mesh scores Skipped
       # with the absent marker instead of failing.

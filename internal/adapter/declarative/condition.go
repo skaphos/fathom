@@ -11,7 +11,6 @@ import (
 
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -32,8 +31,8 @@ import (
 // Details["skipReason"]="NoMatchingObjects". Named mode: a NotFound name ->
 // the effective Absence posture (Required default -> Fail) with the absent
 // marker. Either mode: a missing condition -> AbsentCondition (default Fail);
-// a status mismatch -> Mismatch (default Fail). Transport and invalid-selector
-// errors -> OutcomeError.
+// a status other than ExpectedStatus -> its StatusOutcomes entry, else Mismatch
+// (default Fail). Transport and invalid-selector errors -> OutcomeError.
 func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	started := time.Now()
 	absent := cc.AbsentCondition
@@ -112,7 +111,7 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 }
 
 func resourceAbsent(err error) bool {
-	return apimeta.IsNoMatchError(err)
+	return crdutil.APINotServed(err)
 }
 
 func (cc ConditionCheck) absentListResult(ec EvalContext, ref adapter.TargetRef, started time.Time) adapter.CheckResult {
@@ -232,6 +231,13 @@ func (cc ConditionCheck) scoreObject(ec EvalContext, obj *unstructured.Unstructu
 	}
 	details["status"] = status
 	if status != cc.ExpectedStatus {
+		if o, ok := cc.StatusOutcomes[status]; ok {
+			mismatch = o
+		}
+		if mismatch == adapter.OutcomePass {
+			return result(ec.Family, ref, adapter.OutcomePass,
+				fmt.Sprintf("%s condition %s is %s", cc.Kind, cc.ConditionType, status), details, started)
+		}
 		details["expectedStatus"] = cc.ExpectedStatus
 		return result(ec.Family, ref, mismatch,
 			fmt.Sprintf("%s condition %s is %q, want %q", cc.Kind, cc.ConditionType, status, cc.ExpectedStatus), details, started)

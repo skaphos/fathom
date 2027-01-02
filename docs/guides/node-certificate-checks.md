@@ -307,6 +307,31 @@ probe image. The operator passes it to the DaemonSet via `--node-agent-image`
   it is left untouched for administrators to remove after checking for
   external bindings.
 
+### Names the agent uses
+
+A check named `<check>` needs these names in its own namespace:
+
+| Object | Name |
+| --- | --- |
+| ServiceAccount, DaemonSet, NetworkPolicy | `<check>-node-agent` |
+| Role, RoleBinding | `<check>-node-agent-report-access` |
+
+The operator only changes an object that this check controls, which means
+the object carries a controller owner reference to the check. If one of these
+names is already taken by an object the check does not control, the operator
+leaves that object exactly as it is, binds nothing to it, runs no agent, and
+reports `Ready=False / NameCollision` with the object's kind and name. Delete
+that object, or recreate the check under another name. The operator looks
+again every minute, so the check recovers within about a minute of the object
+going.
+
+A RoleBinding under the earlier binding name (`<check>-node-agent`) that the
+check does not control and that names the agent's ServiceAccount stops
+provisioning and is reported in the same way. Delete the RoleBinding, or remove
+the agent's ServiceAccount from its subjects, and the check recovers within
+about a minute. One that does not name the agent's ServiceAccount is left
+alone. One that the check controls has its subjects cleared.
+
 ## Security posture
 
 The agent is built for least privilege:
