@@ -484,7 +484,7 @@ fathomctl uninstall [--purge-crds [--export <file>]] [--delete-namespace] [-y|--
 | Flag | Default | Notes |
 | --- | --- | --- |
 | `--purge-crds` | off | Also delete every Fathom custom resource and every `fathom.skaphos.io` CRD. |
-| `--export <file>` | — | With `--purge-crds` only: write every Fathom resource to this file first. |
+| `--export <file>` | — | With `--purge-crds` only: write every Fathom resource to this file first. The file must not exist: an export is never overwritten. |
 | `--delete-namespace` | off | Delete the release namespace after the operator is removed. |
 | `-y, --yes` | off | Skip the confirmation prompt. |
 | `--timeout <duration>` | `5m` | Bound on every wait: object deletion and CRD removal. |
@@ -518,21 +518,76 @@ left, `--purge-crds` still purges them.
 `--purge-crds` prints a count for each of the nine kinds (AddonDefinition,
 AddonDefinitionBinding, AddonCheck, DNSCheck, NodeCertificateCheck,
 NodeHealthCheck, HealthCheck, ClusterHealth, HealthReport) and, without
-`--export`, says nothing will be saved. It then deletes every resource and
-every CRD and waits for their removal.
+`--export`, says nothing will be saved. It then prints `Purging <n> Fathom
+resource(s) …`, deletes every resource and every CRD, and waits for their
+removal. Only what was listed is deleted: a resource must still have the UID
+and resourceVersion it was listed with, and a CRD the UID. No CRD is deleted
+while a resource of the group exists, because deleting a CRD deletes its
+resources, exported or not.
 
-`--export <file>` writes one multi-document YAML file atomically (a temporary
-file, then a rename) before anything is deleted. If writing fails, nothing is
+`--export <file>` writes one multi-document YAML file before anything is
+deleted. The file is written under a temporary name, flushed to disk and then
+renamed, so it is never seen half-written. If writing fails, nothing is
 deleted and the exit code is `1`. The operator can still write (a HealthReport,
 say) until it stops, so once it has, the resources are listed again; if they
-changed, the file is rewritten from that list before the purge, and the
-deleted count comes from it. If that rewrite fails, the release is already
-removed but no resource or CRD is deleted. Each resource is stripped of `status` and of
+changed, the file is rewritten from that list before the purge. The number in
+`Purging <n>` and `Deleted <n>` is the number of resources in that list. If
+that rewrite fails, the release is already removed but no resource or CRD is
+deleted. Each resource is stripped of `status` and of
 `uid`, `resourceVersion`, `managedFields`, `creationTimestamp`, `generation`,
 `ownerReferences`, `finalizers` and the deletion fields, so
 `kubectl apply -f <file>` recreates it after a reinstall. Restored resources
 carry no owner references: HealthReports no longer point at their checks, so
 they are not garbage-collected with them.
+
+**An export is never overwritten.** If `<file>` exists, the verb refuses with
+`export-exists` before anything changes: the file may be the only copy of
+resources an earlier run deleted. With nothing left to uninstall, no export is
+written, so an existing file is not looked at: the verb prints
+`Fathom is not installed; nothing to remove.` and exits `0`.
+
+What happens to the file when the verb stops depends on whether the purge had
+started, which the `Purging` line marks:
+
+- **Before the `Purging` line.** No resource was deleted. The verb removes
+  the file it wrote and says so on stderr, so the same command can be run
+  again. If it cannot remove the file, it says that instead.
+- **After the `Purging` line.** The file is always kept, whatever the deletes
+  returned: a delete that failed with a timeout or a broken connection may
+  have been carried out. The error ends with
+  `<file> holds every resource this run deleted or may have deleted`. Keep
+  the file, and pass another file name to `--export` on the next run, which
+  exports only what is still in the cluster. This also holds when the first
+  delete was refused outright and nothing was deleted: the verb does not try
+  to tell the cases apart.
+
+An interrupted run (Ctrl-C, a killed process) removes nothing. If its output
+does not show the `Purging` line, no resource was deleted and the file can be
+removed. An empty file is the reserved name of a run that was interrupted
+before it wrote anything, and a `.fathom-export-*` file beside it is its
+unfinished copy; both can be removed.
+
+To restore from several exports, apply them in the order they were written. A
+resource that is in two of them was changed or replaced in between, and the
+later file holds what was in the cluster last.
+
+#### When a purge stops
+
+Every case below exits `1` and names each resource concerned. Running the
+command again is always safe.
+
+| What you see | What happened | What to do |
+| --- | --- | --- |
+| `export-exists` | `<file>` exists. Nothing was changed. | Keep the file and rerun with a file name that is not in use. If the message says the file is empty, it is left from an interrupted run: remove it. |
+| `held-by-finalizer` | A Fathom resource carries a finalizer other than `foregroundDeletion` and `orphan`, the two that Kubernetes adds to a resource during deletion and removes itself. It would stay behind after every other resource was deleted. Nothing was changed. | Find out what set the finalizer and let it finish; Fathom sets none. Only if its owner is gone for good, remove that one entry with the `kubectl patch` the message shows for it; the command names the entry's place in the list and does nothing if another finalizer is there by then. Do not set `finalizers` to null: that removes every finalizer. Then rerun. |
+| `the release is removed but no Fathom resource or CRD was deleted: a finalizer now holds <resource>` | The finalizer appeared while the operator stopped. The release is gone; every resource and CRD is still there. | As above, then rerun the same command. |
+| `<resource> was replaced after it was listed and was not deleted`, or `changed after it was listed` | The resource in the cluster is no longer the one that was listed and exported, so it was left alone. Resources deleted before it are gone. | Keep `<file>` and rerun with another `--export` file name. The next run lists and exports the resource as it is now. |
+| `<resource> was created again after it was deleted`, or `<n> Fathom resource(s) were created while the purge ran` | Something created resources after the export was written. They are in no export and were left alone. | Stop whatever creates them. Keep `<file>` and rerun with another `--export` file name. |
+| `delete Fathom resources: still present after <timeout>: <resource>` | The API server had not finished deleting it, for example while its dependents go. The other resources are deleted. | Keep `<file>` and rerun with a longer `--timeout` and another `--export` file name. |
+| `delete Fathom CRDs: still present after <timeout>: <CRD>` | Every resource is deleted. The CRDs were still being removed; the API server takes a CRD's own cleanup finalizer off when it is done. | Keep `<file>` and rerun with a longer `--timeout`. There is nothing left to export, so leave `--export` out or give it another name. |
+| `delete <resource>: <error>` after the `Purging` line, for example a timeout or a lost connection | The API server did not confirm the delete. It may have been carried out all the same. | Keep `<file>` and rerun with another `--export` file name. |
+| `remove operator-created objects: still present after <timeout>: <object>` | An object the operator created had not gone, or exists again. No Fathom resource or CRD was deleted. If it names a finalizer, something else holds the object. | Rerun, with a longer `--timeout` if the cluster needs more time. |
+| `the list expired twice before it was read to the end` | The API server dropped a long list twice while it was being read. | Rerun. Before the `Purging` line nothing was deleted; after it, keep `<file>` and use another `--export` file name. |
 
 `--delete-namespace` lists every object in the namespace before anything is
 removed and names those Fathom did not create. Objects Kubernetes creates in
@@ -628,6 +683,8 @@ the release is pending or failed, or more than one Fathom release exists.
 | `rollback-refused` | upgrade | `--rollback-on-failure` with an incompatible CRD change in the plan. |
 | `unknown-kinds` | uninstall | `--purge-crds` found a `fathom.skaphos.io` CRD this `fathomctl` cannot enumerate — a kind it does not know (from a newer release), or a CRD that serves no version at all — so it could not count or export its resources. Known kinds are enumerated at whatever version their live CRD serves. Use the `fathomctl` from the installed release. |
 | `confirmation-required` | uninstall | A destructive uninstall without a terminal and without `--yes`. |
+| `export-exists` | uninstall | `--export <file>` names a file that exists, and there is something to uninstall. An export is never overwritten: it may be the only copy of resources an earlier run deleted. Nothing was changed; pass another file name. See [When a purge stops](#when-a-purge-stops). |
+| `held-by-finalizer` | uninstall | `--purge-crds` found a Fathom resource with a finalizer other than `foregroundDeletion` and `orphan`, the two that Kubernetes adds to a resource during deletion and removes itself. Each resource is named with its finalizer. Nothing was changed. See [When a purge stops](#when-a-purge-stops). |
 
 Supplying image values is a usage error rather than a refusal reason; it also
 exits `1` before anything changes.
