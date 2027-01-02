@@ -667,36 +667,130 @@ func TestReleaseCIGateImportsOnlyTheStandardLibrary(t *testing.T) {
 	}
 }
 
-// TestScriptsRunEmbeddedPythonIsolated: every script here that runs embedded
-// Python does so in isolated mode, as they all run inside a checkout.
+// pythonMention finds the interpreter by any of its names: python, python3,
+// python3.14, with or without a path in front.
+var pythonMention = regexp.MustCompile(`python[0-9.]*`)
+
+// pythonNotInvoked lists the lines that name the interpreter without running
+// it.
+var pythonNotInvoked = []string{
+	`for tool in git curl python3; do`, // check-release-ci.sh: is it on PATH?
+}
+
+// unisolatedPython returns the lines of a shell script that run Python
+// outside isolated mode. It does not try to tell how Python is run: a -c
+// string, a heredoc, a file, a module, through env, or from a variable that
+// holds the interpreter. Every mention of the interpreter has to be followed
+// directly by -I, or the line is reported.
+func unisolatedPython(script string) []string {
+	var found []string
+	for number, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || slices.Contains(pythonNotInvoked, trimmed) {
+			continue
+		}
+		for _, at := range pythonMention.FindAllStringIndex(line, -1) {
+			if at[0] > 0 && isWordByte(line[at[0]-1]) {
+				continue // part of a longer word, such as "ipython"
+			}
+			rest := line[at[1]:]
+			if rest != "" && isWordByte(rest[0]) {
+				continue // part of a longer word, such as "python_version"
+			}
+			fields := strings.Fields(rest)
+			if rest == "" || !strings.ContainsAny(rest[:1], " \t") || len(fields) == 0 || fields[0] != "-I" {
+				found = append(found, fmt.Sprintf("line %d: %s", number+1, trimmed))
+				break
+			}
+		}
+	}
+	return found
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// TestScriptsRunEmbeddedPythonIsolated: every script here that runs Python
+// does so in isolated mode, as they all run inside a checkout.
 func TestScriptsRunEmbeddedPythonIsolated(t *testing.T) {
 	t.Parallel()
 	scripts, err := filepath.Glob("*.sh")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("no scripts found: %v", err)
 	}
-	invocation := regexp.MustCompile(`python3?\s+-\S*`)
-	found := 0
+	mentions := 0
 	for _, script := range scripts {
 		raw, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for number, line := range strings.Split(string(raw), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "#") {
-				continue
-			}
-			for _, call := range invocation.FindAllString(line, -1) {
-				found++
-				if call != "python3 -I" {
-					t.Errorf("%s:%d runs %q: want python3 -I first, so that only the standard library is imported",
-						script, number+1, call)
-				}
-			}
+		mentions += len(pythonMention.FindAllString(string(raw), -1))
+		for _, line := range unisolatedPython(string(raw)) {
+			t.Errorf("%s %s\n  runs Python outside isolated mode: put -I directly after the interpreter, "+
+				"so that only the standard library is imported", script, line)
 		}
 	}
-	if found == 0 {
-		t.Error("found no embedded Python at all: this test no longer matches how the scripts run it")
+	if mentions == 0 {
+		t.Error("found no Python in any script: this test no longer matches how the scripts run it")
+	}
+	// A helper file would be run by path, from inside the checkout.
+	if helpers, _ := filepath.Glob("*.py"); len(helpers) > 0 {
+		t.Errorf("scripts/ holds Python files %v: keep Python embedded in the scripts, where this test reads it", helpers)
+	}
+}
+
+// TestUnisolatedPythonFindsEveryForm feeds the check above each way a script
+// can run Python.
+func TestUnisolatedPythonFindsEveryForm(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		`python3 -c "${judge}" run`,
+		`python3 - "$workdir" <<'PYEOF'`,
+		`python3 <<'PYEOF'`,
+		`python3 helper.py`,
+		`python3 scripts/helper.py "$1"`,
+		`python -m pip install reuse`,
+		`python3 -m json.tool < answer.json`,
+		`python3.14 -c 'import json'`,
+		`/usr/bin/python3 -c 'import json'`,
+		`env python3 -c 'import json'`,
+		`exec python3`,
+		`PYTHON=python3`,
+		`PYTHON="${PYTHON:-python3}"`,
+		`"$(command -v python3)" -c 'import json'`,
+		`line=$(python3 -c "${judge}" run 2>/dev/null)`,
+		`echo '{}' | python3 -c 'import json'`,
+		`python3 -E -I -c 'import json'`,
+		`python3 -Ic 'import json'`,
+		`python3 -i -c 'import json'`,
+		`python3 --version`,
+		`  python3 -c 'import json' # python3 -I`,
+	} {
+		if got := unisolatedPython(line); len(got) != 1 {
+			t.Errorf("%q: found %q, want the line reported", line, got)
+		}
+	}
+	for _, line := range []string{
+		`python3 -I -c "${judge}" run`,
+		`python3 -I - "$workdir" <<'PYEOF'`,
+		`python3 -I <<'PYEOF'`,
+		`python3 -I helper.py`,
+		`python -I -m pip install reuse`,
+		`python3.14 -I -c 'import json'`,
+		`env python3 -I -c 'import json'`,
+		`line=$(python3 -I -c "${judge}" run 2>/dev/null)`,
+		`python3 -I \`,
+		`# python3 -c 'import json'`,
+		`  # Requires python3 (jq is not a repository dependency).`,
+		`for tool in git curl python3; do`,
+		`ipython3 -c 'import json'`,
+		`python_version="3.14"`,
+		`echo no interpreter here`,
+	} {
+		if got := unisolatedPython(line); len(got) != 0 {
+			t.Errorf("%q: found %q, want nothing", line, got)
+		}
 	}
 }
 

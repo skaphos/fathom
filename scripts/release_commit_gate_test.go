@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -250,6 +251,8 @@ func TestReleaseCommitFailsClosed(t *testing.T) {
 	})
 }
 
+var pinnedCheckout = regexp.MustCompile(`^actions/checkout@[0-9a-f]{40}$`)
+
 // releaseWorkflowProblems reports changes to release.yml that could bypass
 // either gate: the release commit check, or the wait for CI and e2e. It allows
 // only the keys known to be harmless, so a new one has to be considered here.
@@ -267,8 +270,10 @@ func TestReleaseCommitFailsClosed(t *testing.T) {
 func releaseWorkflowProblems(t *testing.T, raw string) []string {
 	t.Helper()
 	var problems []string
+	// Any line that starts or ends a document, whatever follows the marker
+	// on it. The workflow has no such line, not even a leading one.
 	for _, line := range strings.Split(raw, "\n") {
-		if line == "---" || line == "..." || strings.HasPrefix(line, "--- ") {
+		if strings.HasPrefix(line, "---") || strings.HasPrefix(line, "...") {
 			problems = append(problems, "workflow holds a YAML document marker")
 		}
 	}
@@ -289,7 +294,9 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 	checkCommitGate := func(job string, steps []any) {
 		checkout, _ := steps[0].(map[string]any)
 		gate, _ := steps[1].(map[string]any)
-		if uses, _ := checkout["uses"].(string); !strings.HasPrefix(uses, "actions/checkout@") {
+		// actions/checkout itself, at a full commit: not a fork, a path
+		// inside it, or a tag or branch that can move.
+		if uses, _ := checkout["uses"].(string); !pinnedCheckout.MatchString(uses) {
 			problems = append(problems, job+" job: first step is not the checkout")
 		}
 		allowOnly(job+" checkout step", checkout, "name", "uses", "with")
@@ -441,6 +448,7 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		commitGate = "      - name: Check the tag is a release commit on main\n"
 		ciGate     = "      - name: Wait for CI and the full e2e suite to pass on this commit\n"
 		recheck    = "      - name: Check CI and e2e are still green on this commit\n"
+		checkout   = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
 		fetch      = "          fetch-depth: 0\n"
 		ciRun      = "        run: ./scripts/check-release-ci.sh HEAD\n"
 		token      = "          GH_TOKEN: ${{ github.token }}\n"
@@ -462,6 +470,8 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"second env block", "", jobs, "\nenv:\n  BASH_ENV: ./scripts/env.sh\n" + jobs, notStrict},
 		{"second jobs block", "", "\n  verify-public:\n", "\njobs:\n  verify-public:\n", notStrict},
 		{"second document", "", jobs, "\n---\n" + jobs, "workflow holds a YAML document marker"},
+		{"second document, marker with a tag", "", jobs, "\n---\t!!map\n" + jobs, "workflow holds a YAML document marker"},
+		{"second document after an end marker", "", jobs, "\n...\n" + jobs, "workflow holds a YAML document marker"},
 		{"second run in a gate step", "checks", ciRun, ciRun + "        run: echo skipped\n", notStrict},
 		{"second run in the commit gate", "release", commitGate, commitGate + "        run: echo skipped\n", notStrict},
 
@@ -475,6 +485,10 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"release without the checks", "release", "    needs: checks\n", "", "release job does not need the checks job"},
 		{"release needs another job", "release", "    needs: checks\n", "    needs: verify-public\n", "release job does not need the checks job"},
 		{"release checkout ref", "release", fetch, fetch + "          ref: main\n", "release checkout input sets ref"},
+		{"release checkout of another repository", "release", fetch, fetch + "          repository: example/fork\n", "release checkout input sets repository"},
+		{"release checkout at a tag", "release", checkout, "      - uses: actions/checkout@v7\n", "release job: first step is not the checkout"},
+		{"release checkout from a fork", "release", checkout, "      - uses: example/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n", "release job: first step is not the checkout"},
+		{"release checkout of a path in the action", "release", checkout, "      - uses: actions/checkout/sub@3d3c42e5aac5ba805825da76410c181273ba90b1\n", "release job: first step is not the checkout"},
 		{"release gate if", "release", commitGate, commitGate + "        if: false\n", "release commit gate step sets if"},
 		{"release gate continue-on-error", "release", commitGate, commitGate + "        continue-on-error: true\n", "release commit gate step sets continue-on-error"},
 		{"release gate shell", "release", commitGate, commitGate + "        shell: bash {0} || true\n", "release commit gate step sets shell"},
@@ -501,6 +515,7 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"checks needs", "checks", checks, checks + "    needs: verify-public\n", "checks job sets needs"},
 		{"checks with a write scope", "checks", "      actions: read\n", "      actions: read\n      packages: write\n", "checks job permissions are not contents: read and actions: read"},
 		{"checks checkout ref", "checks", fetch, fetch + "          ref: main\n", "checks checkout input sets ref"},
+		{"checks checkout at a branch", "checks", checkout, "      - uses: actions/checkout@main\n", "checks job: first step is not the checkout"},
 		{"checks commit gate if", "checks", commitGate, commitGate + "        if: false\n", "checks commit gate step sets if"},
 		{"checks step before gates", "checks", commitGate, "      - run: echo early\n" + commitGate, "checks job is not the checkout and the two gates"},
 		{"checks step between gates", "checks", ciGate, "      - run: echo between\n" + ciGate, "checks job is not the checkout and the two gates"},
