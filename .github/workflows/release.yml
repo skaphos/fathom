@@ -19,8 +19,49 @@ env:
   CATALOG_NAME: fathom-operator-catalog
 
 jobs:
+  checks:
+    name: Wait for CI and e2e on the tagged commit
+    # Waits for the CI and e2e runs that the push of this commit to main
+    # started, and fails unless both passed (scripts/check-release-ci.sh). It
+    # starts no run of its own, and can wait for most of an hour, so it is a
+    # separate job that can only read:
+    #   contents:read - check out the tagged commit; the scripts come from it
+    #   actions:read  - read this repository's workflow runs and jobs with the
+    #                   job token
+    # While the repository is public those reads also work with no token, but
+    # only at the anonymous rate limit of 60 requests an hour for the runner's
+    # address, and not at all if the repository ever becomes private. The
+    # token with actions:read avoids both. The release job, the only one that
+    # can write, does not start until this job has passed.
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    # Above the script's own 90-minute limit, so that the script reports why
+    # it gave up.
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag is a release commit on main
+        # Before the wait, so a mistaken tag fails in seconds. The release job
+        # checks again on its own checkout.
+        run: ./scripts/check-release-commit.sh "${GITHUB_REF_NAME}" HEAD
+
+      - name: Wait for CI and the full e2e suite to pass on this commit
+        # HEAD is the tagged commit, the same one the release job builds: both
+        # jobs check out the commit this run was triggered for. See RELEASE.md,
+        # "If CI or e2e did not pass".
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/check-release-ci.sh HEAD
+
   release:
     name: Publish operator images
+    needs: checks
     # Least-privilege scopes for a signing/attesting release job:
     #   contents:write     - create the GitHub release and upload assets (install.yaml, SBOMs)
     #   packages:write      - push operator/probe/node-agent/bundle/catalog images + Helm chart to GHCR
@@ -28,11 +69,15 @@ jobs:
     #   id-token:write      - mint the OIDC token for keyless cosign signing + attestations
     #   attestations:write  - record build provenance (actions/attest-build-provenance) and
     #                         SBOM attestations (actions/attest)
+    #   actions:read        - read the CI and e2e runs again before building (see the
+    #                         third step); the same reads, for the same reasons, as in
+    #                         the checks job
     permissions:
       contents: write
       packages: write
       id-token: write
       attestations: write
+      actions: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +90,16 @@ jobs:
         # It complements the tag ruleset (RELEASE.md, "Who can trigger a
         # release").
         run: ./scripts/check-release-commit.sh "${GITHUB_REF_NAME}" HEAD
+
+      - name: Check CI and e2e are still green on this commit
+        # Again, and before anything is built: "Re-run failed jobs" re-runs
+        # this job without the checks job once that one has passed, and a CI
+        # or e2e run can have been re-run and gone red in between. The checks
+        # job has done the waiting, so this gives up after five minutes.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CI_TIMEOUT: "300"
+        run: ./scripts/check-release-ci.sh HEAD
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

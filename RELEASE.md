@@ -44,6 +44,10 @@ creates the `vX.Y.Z` tag. Do not edit the release PR title when merging: the
 release workflow accepts only the exact `chore(main): release X.Y.Z` subject, so
 an edited title means the release is not published.
 
+The merge publishes the tag and nothing else. The release workflow first waits
+for CI and e2e to pass on the release commit, so expect the release about an
+hour later (see [CI and e2e must pass first](#ci-and-e2e-must-pass-first)).
+
 ### Upgrade-path upkeep
 
 `deploy/helm/fathom-operator/upgrade-path.yaml` ships in the chart and is
@@ -74,49 +78,58 @@ the unreleased entry carries the version being cut.
 
 Tag creation triggers `.github/workflows/release.yml`, which:
 
-1. Runs `scripts/check-release-commit.sh` and stops, before anything is built,
-   pushed or signed, unless the tagged commit is a release commit on `main` (see
-   [Who can trigger a release](#who-can-trigger-a-release)).
-2. Builds and pushes the operator image (`fathom-operator:vX.Y.Z`) to GHCR as a
+1. In a read-only `checks` job, runs `scripts/check-release-commit.sh` and
+   stops unless the tagged commit is a release commit on `main` (see
+   [Who can trigger a release](#who-can-trigger-a-release)). Then runs
+   `scripts/check-release-ci.sh`, which waits for the CI and e2e runs of that
+   commit and stops unless both passed (see
+   [CI and e2e must pass first](#ci-and-e2e-must-pass-first)). The `release`
+   job, which does everything below, starts only when this job has passed.
+2. Runs both scripts again on the `release` job's own checkout, before
+   anything is built, pushed or signed. They run again because re-running a
+   failed `release` job does not re-run a `checks` job that passed. Here
+   `scripts/check-release-ci.sh` gives up after five minutes: the `checks` job
+   has done the waiting.
+3. Builds and pushes the operator image (`fathom-operator:vX.Y.Z`) to GHCR as a
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-3. Builds and pushes the probe image (`fathom-probe:vX.Y.Z`) to GHCR as a
+4. Builds and pushes the probe image (`fathom-probe:vX.Y.Z`) to GHCR as a
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-4. Builds and pushes the node-agent image (`fathom-node-agent:vX.Y.Z`) to GHCR
+5. Builds and pushes the node-agent image (`fathom-node-agent:vX.Y.Z`) to GHCR
    as a multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-5. Generates `dist/install.yaml` from `config/default`.
-6. Builds and pushes the OLM bundle image.
-7. Builds and pushes the OLM catalog image (via `opm`).
-8. Packages and pushes the Helm chart to `oci://ghcr.io/skaphos/charts`.
-9. Cross-compiles the `fathomctl` CLI for `linux`, `darwin`, and `windows` on
+6. Generates `dist/install.yaml` from `config/default`.
+7. Builds and pushes the OLM bundle image.
+8. Builds and pushes the OLM catalog image (via `opm`).
+9. Packages and pushes the Helm chart to `oci://ghcr.io/skaphos/charts`.
+10. Cross-compiles the `fathomctl` CLI for `linux`, `darwin`, and `windows` on
    `amd64` and `arm64` (`scripts/fathomctl-dist.sh` via the `fathomctl-dist`
    task) into one archive per platform plus
    `fathomctl_X.Y.Z_checksums.txt`. The CLI is a client tool and ships as
    archives only; it is never published as a container image. The "Build
    fathomctl release archives" step passes the digests of the operator, probe
-   and node-agent images pushed in steps 2–4 as `FATHOM_OPERATOR_DIGEST`,
+   and node-agent images pushed in steps 3–5 as `FATHOM_OPERATOR_DIGEST`,
    `FATHOM_PROBE_DIGEST` and `FATHOM_NODE_AGENT_DIGEST`; the script rejects a
    value that is not a `sha256:` digest, and rejects one or two digests (all
    three or none, so a release never ships tag-pinned by accident), and links all three into the binary,
    so `fathomctl install` and `upgrade` deploy this release's images by
    digest. A binary built without them is a development build that installs
    by tag.
-10. Generates one SPDX SBOM per platform for the operator, probe, and
+11. Generates one SPDX SBOM per platform for the operator, probe, and
    node-agent images (six in all) with `scripts/generate-sboms.sh`, each from
    the platform's immutable manifest digest. Attests each SBOM to the platform
    digest it describes (`actions/attest`) and pushes that attestation to GHCR
    next to the image. Both happen before the images are signed, so an SBOM
    failure leaves no signed image.
-11. Signs every published image and the chart with keyless cosign signatures and
+12. Signs every published image and the chart with keyless cosign signatures and
    records SLSA build provenance (`actions/attest-build-provenance`) for the
    operator image, probe image, node-agent image, OLM bundle, OLM catalog, and
    Helm chart. Signs the `fathomctl` checksums file with `cosign sign-blob`
    (bundle `fathomctl_X.Y.Z_checksums.txt.sigstore.json`) and records build
    provenance for every `fathomctl` archive, `install.yaml`, and the SBOM
    files.
-12. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
+13. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
    `fathomctl` archives, checksums, and signature bundle attached, plus
    auto-generated release notes.
-13. In a follow-up `verify-public` job, runs `scripts/check-ghcr-public.sh`
+14. In a follow-up `verify-public` job, runs `scripts/check-ghcr-public.sh`
    against `fathom-operator`, `fathom-probe`, `fathom-node-agent`,
    `charts/fathom-operator`, `fathom-operator-bundle`, and
    `fathom-operator-catalog` and fails the release if any of them cannot be
@@ -133,12 +146,89 @@ creations**, **Restrict updates** and **Restrict deletions** enabled
 
 `scripts/check-release-commit.sh` then checks the tag itself. The commit must
 be on `main`, carry the release PR's `chore(main): release X.Y.Z` subject, and
-change `.release-please-manifest.json` to the tag's version. This catches
-mistaken tags; the ruleset matters as well because a tag-triggered workflow
-runs from the tagged commit.
+change `.release-please-manifest.json` to the tag's version.
+
+A valid tag still publishes nothing by itself: `scripts/check-release-ci.sh`
+then requires CI and e2e to have passed on that commit (next section). The
+workflow has no input or setting that skips this for one release.
+
+Both checks catch mistaken tags; the ruleset matters as well because a
+tag-triggered workflow runs from the tagged commit.
 
 Releases are cut from `main` only. Backport releases from other branches are
-not supported: the check rejects them.
+not supported: the checks reject them.
+
+### CI and e2e must pass first
+
+The release tag is pushed about a minute after the release PR merges, while the
+CI and e2e runs that the same merge started on `main` are still going. The
+`checks` job waits for those two runs. It starts no run of its own, so the e2e
+suite runs once per release commit, and the job needs only read access
+(`contents: read`, `actions: read`).
+
+The tag is public from the moment it is pushed, and with it the source at that
+commit. What waits is everything built from it: the images, the chart, the
+release files and the GitHub Release. A `vX.Y.Z` tag without a GitHub Release
+is a release that is still waiting, or one that did not pass.
+
+For each of `ci.yml` and `e2e.yml`, the job requires all of the following:
+
+- A run for the tagged commit, started by the push to `main`. Runs for pull
+  requests, other branches or other commits do not count.
+- That run completed with the conclusion `success`.
+- Every job of the run's latest attempt passed. The only job that may be
+  skipped is CI's `DCO`, which runs on pull requests only.
+- Every job that a push to `main` runs is in the run's job list, by name. A
+  run whose job list is empty or short does not pass.
+- For e2e, a job ran for every shard of the full matrix, as
+  `scripts/e2e-shards.sh` lists it. A push to `main` always plans the full
+  matrix, whatever the commit changes, so a release commit gets it too. The
+  job checks this shard by shard and does not take it on trust.
+
+| What the job finds | What it does |
+| --- | --- |
+| Both runs passed | Passes; the `release` job starts |
+| A run is queued or running, including one being re-run | Waits, polling every minute, for up to 90 minutes |
+| A run failed, was cancelled or timed out | Fails at once |
+| A job was skipped, or a job or shard did not run | Fails at once |
+| No run for the commit | Waits 5 minutes for it to appear, then fails |
+| The GitHub API answers 401 or 404 (bad token, wrong repository) | Fails at once |
+| The GitHub API answers 403 and it is not a rate limit (the token lacks a permission) | Fails at once, with GitHub's message in the log |
+| The GitHub API cannot be read otherwise (rate limit, server error) | Retries, and fails after 90 minutes |
+
+A 429 is always taken as a rate limit. A 403 is one only when it carries
+`x-ratelimit-remaining: 0` or a `retry-after` header, or its message names the
+limit.
+
+A failed `checks` job publishes nothing: no image, chart, signature or GitHub
+Release. See [If CI or e2e did not pass](#if-ci-or-e2e-did-not-pass).
+
+e2e takes about 35 minutes and the build about 25, so a release appears about
+an hour after the release PR merges. The e2e jobs set no `timeout-minutes`, so
+a shard that hangs shows up here as the 90-minute timeout, not as a failed run.
+
+`e2e.yml` cancels a run on `main` when the next push arrives. The run of a
+release commit is the exception: it has a concurrency group of its own, so a
+merge that follows the release PR does not cancel it.
+
+Neither check has run in a real release yet: both were added after 0.7.0. They
+are tested against a fake API, and `scripts/check-release-ci.sh` was run
+read-only against the runs of past commits, including the 0.6.0 and 0.7.0
+release commits. The first release after 0.7.0 still has to show that:
+
+- the `checks` job can read the runs and jobs with its job token;
+- a run that was re-run is judged by its latest attempt (seen so far only on
+  re-run pull-request runs);
+- the e2e run of a release commit gets its own concurrency group;
+- the `release` job's own check of CI and e2e, its third step, passes with the
+  job token;
+- if `checks` fails, **Re-run failed jobs** on the Release run also runs the
+  `release` job that was skipped. The recovery steps under
+  "If CI or e2e did not pass" depend on it, and it can only be seen when a
+  release really has to be recovered. Until then it rests on GitHub's
+  documented behaviour.
+
+Remove this paragraph after that release.
 
 ## 5. Verify the Release
 
@@ -636,6 +726,13 @@ unchanged.
   rebuilds it and replaces any images it had already pushed. Do not use
   **Re-run all jobs** once the `release` job has published: it builds again and
   points the published tags at new digests.
+- A re-run of the `release` job checks CI and e2e again before it builds
+  anything. If either run was re-run in the meantime and is red, or has been
+  running for more than five minutes, the retry stops at the step "Check CI and
+  e2e are still green on this commit". Get that run green, then use **Re-run
+  failed jobs** again.
+- If the `checks` job failed, nothing was published. See
+  [If CI or e2e did not pass](#if-ci-or-e2e-did-not-pass).
 - A re-run uses the workflow from the tagged commit, so a fix merged to `main`
   afterwards does not reach it. Cut a patch release instead. Moving the tag to
   the fix fails the release-commit check.
@@ -645,7 +742,57 @@ unchanged.
 - If Release Please generated the wrong version or notes, fix the underlying
   commits and let it regenerate the next release PR.
 - Manual tag creation should be reserved for emergency recovery only. Tag the
-  release commit itself; the check rejects any other.
+  release commit itself; the check rejects any other. A manual tag waits for CI
+  and e2e like any other.
+
+### If CI or e2e did not pass
+
+The `checks` job log names each run it judged, with a link. Nothing was
+published, so there is nothing to clean up. Leave the tag where it is. On a
+retry of the `release` job, the same lines are in its third step, and whatever
+the failed first attempt pushed stays as it is until the retry gets through.
+
+- **A run failed on a flake, or was cancelled.** Open that run and re-run its
+  failed or cancelled jobs. Then use **Re-run failed jobs** on the Release run.
+  You do not have to wait in between: the `checks` job waits for a run that is
+  being re-run.
+- **The job gave up after 90 minutes while a run was still going.** Let the run
+  finish, then use **Re-run failed jobs** on the Release run.
+- **The release commit is really broken.** Fix it on `main` and cut a patch
+  release. Version X.Y.Z then exists only as a tag and a changelog entry, with
+  no GitHub Release and no artifacts. Do not move the tag to the fix: the
+  release-commit check rejects it.
+
+  The tag still counts as the last release for the two gates that compare
+  against the highest `v*` tag, `scripts/check-crd-compat.sh` and
+  `scripts/upgrade_path_gate_test.go`. For the patch this means:
+
+  - The CRDs at X.Y.Z are the compatibility baseline. Taking back a field that
+    only X.Y.Z added counts as an incompatible change, although nobody
+    received it.
+  - An `upgrade-path.yaml` entry for X.Y.Z counts as released and cannot be
+    edited or removed, although no X.Y.Z `fathomctl` exists. With
+    `stop: true`, it sends users to a `fathomctl` they cannot download.
+
+  Neither gate can skip a tag yet. If the patch needs either change, do not
+  get it through with an allowlist entry: that would ship in `fathomctl` as a
+  sanctioned change to a release nobody has. Raise it with the maintainers
+  before merging the fix.
+- **There is no run for the commit.** GitHub starts both runs when the release
+  PR merges, and they cannot be started by hand. If they show up late, use
+  **Re-run failed jobs** on the Release run. If they never do, or a run was
+  deleted, cut a patch release.
+
+To see what the job would decide, run the same script from a checkout of the
+tag. Check the tag out first: the script holds the runs to the job names and
+the shard list in the working tree, and those have to be the tag's own. It only
+reads, and `RELEASE_CI_TIMEOUT=0` makes it answer once and exit:
+
+```bash
+git switch --detach vX.Y.Z
+GITHUB_REPOSITORY=skaphos/fathom GH_TOKEN="$(gh auth token)" RELEASE_CI_TIMEOUT=0 \
+  ./scripts/check-release-ci.sh HEAD
+```
 
 ## Default Deployment Topology
 
