@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -29,6 +30,9 @@ var envtestCfg *rest.Config
 // and pay nothing for this setup beyond TestMain's startup cost.
 func TestMain(m *testing.M) {
 	env := &envtest.Environment{
+		// USE_EXISTING_CLUSTER applies only while this is nil; these tests
+		// must never run against a real cluster.
+		UseExistingCluster:    ptr.To(false),
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}

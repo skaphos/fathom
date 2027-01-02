@@ -248,6 +248,12 @@ tasks:
       - task: vet
       - |
         set -euo pipefail
+        # Only the isolated server set up here: never a cluster the caller's
+        # environment points at, nor another server binary. Unset, not empty:
+        # envtest takes an empty override as the path.
+        export USE_EXISTING_CLUSTER=false
+        unset TEST_ASSET_KUBE_APISERVER TEST_ASSET_ETCD TEST_ASSET_KUBECTL
+        export FATHOM_EXPECT_K8S_VERSION="{{.ENVTEST_K8S_VERSION}}"
         ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_K8S_VERSION}} -p path)"
         KUBEBUILDER_ASSETS="$ASSETS" go test $(go list ./... | grep -v /e2e) -coverprofile=coverage.out
 
@@ -258,6 +264,12 @@ tasks:
       - task: generate
       - |
         set -euo pipefail
+        # Only the isolated server set up here: never a cluster the caller's
+        # environment points at, nor another server binary. Unset, not empty:
+        # envtest takes an empty override as the path.
+        export USE_EXISTING_CLUSTER=false
+        unset TEST_ASSET_KUBE_APISERVER TEST_ASSET_ETCD TEST_ASSET_KUBECTL
+        export FATHOM_EXPECT_K8S_VERSION="{{.ENVTEST_K8S_VERSION}}"
         ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_K8S_VERSION}} -p path)"
         KUBEBUILDER_ASSETS="$ASSETS" go test ./api/v1 ./api/v1alpha1 ./pkg/addondefinition -count=1
 
@@ -276,6 +288,12 @@ tasks:
       # creates.
       - |
         set -euo pipefail
+        # Only the isolated server set up here: never a cluster the caller's
+        # environment points at, nor another server binary. Unset, not empty:
+        # envtest takes an empty override as the path.
+        export USE_EXISTING_CLUSTER=false
+        unset TEST_ASSET_KUBE_APISERVER TEST_ASSET_ETCD TEST_ASSET_KUBECTL
+        export FATHOM_EXPECT_K8S_VERSION="{{.ENVTEST_MIN_K8S_VERSION}}"
         ASSETS="$({{.SETUP_ENVTEST}} use {{.ENVTEST_MIN_K8S_VERSION}} -p path)"
         export KUBEBUILDER_ASSETS="$ASSETS"
         go test ./api/v1 -count=1

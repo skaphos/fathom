@@ -46,6 +46,21 @@ import (
 // the objects, not that anything runs.
 const minK8sLabel = "min-k8s"
 
+var _ = Describe("API server under test", Label(minK8sLabel), func() {
+	It("is the Kubernetes version the task asked for", func() {
+		want := os.Getenv("FATHOM_EXPECT_K8S_VERSION")
+		if want == "" {
+			Skip("FATHOM_EXPECT_K8S_VERSION is not set; the test tasks set it")
+		}
+		clientset, err := kubernetes.NewForConfig(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		server, err := clientset.Discovery().ServerVersion()
+		Expect(err).NotTo(HaveOccurred())
+		// want may name a patch: 1.35.0.
+		Expect(want+".").To(HavePrefix(server.Major+"."+server.Minor+"."), "the server reports %s", server.GitVersion)
+	})
+})
+
 var _ = Describe("Probe Pod admission", Label(minK8sLabel), func() {
 	DescribeTable("the API server accepts a probe Pod for every resolver vantage point",
 		func(from probe.DNSSource, nameservers []string) {

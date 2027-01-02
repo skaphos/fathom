@@ -15,8 +15,10 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -55,6 +57,9 @@ func TestMain(m *testing.M) {
 	// admission matrix vanish from a run that looked green.
 	if envTestAssetsAvailable() {
 		testEnv = &envtest.Environment{
+			// USE_EXISTING_CLUSTER applies only while this is nil; these tests
+			// must never run against a real cluster.
+			UseExistingCluster:    ptr.To(false),
 			CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 			ErrorIfCRDPathMissing: true,
 		}
@@ -529,5 +534,27 @@ func TestDNSCheckHasNoPauseField(t *testing.T) {
 				t.Fatalf("rejection must name the unknown field %q; got: %v", field, err)
 			}
 		})
+	}
+}
+
+// TestAPIServerVersion proves that the admission matrix above ran against the
+// Kubernetes version the task asked for, not one the environment substituted.
+func TestAPIServerVersion(t *testing.T) {
+	requireAPIServer(t)
+	want := os.Getenv("FATHOM_EXPECT_K8S_VERSION")
+	if want == "" {
+		t.Skip("FATHOM_EXPECT_K8S_VERSION is not set; the test tasks set it")
+	}
+	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := dc.ServerVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// want may name a patch: 1.35.0.
+	if got := server.Major + "." + server.Minor; !strings.HasPrefix(want+".", got+".") {
+		t.Errorf("the API server is Kubernetes %s (%s), want %s", got, server.GitVersion, want)
 	}
 }
