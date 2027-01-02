@@ -317,11 +317,19 @@ func TestChangedCheckCount_RecognisesTheSameCheck(t *testing.T) {
 		return storedCheck("dns_resolution", "DNSName", "kubernetes.default", result, details)
 	}
 	condition := func(result fathomv1.HealthReportResult, conditionType string) fathomv1.HealthReportCheck {
-		details := map[string]string{"conditionType": conditionType}
+		c := storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, map[string]string{"conditionType": conditionType})
 		if conditionType == "" {
-			details = nil
+			c.Details, c.Summary = nil, "failed to read APIService v1beta1.metrics.k8s.io: unavailable"
 		}
-		return storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, details)
+		return c
+	}
+	workload := func(result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		return storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, map[string]string{"component": "metrics"})
+	}
+	inGroup := func(apiVersion string, result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		c := storedCheck("health", "Widget", "w", result, nil)
+		c.TargetRef.APIVersion = apiVersion
+		return c
 	}
 	type rows = []fathomv1.HealthReportCheck
 
@@ -361,6 +369,27 @@ func TestChangedCheckCount_RecognisesTheSameCheck(t *testing.T) {
 		{"stored condition without its type beside another",
 			rows{condition(pass, "Available"), condition(errored, "")}, rows{condition(pass, "Available"), condition(errored, "Ready")}, 0},
 		{"stored unreachable kubeconfig", rows{cert("/k.conf", "file", errored)}, rows{cert("/k.conf", "kubeconfig", errored)}, 0},
+
+		{"kubeconfig user named like an index gains a certificate",
+			rows{cert("/k.conf", "kubeconfig:client:admin#0", pass)},
+			rows{cert("/k.conf", "kubeconfig:client:admin#0#0", pass), cert("/k.conf", "kubeconfig:client:admin#0#1", pass)}, 1},
+		{"stored condition beside a workload on the same target, both change",
+			rows{condition(errored, ""), workload(pass)}, rows{condition(pass, "Available"), workload(errored)}, 2},
+		{"stored condition beside a workload on the same target, neither changes",
+			rows{condition(errored, ""), workload(pass)}, rows{condition(errored, "Available"), workload(pass)}, 0},
+		{"stored condition beside a failing workload on the same target",
+			rows{condition(errored, ""), workload(errored)}, rows{condition(pass, "Available"), workload(errored)}, 1},
+		{"two stored conditions, one recovers",
+			rows{condition(errored, ""), condition(errored, "")}, rows{condition(errored, "Ready"), condition(pass, "Available")}, 1},
+		{"one of two checks on one condition lost its type, both change",
+			rows{condition(errored, ""), condition(pass, "Ready")}, rows{condition(pass, "Ready"), condition(errored, "Ready")}, 2},
+		{"more conditions than stored ones cannot be matched",
+			rows{condition(errored, "")}, rows{condition(errored, "Ready"), condition(errored, "Available")}, 3},
+		{"a detail containing the separator", rows{cert("a|b", "c", pass)}, rows{cert("a", "b|c", pass)}, 2},
+		{"a detail containing quotes and commas", rows{cert(`a","b`, "c", pass)}, rows{cert("a", `b","c`, pass)}, 2},
+		{"same kind and name in another API group",
+			rows{inGroup("one.example/v1", pass), inGroup("two.example/v1", fail)}, rows{inGroup("two.example/v1", fail)}, 1},
+		{"same object at another API version", rows{inGroup("one.example/v1beta1", pass)}, rows{inGroup("one.example/v1", pass)}, 0},
 
 		{"different record types are different checks",
 			rows{lookup(pass, map[string]string{"recordType": "A", "resolver": "cluster"})},
