@@ -54,7 +54,7 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		gv, err := schema.ParseGroupVersion(cc.APIVersion)
 		if err != nil {
 			return []adapter.CheckResult{result(ec.Family, kindRef, adapter.OutcomeError,
-				fmt.Sprintf("invalid apiVersion %q: %v", cc.APIVersion, err), nil, started)}, nil
+				fmt.Sprintf("invalid apiVersion %q: %v", cc.APIVersion, err), cc.listDetails(), started)}, nil
 		}
 		return cc.evaluateNamed(ec,
 			schema.GroupVersionKind{Group: gv.Group, Version: cc.resolveVersion(ec, gv.Version), Kind: cc.Kind},
@@ -150,7 +150,7 @@ func (cc ConditionCheck) evaluateNamed(ec EvalContext, gvk schema.GroupVersionKi
 				continue
 			}
 			out = append(out, result(ec.Family, ref, adapter.OutcomeError,
-				fmt.Sprintf("failed to read %s %s: %v", cc.Kind, name, err), nil, started))
+				fmt.Sprintf("failed to read %s %s: %v", cc.Kind, name, err), map[string]string{"conditionType": cc.ConditionType}, started))
 			continue
 		}
 		out = append(out, cc.scoreObject(ec, obj, absent, mismatch, started))

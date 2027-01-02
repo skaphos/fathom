@@ -698,6 +698,10 @@ func TestRuntimeLoadingUnavailableRegistersNothingRuntime(t *testing.T) {
 			if !ok {
 				t.Fatalf("controllers[0] = %T, want *controller.AddonCheckReconciler", controllers[0])
 			}
+			// Adapters page their lists, which the manager's client cannot do.
+			if addonCheck.LocalClient == nil || addonCheck.LocalClient == mgr.GetClient() {
+				t.Error("local adapter runs must get an uncached client, not the manager's")
+			}
 			if addonCheck.Runtime != nil || addonCheck.RuntimeQueue != nil {
 				t.Errorf("the AddonCheck reconciler is runtime-wired although %s: runner=%v queue=%v",
 					tc.wantReason, addonCheck.Runtime != nil, addonCheck.RuntimeQueue != nil)

@@ -8,6 +8,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,170 @@ func TestChangedCheckCountKeysPerItem(t *testing.T) {
 	}
 	if got := changedCheckCount(older, older); got != 0 {
 		t.Fatalf("identical reports = %d changes, want 0", got)
+	}
+}
+
+// Results about one target that differ only in what was checked are counted
+// separately: the first of each pair changes and the last does not.
+func TestChangedCheckCount_DistinguishesResultsOnOneTarget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, family, kind, detail, changed, unchanged string
+		// shared details are the same on both results.
+		shared map[string]string
+	}{
+		{name: "Gateway conditions", family: "gateway_status", kind: "Gateway",
+			detail: "conditionType", changed: "Accepted", unchanged: "Programmed"},
+		{name: "Application fields", family: "sync_health", kind: "Application",
+			detail: "field", changed: "status.sync.status", unchanged: "status.health.status"},
+		{name: "DNS record types", family: "dns", kind: "DNSName", shared: map[string]string{"resolver": "cluster"},
+			detail: "recordType", changed: "AAAA", unchanged: "A"},
+		{name: "DNS vantage points", family: "dns", kind: "DNSName", shared: map[string]string{"recordType": "A"},
+			detail: "resolver", changed: "corporate", unchanged: "cluster"},
+		{name: "certificates in one kubeconfig", family: "node_certificates", kind: "Node", shared: map[string]string{"path": "/etc/kubernetes/admin.conf"},
+			detail: "source", changed: "kubeconfig:client:admin", unchanged: "kubeconfig:ca:kubernetes"},
+		{name: "annotations of one object", family: "reboot_state", kind: "DaemonSet",
+			detail: "annotation", changed: "example.com/lock", unchanged: "example.com/pending"},
+		{name: "keys of one ConfigMap", family: "policy_validity", kind: "ConfigMap",
+			detail: "key", changed: "policy.yaml", unchanged: "overrides.yaml"},
+		{name: "pod projections", family: "projection_sanity", kind: "Pod",
+			detail: "selector", changed: "a=true", unchanged: "b=true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mk := func(first fathomv1.HealthReportResult) *fathomv1.HealthReport {
+				one := func(result fathomv1.HealthReportResult, value string) fathomv1.HealthReportCheck {
+					details := map[string]string{tc.detail: value}
+					maps.Copy(details, tc.shared)
+					return fathomv1.HealthReportCheck{Family: tc.family, Result: result, Details: details,
+						TargetRef: fathomv1.HealthReportTargetRef{Kind: tc.kind, Namespace: "apps", Name: "public"}}
+				}
+				return &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: []fathomv1.HealthReportCheck{
+					one(first, tc.changed), one(fathomv1.HealthReportResultFail, tc.unchanged),
+				}}}
+			}
+			older, newer := mk(fathomv1.HealthReportResultPass), mk(fathomv1.HealthReportResultFail)
+			if got := changedCheckCount(newer, older); got != 1 {
+				t.Fatalf("changed checks = %d, want 1 (%s changed, %s did not)", got, tc.changed, tc.unchanged)
+			}
+			if got := changedCheckCount(older, older); got != 0 {
+				t.Fatalf("identical reports = %d changes, want 0", got)
+			}
+		})
+	}
+}
+
+// storedCheck is one check as a report stores it.
+func storedCheck(family, kind, name string, result fathomv1.HealthReportResult, details map[string]string) fathomv1.HealthReportCheck {
+	return fathomv1.HealthReportCheck{Family: family, Result: result, Details: details,
+		TargetRef: fathomv1.HealthReportTargetRef{Kind: kind, Name: name}}
+}
+
+// One check must be recognised as itself although the two reports describe it
+// differently: because a certificate file gained or lost a certificate, because
+// several definition checks score one thing, or because the older report was
+// written by a release that left a detail out. Every case is compared in both
+// directions.
+func TestChangedCheckCount_RecognisesTheSameCheck(t *testing.T) {
+	t.Parallel()
+	const pass, fail, errored = fathomv1.HealthReportResultPass, fathomv1.HealthReportResultFail, fathomv1.HealthReportResultError
+	cert := func(path, source string, result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		return storedCheck("node_certificates", "Node", "n", result, map[string]string{"path": path, "source": source})
+	}
+	lookup := func(result fathomv1.HealthReportResult, details map[string]string) fathomv1.HealthReportCheck {
+		return storedCheck("dns_resolution", "DNSName", "kubernetes.default", result, details)
+	}
+	condition := func(result fathomv1.HealthReportResult, conditionType string) fathomv1.HealthReportCheck {
+		c := storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, map[string]string{"conditionType": conditionType})
+		if conditionType == "" {
+			c.Details, c.Summary = nil, "failed to read APIService v1beta1.metrics.k8s.io: unavailable"
+		}
+		return c
+	}
+	workload := func(result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		return storedCheck("api_availability", "APIService", "v1beta1.metrics.k8s.io", result, map[string]string{"component": "metrics"})
+	}
+	inGroup := func(apiVersion string, result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		c := storedCheck("health", "Widget", "w", result, nil)
+		c.TargetRef.APIVersion = apiVersion
+		return c
+	}
+	type rows = []fathomv1.HealthReportCheck
+
+	for _, tc := range []struct {
+		name string
+		a, b rows
+		want int
+	}{
+		{"bundle grows from one certificate",
+			rows{cert("/a.crt", "file", pass)}, rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass)}, 1},
+		{"bundle grows from two certificates",
+			rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass)},
+			rows{cert("/a.crt", "file#0", pass), cert("/a.crt", "file#1", pass), cert("/a.crt", "file#2", pass)}, 1},
+		{"bundle in a directory grows",
+			rows{cert("/d/a.crt", "dir:a.crt", pass)}, rows{cert("/d/a.crt", "dir:a.crt#0", pass), cert("/d/a.crt", "dir:a.crt#1", pass)}, 1},
+		{"kubeconfig chain grows beside an unchanged CA",
+			rows{cert("/k.conf", "kubeconfig:client:a", pass), cert("/k.conf", "kubeconfig:ca:a", pass)},
+			rows{cert("/k.conf", "kubeconfig:client:a#0", pass), cert("/k.conf", "kubeconfig:client:a#1", pass), cert("/k.conf", "kubeconfig:ca:a", pass)}, 1},
+		{"first certificate of a grown bundle also changed",
+			rows{cert("/a.crt", "file", pass)}, rows{cert("/a.crt", "file#0", fail), cert("/a.crt", "file#1", pass)}, 2},
+
+		{"two definition checks on one condition, second changes",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(pass, "Ready"), condition(pass, "Ready")}, 1},
+		{"two definition checks on one condition, first changes",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(fail, "Ready"), condition(fail, "Ready")}, 1},
+		{"two definition checks on one condition, both change",
+			rows{condition(pass, "Ready"), condition(fail, "Ready")}, rows{condition(fail, "Ready"), condition(pass, "Ready")}, 2},
+		{"one of two definition checks is removed",
+			rows{condition(pass, "Ready"), condition(pass, "Ready")}, rows{condition(pass, "Ready")}, 1},
+
+		{"stored lookup without a record type, changed",
+			rows{lookup(errored, map[string]string{"target": "kubernetes.default"})}, rows{lookup(pass, map[string]string{"recordType": "Host"})}, 1},
+		{"stored lookup without a record type, unchanged",
+			rows{lookup(errored, nil)}, rows{lookup(errored, map[string]string{"recordType": "Host"})}, 0},
+		{"stored condition without its type, changed", rows{condition(errored, "")}, rows{condition(pass, "Available")}, 1},
+		{"stored condition without its type, unchanged", rows{condition(errored, "")}, rows{condition(errored, "Available")}, 0},
+		{"stored condition without its type beside another",
+			rows{condition(pass, "Available"), condition(errored, "")}, rows{condition(pass, "Available"), condition(errored, "Ready")}, 0},
+		{"stored unreachable kubeconfig", rows{cert("/k.conf", "file", errored)}, rows{cert("/k.conf", "kubeconfig", errored)}, 0},
+
+		{"kubeconfig user named like an index gains a certificate",
+			rows{cert("/k.conf", "kubeconfig:client:admin#0", pass)},
+			rows{cert("/k.conf", "kubeconfig:client:admin#0#0", pass), cert("/k.conf", "kubeconfig:client:admin#0#1", pass)}, 1},
+		{"stored condition beside a workload on the same target, both change",
+			rows{condition(errored, ""), workload(pass)}, rows{condition(pass, "Available"), workload(errored)}, 2},
+		{"stored condition beside a workload on the same target, neither changes",
+			rows{condition(errored, ""), workload(pass)}, rows{condition(errored, "Available"), workload(pass)}, 0},
+		{"stored condition beside a failing workload on the same target",
+			rows{condition(errored, ""), workload(errored)}, rows{condition(pass, "Available"), workload(errored)}, 1},
+		{"two stored conditions, one recovers",
+			rows{condition(errored, ""), condition(errored, "")}, rows{condition(errored, "Ready"), condition(pass, "Available")}, 1},
+		{"one of two checks on one condition lost its type, both change",
+			rows{condition(errored, ""), condition(pass, "Ready")}, rows{condition(pass, "Ready"), condition(errored, "Ready")}, 2},
+		{"more conditions than stored ones cannot be matched",
+			rows{condition(errored, "")}, rows{condition(errored, "Ready"), condition(errored, "Available")}, 3},
+		{"a detail containing the separator", rows{cert("a|b", "c", pass)}, rows{cert("a", "b|c", pass)}, 2},
+		{"a detail containing quotes and commas", rows{cert(`a","b`, "c", pass)}, rows{cert("a", `b","c`, pass)}, 2},
+		{"same kind and name in another API group",
+			rows{inGroup("one.example/v1", pass), inGroup("two.example/v1", fail)}, rows{inGroup("two.example/v1", fail)}, 1},
+		{"same object at another API version", rows{inGroup("one.example/v1beta1", pass)}, rows{inGroup("one.example/v1", pass)}, 0},
+
+		{"different record types are different checks",
+			rows{lookup(pass, map[string]string{"recordType": "A", "resolver": "cluster"})},
+			rows{lookup(pass, map[string]string{"recordType": "AAAA", "resolver": "cluster"})}, 2},
+		{"different conditions are different checks", rows{condition(pass, "Ready")}, rows{condition(pass, "Available")}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: tc.a}}
+			b := &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: tc.b}}
+			if got := changedCheckCount(b, a); got != tc.want {
+				t.Errorf("a to b: changed checks = %d, want %d", got, tc.want)
+			}
+			if got := changedCheckCount(a, b); got != tc.want {
+				t.Errorf("b to a: changed checks = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

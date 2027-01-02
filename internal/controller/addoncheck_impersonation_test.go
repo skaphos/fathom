@@ -68,22 +68,29 @@ func TestAdapterClient(t *testing.T) {
 		}
 	})
 
-	t.Run("empty namespace out-of-cluster falls back to the operator client", func(t *testing.T) {
+	t.Run("empty namespace out-of-cluster uses the uncached local client", func(t *testing.T) {
 		restore := impersonation.SetRunningInClusterForTest(false)
 		t.Cleanup(restore)
 
-		operatorClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		local := fake.NewClientBuilder().WithScheme(scheme).Build()
 		r := &AddonCheckReconciler{
-			Client:       operatorClient,
+			Client:       fake.NewClientBuilder().WithScheme(scheme).Build(),
 			AddonClients: &fakeClientFactory{client: fake.NewClientBuilder().WithScheme(scheme).Build()},
+			LocalClient:  local,
 			Namespace:    "",
 		}
 		got, err := r.adapterClient(context.Background(), "coredns")
 		if err != nil {
 			t.Fatalf("adapterClient: %v", err)
 		}
-		if got != operatorClient {
-			t.Error("expected the operator client when Namespace is empty out of cluster")
+		if got != local {
+			t.Error("expected LocalClient when Namespace is empty out of cluster")
+		}
+
+		// Never the operator client, whose cached reads cannot page.
+		r.LocalClient = nil
+		if got, err := r.adapterClient(context.Background(), "coredns"); err == nil || got != nil {
+			t.Errorf("without LocalClient: got %v, %v; want an error", got, err)
 		}
 	})
 
