@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
@@ -31,6 +32,8 @@ func TestMain(m *testing.M) {
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
+		// Never a real cluster, whatever USE_EXISTING_CLUSTER says.
+		UseExistingCluster: ptr.To(false),
 	}
 	if dir := firstEnvtestBinaryDir(); dir != "" {
 		env.BinaryAssetsDirectory = dir
