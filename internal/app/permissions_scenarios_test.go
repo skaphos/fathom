@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -223,21 +222,68 @@ func (r *permissionRun) addonCheck(addon string) *fathomv1.AddonCheck {
 	return check
 }
 
-// readerRequested reports whether the operator made a request through the
-// reader account of addon.
-func (r *permissionRun) readerRequested(addon string, g grant) bool {
-	return r.audit().readers[impersonation.SAUsername(permissionNamespace, adapter.AddonServiceAccountName(addon))][g]
+// reader is the account the operator impersonates for addon.
+func reader(addon string) string {
+	return impersonation.SAUsername(permissionNamespace, adapter.AddonServiceAccountName(addon))
 }
 
+// requireEvaluated waits for an evaluation by the adapter itself. The operator
+// also records a result when it cannot start the adapter, for example when the
+// reader account is missing. That report carries a check of family "adapter".
 func (r *permissionRun) requireEvaluated(check *fathomv1.AddonCheck) {
 	r.Helper()
-	defer func() {
-		if r.Failed() {
-			r.Logf("AddonCheck %s: %+v", check.Name, check.Status)
-		}
-	}()
 	r.eventually("AddonCheck "+check.Name+" to be evaluated", func() bool {
-		return r.get(check) && check.Status.LastResult != ""
+		return r.get(check) && check.Status.LastReportName != ""
+	})
+	report := &fathomv1.HealthReport{ObjectMeta: metav1.ObjectMeta{Name: check.Status.LastReportName, Namespace: check.Namespace}}
+	if !r.get(report) {
+		r.Fatalf("AddonCheck %s names the missing report %s", check.Name, report.Name)
+	}
+	if len(report.Spec.Checks) == 0 {
+		r.Errorf("AddonCheck %s evaluated nothing", check.Name)
+	}
+	for _, c := range report.Spec.Checks {
+		if c.Family == "adapter" {
+			r.Errorf("the adapter of AddonCheck %s did not run: %s", check.Name, c.Summary)
+		}
+	}
+}
+
+// requireReaders fails for every addon the operator evaluated without a request
+// through its own reader.
+func (r *permissionRun) requireReaders(addons ...string) {
+	r.Helper()
+	requests := r.audit()
+	var silent []string
+	for _, addon := range addons {
+		if !requests.hasReader(reader(addon)) {
+			silent = append(silent, addon)
+		}
+	}
+	if len(silent) > 0 {
+		r.Errorf("no request was made through the reader of: %s", strings.Join(silent, ", "))
+	}
+}
+
+// requireHistory waits until check has a report of its own with the given
+// result, or any if empty, and the operator has pruned a seeded one.
+func (r *permissionRun) requireHistory(check client.Object, result fathomv1.HealthReportResult) {
+	r.Helper()
+	r.eventually("the history of "+check.GetNamespace()+"/"+check.GetName()+" to be pruned", func() bool {
+		var reports fathomv1.HealthReportList
+		if err := r.env.admin.List(r.ctx, &reports, client.InNamespace(check.GetNamespace()),
+			client.MatchingLabels{fathomv1.LabelHealthReportSourceUID: string(check.GetUID())}); err != nil {
+			r.Fatal(err)
+		}
+		seeded, reported := 0, false
+		for _, report := range reports.Items {
+			if strings.HasPrefix(report.Name, "seed-") {
+				seeded++
+			} else if result == "" || report.Spec.Result == result {
+				reported = true
+			}
+		}
+		return reported && seeded < 2
 	})
 }
 
@@ -249,7 +295,11 @@ func addonCheckScenario() permissionScenario {
 			check = r.addonCheck("coredns")
 			r.seedHistory("AddonCheck", check)
 		},
-		drive: func(r *permissionRun) { r.requireEvaluated(check) },
+		drive: func(r *permissionRun) {
+			r.requireEvaluated(check)
+			r.requireReaders("coredns")
+			r.requireHistory(check, "")
+		},
 	}
 }
 
@@ -273,57 +323,83 @@ func everyAdapterScenario() permissionScenario {
 			}
 		},
 		drive: func(r *permissionRun) {
+			addons := make([]string, 0, len(checks))
 			for _, check := range checks {
 				r.requireEvaluated(check)
+				addons = append(addons, check.Spec.AddonType)
 			}
+			r.requireReaders(addons...)
+			r.requireHistory(checks[0], "")
 			for _, addon := range []string{"coredns", "node-local-dns", "kube-state-metrics"} {
-				r.eventually(addon+" to launch and delete a probe pod", func() bool {
-					return r.readerRequested(addon, grant{"create", "", "pods"}) && r.readerRequested(addon, grant{"delete", "", "pods"})
-				})
+				for _, verb := range []string{"create", "get", "delete"} {
+					r.requireRequested(auditRequest{grant: grant{verb, "", "pods"}, namespace: permissionNamespace, as: reader(addon)})
+				}
 			}
 		},
 	}
 }
 
-// healthCheckScenario mirrors one check of every kind.
+// healthCheckScenario mirrors one check of every kind. In the whole-operator run
+// the checks' own controllers also write their status, so the mirror is compared
+// with what the check says.
 func healthCheckScenario() permissionScenario {
 	return permissionScenario{drive: func(r *permissionRun) {
+		now := metav1.Now()
+		fail := string(fathomv1.HealthReportResultFail)
 		addon := &fathomv1.AddonCheck{ObjectMeta: r.meta("target"), Spec: fathomv1.AddonCheckSpec{AddonType: "not-installed"}}
 		dns := newDNSCheck(r.meta("target"))
 		cert := &fathomv1.NodeCertificateCheck{ObjectMeta: r.meta("target")}
 		health := newNodeHealthCheck(r.meta("target"))
-		for kind, target := range map[string]client.Object{
-			"AddonCheck": addon, "DNSCheck": dns, "NodeCertificateCheck": cert, "NodeHealthCheck": health,
+		for _, target := range []struct {
+			kind   string
+			check  client.Object
+			fail   func()
+			result func() string
+		}{
+			{"AddonCheck", addon, func() { addon.Status.LastResult, addon.Status.LastRunTime = fail, &now }, func() string { return addon.Status.LastResult }},
+			{"DNSCheck", dns, func() { dns.Status.LastResult, dns.Status.LastRunTime = fail, &now }, func() string { return dns.Status.LastResult }},
+			{"NodeCertificateCheck", cert, func() { cert.Status.LastResult, cert.Status.LastRunTime = fail, &now }, func() string { return cert.Status.LastResult }},
+			{"NodeHealthCheck", health, func() { health.Status.LastResult, health.Status.LastRunTime = fail, &now }, func() string { return health.Status.LastResult }},
 		} {
-			r.create(target)
-			meta := r.meta("mirror-" + strings.ToLower(kind))
-			wrapper := &fathomv1.HealthCheck{ObjectMeta: meta, Spec: fathomv1.HealthCheckSpec{
-				CheckRef: fathomv1.CheckTargetRef{APIVersion: fathomv1.GroupVersion.String(), Kind: kind, Name: target.GetName()},
+			r.create(target.check)
+			wrapper := &fathomv1.HealthCheck{ObjectMeta: r.meta("mirror-" + strings.ToLower(target.kind)), Spec: fathomv1.HealthCheckSpec{
+				CheckRef: fathomv1.CheckTargetRef{APIVersion: fathomv1.GroupVersion.String(), Kind: target.kind, Name: target.check.GetName()},
 			}}
 			r.create(wrapper)
-			r.eventually("HealthCheck "+wrapper.Name+" to be reconciled", func() bool {
-				return r.get(wrapper) && wrapper.Status.ObservedGeneration > 0
+			r.editStatus(target.check, target.fail)
+			r.eventually("HealthCheck "+wrapper.Name+" to mirror its check", func() bool {
+				return r.get(target.check) && r.get(wrapper) && target.result() != "" && string(wrapper.Status.Result) == target.result()
 			})
 		}
-		r.editStatus(addon, func() {
-			now := metav1.Now()
-			addon.Status.LastResult, addon.Status.LastRunTime = string(fathomv1.HealthReportResultFail), &now
-		})
 	}}
 }
 
+// clusterHealthScenario aggregates one HealthCheck, selected by label so that no
+// other scenario's can decide the result. That one mirrors a failed check, so
+// the HealthCheck controller agrees with the status written here.
 func clusterHealthScenario() permissionScenario {
 	return permissionScenario{drive: func(r *permissionRun) {
-		wrapper := &fathomv1.HealthCheck{ObjectMeta: r.meta("member"), Spec: fathomv1.HealthCheckSpec{
-			CheckRef: fathomv1.CheckTargetRef{APIVersion: fathomv1.GroupVersion.String(), Kind: "AddonCheck", Name: "absent"},
-		}}
-		r.create(wrapper)
-		summary := &fathomv1.ClusterHealth{ObjectMeta: metav1.ObjectMeta{Name: r.name}}
-		r.create(summary)
-		r.eventually("ClusterHealth to be reconciled", func() bool {
-			return r.get(summary) && summary.Status.ObservedGeneration > 0
+		now := metav1.Now()
+		target := &fathomv1.AddonCheck{ObjectMeta: r.meta("member"), Spec: fathomv1.AddonCheckSpec{AddonType: "not-installed"}}
+		r.create(target)
+		r.editStatus(target, func() {
+			target.Status.LastResult, target.Status.LastRunTime = string(fathomv1.HealthReportResultFail), &now
 		})
+		selected := map[string]string{"permissions-run": r.name}
+		wrapper := &fathomv1.HealthCheck{ObjectMeta: r.meta("member"), Spec: fathomv1.HealthCheckSpec{
+			CheckRef: fathomv1.CheckTargetRef{APIVersion: fathomv1.GroupVersion.String(), Kind: "AddonCheck", Name: target.Name},
+		}}
+		wrapper.Labels = selected
+		r.create(wrapper)
+		summary := &fathomv1.ClusterHealth{
+			ObjectMeta: metav1.ObjectMeta{Name: r.name},
+			Spec:       fathomv1.ClusterHealthSpec{Selector: &metav1.LabelSelector{MatchLabels: selected}},
+		}
+		r.create(summary)
 		r.editStatus(wrapper, func() { wrapper.Status.Result = fathomv1.HealthReportResultFail })
+		r.eventually("ClusterHealth to report the failed HealthCheck", func() bool {
+			return r.get(summary) && summary.Status.MatchedCount == 1 && summary.Status.Result == fathomv1.HealthReportResultFail
+		})
 	}}
 }
 
@@ -335,6 +411,27 @@ func retentionScenario() permissionScenario {
 		for _, kind := range []string{"AddonCheck", "DNSCheck", "NodeCertificateCheck", "NodeHealthCheck"} {
 			r.seedReport(kind, deletedCheck(r.meta("gone")), nil)
 		}
+		// A missing check is confirmed by a direct read of its kind, and then every
+		// report is stamped.
+		for _, resource := range []string{"addonchecks", "dnschecks", "nodecertificatechecks", "nodehealthchecks"} {
+			r.requireRequested(auditRequest{
+				grant: grant{"get", fathomv1.GroupVersion.Group, resource}, namespace: permissionNamespace, name: r.meta("gone").Name,
+			})
+		}
+		r.eventually("the four orphaned reports to be stamped", func() bool {
+			var reports fathomv1.HealthReportList
+			if err := r.env.admin.List(r.ctx, &reports, client.InNamespace(permissionNamespace),
+				client.MatchingLabels{fathomv1.LabelHealthReportSourceName: r.meta("gone").Name}); err != nil {
+				r.Fatal(err)
+			}
+			stamped := 0
+			for _, report := range reports.Items {
+				if report.Annotations[fathomv1.AnnotationHealthReportSourceDeletedAt] != "" {
+					stamped++
+				}
+			}
+			return stamped == 4
+		})
 		other := r.meta("gone")
 		other.Namespace = r.name + "-retired"
 		r.env.create(r.T, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: other.Namespace}})
@@ -360,12 +457,8 @@ func retentionScenario() permissionScenario {
 			if err := r.env.admin.Delete(r.ctx, check); err != nil {
 				r.Fatal(err)
 			}
-			return r.audit().requested[grant{"get", "", "namespaces"}]
+			return r.audit().has(auditRequest{grant: grant{"get", "", "namespaces"}, name: other.Namespace})
 		})
-		// A missing check is confirmed by a direct read of its kind.
-		for _, resource := range []string{"addonchecks", "dnschecks", "nodecertificatechecks", "nodehealthchecks"} {
-			r.requireRequested(grant{"get", fathomv1.GroupVersion.Group, resource})
-		}
 	}}
 }
 
@@ -377,18 +470,25 @@ func deletedCheck(meta metav1.ObjectMeta) client.Object {
 
 // sweeperScenario leaves a probe pod behind, as a crashed operator does.
 func sweeperScenario() permissionScenario {
-	return permissionScenario{seed: func(r *permissionRun) {
-		meta := r.meta("orphan")
-		pod, err := probe.Pod(probe.Request{
-			Name: meta.Name, Namespace: meta.Namespace, Image: "example.invalid/probe:test",
-			Mode: probe.ModeDNS, Target: "a.example.com",
-		})
-		if err != nil {
-			r.Fatal(err)
-		}
-		r.create(pod)
-		r.editStatus(pod, func() { pod.Status = terminatedProbe(time.Now().Add(-time.Hour)) })
-	}}
+	var pod *corev1.Pod
+	return permissionScenario{
+		seed: func(r *permissionRun) {
+			meta := r.meta("orphan")
+			var err error
+			pod, err = probe.Pod(probe.Request{
+				Name: meta.Name, Namespace: meta.Namespace, Image: "example.invalid/probe:test",
+				Mode: probe.ModeDNS, Target: "a.example.com",
+			})
+			if err != nil {
+				r.Fatal(err)
+			}
+			r.create(pod)
+			r.editStatus(pod, func() { pod.Status = terminatedProbe(time.Now().Add(-time.Hour)) })
+		},
+		drive: func(r *permissionRun) {
+			r.requireRequested(auditRequest{grant: grant{"delete", "", "pods"}, namespace: pod.Namespace, name: pod.Name})
+		},
+	}
 }
 
 func newDNSCheck(meta metav1.ObjectMeta) *fathomv1.DNSCheck {
@@ -411,6 +511,10 @@ func dnsCheckScenario(namespace string) permissionScenario {
 			r.eventually("the DNSCheck in "+namespace+" to pass", func() bool {
 				return r.get(check) && check.Status.LastResult == string(fathomv1.HealthReportResultPass)
 			})
+			r.requireHistory(check, fathomv1.HealthReportResultPass)
+			for _, verb := range []string{"create", "get", "delete"} {
+				r.requireRequested(auditRequest{grant: grant{verb, "", "pods"}, namespace: namespace, name: "fathom-dnscheck-" + check.Name + "*"})
+			}
 		},
 	}
 }
@@ -438,6 +542,7 @@ func nodeCertificateScenario(namespace string) permissionScenario {
 			r.playNodeAgent(check, nodecert.KindNodeCertificateCheck, check.Name+"-node-agent", func(node string, _ []string) (string, string) {
 				report, err := nodecert.EncodeReport(nodecert.NodeReport{
 					Node: node, CheckName: check.Name, ObservedAt: time.Now(), Aggregate: nodecert.OutcomePass,
+					Certs: []nodecert.CertResult{{Path: "/etc/kubernetes/pki/ca.crt", DaysRemaining: 365, Outcome: nodecert.OutcomePass}},
 				})
 				if err != nil {
 					r.Fatal(err)
@@ -494,6 +599,18 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 	r.Helper()
 	namespace := check.GetNamespace()
 	meta := metav1.ObjectMeta{Name: agent, Namespace: namespace}
+	policies := metav1.ObjectMeta{Name: "fathom-node-report-authenticity"}
+	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: policies}
+	policyBinding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{ObjectMeta: policies}
+	// These two outlive the check. Remove them so that the next run has to create
+	// them.
+	r.Cleanup(func() {
+		for _, obj := range []client.Object{policy, policyBinding} {
+			if err := client.IgnoreNotFound(r.env.admin.Delete(context.Background(), obj)); err != nil {
+				r.Error(err)
+			}
+		}
+	})
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: agent}}
 	r.create(node)
 
@@ -524,13 +641,6 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 	if err != nil {
 		r.Fatal(err)
 	}
-	// Outside the operator namespace the owner reference plugin refuses the
-	// adoption of reports, as docs/reference/operator-rbac.md says.
-	adoption := ""
-	if namespace != permissionNamespace {
-		adoption = "update configmaps refused by admission (/api/v1/namespaces/" + namespace + "/"
-		r.expected = append(r.expected, adoption)
-	}
 	name, data := report(node.Name, ds.Spec.Template.Spec.Containers[0].Args)
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -543,6 +653,14 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 		},
 		Data: map[string]string{nodecert.ConfigMapReportKey: data},
 	}
+	// Outside the operator namespace the owner reference plugin refuses the
+	// adoption of reports, as docs/reference/operator-rbac.md says. Only this
+	// report's refusal is expected.
+	adoption := auditRequest{grant: grant{"update", "", "configmaps"}, namespace: namespace, name: name}
+	if namespace != permissionNamespace {
+		adoption.refusedBy = "admission"
+		r.expected = append(r.expected, adoption)
+	}
 	r.eventually("the agent to publish its report", func() bool {
 		err := agentClient.Create(r.ctx, cm.DeepCopy())
 		if err != nil && !apierrors.IsForbidden(err) && !apierrors.IsAlreadyExists(err) {
@@ -550,24 +668,14 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 		}
 		return err == nil || apierrors.IsAlreadyExists(err)
 	})
-	r.eventually("the report to be adopted and rolled up", func() bool {
-		var reports fathomv1.HealthReportList
-		if err := r.env.admin.List(r.ctx, &reports, client.InNamespace(namespace),
-			client.MatchingLabels{fathomv1.LabelHealthReportSourceUID: string(check.GetUID())}); err != nil {
-			r.Fatal(err)
-		}
-		seeded := 0
-		for _, report := range reports.Items {
-			if strings.HasPrefix(report.Name, "seed-") {
-				seeded++
-			}
-		}
-		adopted := r.get(cm) && metav1.IsControlledBy(cm, check)
-		if adoption != "" {
-			adopted = slices.ContainsFunc(slices.Collect(maps.Keys(r.audit().expected)), func(s string) bool { return strings.HasPrefix(s, adoption) })
-		}
-		return adopted && seeded < 2
-	})
+	r.requireRequested(adoption)
+	if r.get(cm); metav1.IsControlledBy(cm, check) != (adoption.refusedBy == "") {
+		r.Errorf("report %s/%s has owners %v after the request %s", namespace, name, cm.OwnerReferences, adoption)
+	}
+	r.requireHistory(check, fathomv1.HealthReportResultPass)
+	if kind == nodehealth.KindNodeHealthCheck {
+		r.requireRequested(auditRequest{grant: grant{"get", "", "nodes"}, name: node.Name})
+	}
 
 	// Drift, then a run-now token, which also changes the DaemonSet template.
 	sa := &corev1.ServiceAccount{ObjectMeta: meta}
@@ -579,16 +687,17 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 	r.edit(binding, func() { binding.Subjects = nil })
 	role := &rbacv1.Role{ObjectMeta: access}
 	r.edit(role, func() { role.Rules = nil })
-	policies := metav1.ObjectMeta{Name: "fathom-node-report-authenticity"}
-	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: policies}
 	r.edit(policy, func() { policy.Labels = nil })
-	policyBinding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{ObjectMeta: policies}
 	r.edit(policyBinding, func() { policyBinding.Labels = nil })
+	if !r.get(ds) {
+		r.Fatal("the agent DaemonSet is gone")
+	}
+	generation := ds.Generation
 	r.runNow(check, "drift")
 	r.eventually("the drift to be repaired", func() bool {
 		return r.get(sa) && r.get(np) && r.get(binding) && r.get(role) && r.get(policy) && r.get(policyBinding) &&
 			sa.Labels[nodecert.LabelSourceName] != "" && len(np.Spec.Egress) > 0 && len(binding.Subjects) > 0 &&
-			len(role.Rules) > 0 && len(policy.Labels) > 0 && len(policyBinding.Labels) > 0
+			r.get(ds) && ds.Generation > generation && len(role.Rules) > 0 && len(policy.Labels) > 0 && len(policyBinding.Labels) > 0
 	})
 
 	// A RoleBinding the check does not own stops provisioning.
@@ -597,31 +706,29 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
 	})
 	r.runNow(check, "revoke")
-	r.eventually("the agent DaemonSet to be revoked", func() bool { return !r.get(ds) })
-
-	// The policy and its binding outlive the check. Remove them so that the next
-	// run has to create them.
-	r.Cleanup(func() {
-		for _, obj := range []client.Object{policy, policyBinding} {
-			if err := client.IgnoreNotFound(r.env.admin.Delete(context.Background(), obj)); err != nil {
-				r.Error(err)
-			}
-		}
+	r.eventually("the agent's access and DaemonSet to be revoked", func() bool {
+		return r.get(role) && len(role.Rules) == 0 && !r.get(ds)
 	})
 }
 
 // definitionSteps selects what a run does with a bound definition.
 type definitionSteps struct {
-	// evaluate runs checks on it, and drain then disables its binding.
-	evaluate, drain bool
+	// publish waits for the definition controller to publish it.
+	publish bool
+	// evaluate runs checks on it.
+	evaluate bool
+	// bind waits for the binding controller to accept its binding, and then to
+	// drain it once it is disabled.
+	bind bool
 }
 
 // definitionScenario binds a runtime definition to a reader of its own.
 func definitionScenario(steps definitionSteps) permissionScenario {
+	var definition *fathomv1alpha1.AddonDefinition
 	var binding *fathomv1alpha1.AddonDefinitionBinding
 	return permissionScenario{
 		seed: func(r *permissionRun) {
-			definition := &fathomv1alpha1.AddonDefinition{
+			definition = &fathomv1alpha1.AddonDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: r.name},
 				Spec: fathomv1alpha1.AddonDefinitionSpec{
 					AddonType: fathomv1alpha1.DefinitionDNSLabel(r.name), AdapterVersion: "1.0.0", SemanticsVersion: 1,
@@ -668,24 +775,49 @@ func definitionScenario(steps definitionSteps) permissionScenario {
 			})
 		},
 		drive: func(r *permissionRun) {
+			if steps.publish {
+				r.eventually("the definition to be published", func() bool {
+					return r.get(definition) && hasCondition(definition.Status.Conditions, "Ready")
+				})
+			}
 			if steps.evaluate {
 				r.evaluateRuntimeChecks()
 			}
-			if steps.drain {
+			if steps.bind {
+				r.eventually("the binding to be accepted", func() bool {
+					return r.get(binding) && hasCondition(binding.Status.Conditions, "Ready")
+				})
 				r.edit(binding, func() { binding.Spec.Enabled = false })
 				r.eventually("the disabled binding to drain", func() bool {
-					return r.get(binding) && slices.ContainsFunc(binding.Status.Conditions, func(c fathomv1alpha1.DefinitionStatusCondition) bool {
-						return c.Type == "Drained" && c.Status == metav1.ConditionTrue
-					})
+					return r.get(binding) && hasCondition(binding.Status.Conditions, "Drained")
 				})
 				// A drain is acknowledged only on direct reads of these.
-				r.requireRequested(
-					grant{"get", fathomv1.GroupVersion.Group, "addondefinitionbindings"},
-					grant{"get", "coordination.k8s.io", "leases"},
-				)
+				r.requireRequested(auditRequest{
+					grant: grant{"get", fathomv1.GroupVersion.Group, "addondefinitionbindings"}, namespace: permissionNamespace, name: r.name,
+				})
+				r.requireDirectLeaseRead()
 			}
 		},
 	}
+}
+
+// hasCondition reports whether a runtime definition condition is True.
+func hasCondition(conditions []fathomv1alpha1.DefinitionStatusCondition, name string) bool {
+	return slices.ContainsFunc(conditions, func(c fathomv1alpha1.DefinitionStatusCondition) bool {
+		return c.Type == name && c.Status == metav1.ConditionTrue
+	})
+}
+
+// requireDirectLeaseRead waits for a read of the leader Lease by something other
+// than leader election, which reads it all the time.
+func (r *permissionRun) requireDirectLeaseRead() {
+	r.Helper()
+	want := auditRequest{grant: grant{"get", "coordination.k8s.io", "leases"}, namespace: permissionNamespace, name: r.name}
+	r.eventually("a direct read of the leader Lease", func() bool {
+		return slices.ContainsFunc(r.audit().requests, func(q auditRequest) bool {
+			return q.matches(want) && !strings.Contains(q.agent, "leader-election")
+		})
+	})
 }
 
 // evaluateRuntimeChecks runs checks on the run's definition until one
@@ -699,6 +831,7 @@ func (r *permissionRun) evaluateRuntimeChecks() {
 	// A check that runs before the leader opens runtime dispatch is next tried a
 	// minute later (#461), so keep adding new ones instead.
 	var checks []*fathomv1.AddonCheck
+	var evaluated *fathomv1.AddonCheck
 	next := time.Now()
 	r.eventually("a runtime AddonCheck to be evaluated", func() bool {
 		if !time.Now().Before(next) {
@@ -713,23 +846,27 @@ func (r *permissionRun) evaluateRuntimeChecks() {
 				if check.Status.LastResult != string(fathomv1.HealthReportResultFail) {
 					r.Fatalf("runtime AddonCheck result is %s, want Fail for a missing Deployment", check.Status.LastResult)
 				}
+				evaluated = check
 				return true
 			}
 		}
 		return false
 	})
-	if !r.audit().readers[impersonation.SAUsername(permissionNamespace, r.name+"-reader")][grant{"get", "apps", "deployments"}] {
-		r.Error("the runtime AddonCheck was evaluated without a request by its reader")
-	}
-	// The fences read all of these directly.
+	group := fathomv1.GroupVersion.Group
 	r.requireRequested(
-		grant{"get", fathomv1.GroupVersion.Group, "addondefinitions"},
-		grant{"get", fathomv1.GroupVersion.Group, "addondefinitionbindings"},
-		grant{"list", fathomv1.GroupVersion.Group, "addondefinitionbindings"},
-		grant{"get", fathomv1.GroupVersion.Group, "addonchecks"},
-		grant{"get", "", "serviceaccounts"},
-		grant{"get", "coordination.k8s.io", "leases"},
+		// The evaluation itself.
+		auditRequest{
+			grant: grant{"get", "apps", "deployments"}, namespace: "default", name: "controller",
+			as: impersonation.SAUsername(permissionNamespace, r.name+"-reader"),
+		},
+		// The fences around it read all of these directly.
+		auditRequest{grant: grant{"get", group, "addondefinitions"}, name: r.name},
+		auditRequest{grant: grant{"get", group, "addondefinitionbindings"}, namespace: permissionNamespace, name: r.name},
+		auditRequest{grant: grant{"list", group, "addondefinitionbindings"}, namespace: permissionNamespace},
+		auditRequest{grant: grant{"get", group, "addonchecks"}, namespace: permissionNamespace, name: evaluated.Name},
+		auditRequest{grant: grant{"get", "", "serviceaccounts"}, namespace: permissionNamespace, name: r.name + "-reader"},
 	)
+	r.requireDirectLeaseRead()
 }
 
 // publishDefinition compiles the run's definition into the operator's registry
@@ -763,9 +900,7 @@ func (r *permissionRun) publishDefinition() {
 		if _, err := publisher.Reconcile(r.ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(definition)}); err != nil {
 			r.Logf("publish the definition: %v", err)
 		}
-		return r.get(definition) && slices.ContainsFunc(definition.Status.Conditions, func(c fathomv1alpha1.DefinitionStatusCondition) bool {
-			return c.Type == "Ready" && c.Status == metav1.ConditionTrue
-		})
+		return r.get(definition) && hasCondition(definition.Status.Conditions, "Ready")
 	})
 }
 
@@ -789,8 +924,8 @@ func metricsScenario(address string) permissionScenario {
 			return response.StatusCode == http.StatusForbidden
 		})
 		r.requireRequested(
-			grant{"create", "authentication.k8s.io", "tokenreviews"},
-			grant{"create", "authorization.k8s.io", "subjectaccessreviews"},
+			auditRequest{grant: grant{"create", "authentication.k8s.io", "tokenreviews"}},
+			auditRequest{grant: grant{"create", "authorization.k8s.io", "subjectaccessreviews"}},
 		)
 	}}
 }

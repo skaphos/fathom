@@ -122,13 +122,13 @@ func permissionCases() []permissionCase {
 			name: "addondefinition", components: []string{"AddonDefinition"},
 			files:     []string{"controller/addondefinition_controller.go"},
 			runtime:   true,
-			scenarios: []permissionScenario{definitionScenario(definitionSteps{})},
+			scenarios: []permissionScenario{definitionScenario(definitionSteps{publish: true})},
 		},
 		{
 			name: "addondefinitionbinding", components: []string{"AddonDefinitionBinding"},
 			files:     []string{"controller/addondefinitionbinding_controller.go"},
 			runtime:   true,
-			scenarios: []permissionScenario{definitionScenario(definitionSteps{drain: true})},
+			scenarios: []permissionScenario{definitionScenario(definitionSteps{bind: true})},
 		},
 		{
 			// A runtime check runs only on a snapshot published in the same
@@ -233,8 +233,9 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		opts.LeaderElect = true
 		run.start(opts, []string{"ClusterHealth"}, false, []permissionScenario{clusterHealthScenario()})
 		run.requireRequested(
-			grant{"create", "coordination.k8s.io", "leases"}, grant{"update", "coordination.k8s.io", "leases"},
-			grant{"create", "", "events"},
+			auditRequest{grant: grant{"create", "coordination.k8s.io", "leases"}, namespace: permissionNamespace},
+			auditRequest{grant: grant{"update", "coordination.k8s.io", "leases"}, namespace: permissionNamespace, name: run.name},
+			auditRequest{grant: grant{"create", "", "events"}, namespace: permissionNamespace},
 		)
 		run.stop()
 		run.requireNoneRefused()
@@ -250,7 +251,7 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		opts.Metrics.BindAddress = freeAddress(t)
 		scenarios := []permissionScenario{
 			everyAdapterScenario(), healthCheckScenario(), clusterHealthScenario(), retentionScenario(),
-			sweeperScenario(), definitionScenario(definitionSteps{evaluate: true, drain: true}),
+			sweeperScenario(), definitionScenario(definitionSteps{publish: true, evaluate: true, bind: true}),
 			dnsCheckScenario(permissionNamespace), dnsCheckScenario(tenantNamespace),
 			nodeCertificateScenario(permissionNamespace), nodeCertificateScenario(tenantNamespace),
 			nodeHealthScenario(permissionNamespace), nodeHealthScenario(tenantNamespace),
@@ -502,8 +503,8 @@ type permissionRun struct {
 	publisher chan *controller.AddonDefinitionReconciler
 	// withheld are the operator's roles this run does not hold.
 	withheld []string
-	// expected are refusals the documentation describes, as prefixes.
-	expected []string
+	// expected are refusals the documentation describes, each for one object.
+	expected []auditRequest
 	ctx      context.Context
 	cancel   context.CancelFunc
 	cfg      *rest.Config
@@ -845,12 +846,12 @@ func (r *permissionRun) requireComplete(grants map[grant]bool) {
 	r.requireNoneRefused()
 }
 
-// requireRequested names requests a scenario must cause that requireComplete
-// cannot see: direct reads of kinds that are also cached, and grants outside the
-// manager role.
-func (r *permissionRun) requireRequested(grants ...grant) {
+// requireRequested waits for requests a scenario must cause. requireComplete sees
+// only that a grant was used at all: in the whole-operator run another scenario
+// can use it, so these name the object.
+func (r *permissionRun) requireRequested(wants ...auditRequest) {
 	r.Helper()
-	for _, g := range grants {
-		r.eventually("a request to "+g.String(), func() bool { return r.audit().requested[g] })
+	for _, want := range wants {
+		r.eventually("the request "+want.String(), func() bool { return r.audit().has(want) })
 	}
 }

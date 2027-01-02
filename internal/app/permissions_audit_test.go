@@ -8,7 +8,6 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -19,21 +18,64 @@ import (
 
 // auditSummary is what the API server saw from one run.
 type auditSummary struct {
-	// requested holds requests made as the operator itself, not as a reader.
+	requests []auditRequest
+	// requested holds the grants used as the operator itself, not as a reader.
 	requested map[grant]bool
 	// refused describes every 403 that is not expected, whoever the operator was
 	// acting as.
 	refused []string
-	// expected holds the refusals that are.
-	expected map[string]bool
-	// readers holds the requests made through each impersonated account.
-	readers map[string]map[grant]bool
+}
+
+// auditRequest is one request by the operator.
+type auditRequest struct {
+	grant
+	namespace, name string
+	// as is the impersonated account, if any.
+	as string
+	// refusedBy is empty for a request that was not refused.
+	refusedBy  string
+	agent, uri string
+}
+
+// matches reports whether q is the request want describes. An empty namespace
+// or name in want stands for any, and a name ending in * for a prefix.
+func (q auditRequest) matches(want auditRequest) bool {
+	prefix, isPrefix := strings.CutSuffix(want.name, "*")
+	return q.grant == want.grant && q.as == want.as && q.refusedBy == want.refusedBy &&
+		(want.namespace == "" || q.namespace == want.namespace) &&
+		(want.name == "" || q.name == want.name || isPrefix && strings.HasPrefix(q.name, prefix))
+}
+
+func (q auditRequest) String() string {
+	out := q.grant.String()
+	if q.refusedBy != "" {
+		out += " refused by " + q.refusedBy
+	}
+	if q.uri != "" {
+		out += " (" + q.uri + ")"
+	} else {
+		out += " (" + q.namespace + "/" + q.name + ")"
+	}
+	if q.as != "" {
+		out += " as " + q.as
+	}
+	return out
+}
+
+func (s auditSummary) has(want auditRequest) bool {
+	return slices.ContainsFunc(s.requests, func(q auditRequest) bool { return q.matches(want) })
+}
+
+// hasReader reports whether any request was made as account.
+func (s auditSummary) hasReader(account string) bool {
+	return slices.ContainsFunc(s.requests, func(q auditRequest) bool { return q.as == account && q.refusedBy == "" })
 }
 
 // auditEvent is the part of audit.k8s.io/v1 Event this suite reads.
 type auditEvent struct {
 	Verb       string `json:"verb"`
 	RequestURI string `json:"requestURI"`
+	UserAgent  string `json:"userAgent"`
 	User       struct {
 		Username string `json:"username"`
 	} `json:"user"`
@@ -43,6 +85,7 @@ type auditEvent struct {
 	ObjectRef *struct {
 		Resource    string `json:"resource"`
 		Namespace   string `json:"namespace"`
+		Name        string `json:"name"`
 		APIGroup    string `json:"apiGroup"`
 		Subresource string `json:"subresource"`
 	} `json:"objectRef"`
@@ -69,7 +112,7 @@ func (e auditEvent) refusedBy() string {
 
 func (r *permissionRun) audit() auditSummary {
 	r.Helper()
-	summary := auditSummary{requested: map[grant]bool{}, expected: map[string]bool{}, readers: map[string]map[grant]bool{}}
+	summary := auditSummary{requested: map[grant]bool{}}
 	file, err := os.Open(r.env.auditPath)
 	if err != nil {
 		r.Fatal(err)
@@ -94,35 +137,26 @@ func (r *permissionRun) audit() auditSummary {
 		if event.User.Username != operator {
 			continue
 		}
-		as := ""
+		q := auditRequest{agent: event.UserAgent, uri: event.RequestURI}
 		if event.ImpersonatedUser != nil {
-			as = event.ImpersonatedUser.Username
-		}
-		var g grant
-		if ref := event.ObjectRef; ref != nil {
-			g = grant{event.Verb, ref.APIGroup, ref.Resource}
-			if ref.Subresource != "" {
-				g.resource += "/" + ref.Subresource
-			}
-			if as == "" {
-				summary.requested[g] = true
-			} else {
-				if summary.readers[as] == nil {
-					summary.readers[as] = map[grant]bool{}
-				}
-				summary.readers[as][g] = true
-			}
+			q.as = event.ImpersonatedUser.Username
 		}
 		if event.ResponseStatus != nil && event.ResponseStatus.Code == 403 {
-			refusal := fmt.Sprintf("%s refused by %s (%s)", g, event.refusedBy(), event.RequestURI)
-			if as != "" {
-				refusal += " as " + as
+			q.refusedBy = event.refusedBy()
+		}
+		if ref := event.ObjectRef; ref != nil {
+			q.grant = grant{event.Verb, ref.APIGroup, ref.Resource}
+			if ref.Subresource != "" {
+				q.resource += "/" + ref.Subresource
 			}
-			if slices.ContainsFunc(r.expected, func(prefix string) bool { return strings.HasPrefix(refusal, prefix) }) {
-				summary.expected[refusal] = true
-			} else if !slices.Contains(summary.refused, refusal) {
-				summary.refused = append(summary.refused, refusal)
+			q.namespace, q.name = ref.Namespace, ref.Name
+			summary.requests = append(summary.requests, q)
+			if q.as == "" {
+				summary.requested[q.grant] = true
 			}
+		}
+		if q.refusedBy != "" && !slices.ContainsFunc(r.expected, q.matches) && !slices.Contains(summary.refused, q.String()) {
+			summary.refused = append(summary.refused, q.String())
 		}
 	}
 	return summary
