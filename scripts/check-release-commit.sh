@@ -30,11 +30,11 @@ set -euo pipefail
 
 manifest=".release-please-manifest.json"
 main_ref="refs/remotes/origin/main"
-number='(0|[1-9][0-9]*)'
-# A semver prerelease identifier: a number without a leading zero, or anything
-# containing a letter or hyphen.
-identifier="(${number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-version_re="^${number}\.${number}\.${number}(-${identifier}(\.${identifier})*)?$"
+# release_version_re: X.Y.Z or X.Y.Z-prerelease, shared with
+# latest-published-release.sh.
+# shellcheck source=scripts/release-version.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-version.sh"
+version_re="${release_version_re}"
 
 fail() {
   echo "error: $1" >&2

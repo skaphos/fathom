@@ -93,8 +93,9 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     steps:
-      # fetch-depth: 0 — the gate diffs config/crd/bases against the latest
-      # v* release tag, so tags (and their history) must be present.
+      # fetch-depth: 0 — both gates here compare against the latest published
+      # release, so the release tags (and their history) must be present. This
+      # is the only job that has them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -104,8 +105,26 @@ jobs:
           cache-dependency-path: |
             go.sum
             tools/go.sum
-      - name: Check CRD schema compatibility against the latest release
+      # Both steps take their baseline from scripts/latest-published-release.sh,
+      # which confirms it with GitHub: a tag whose release was never published
+      # is not a baseline. The job token reads the release list with
+      # contents: read, which this job already has; it is passed so that the
+      # lookup does not depend on the anonymous rate limit.
+      # RELEASE_BASELINE_REQUIRED makes "no release tags" a failure here, where
+      # it can only mean that the tags were not fetched.
+      # scripts/published_release_gate_test.go pins all of this.
+      - name: Check CRD schema compatibility against the latest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASELINE_REQUIRED: "1"
         run: go -C tools tool task crd-compat
+      # The upgrade-path history tests need the release tags. In the Test job,
+      # which has none, they are skipped.
+      - name: Check the upgrade-path declaration against the latest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASELINE_REQUIRED: "1"
+        run: go -C tools tool task verify-upgrade-path
 
   lint:
     name: Lint
@@ -165,11 +184,19 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    needs: [dco, reuse, generated, version-lockstep, lint, test, quality]
+    needs: [dco, reuse, generated, version-lockstep, crd-compat, lint, test, quality]
     # `dco` is skipped on push events (PR-only). GitHub Actions normally
     # propagates `skipped` to dependents, so without this guard `build`
     # would be skipped on every push to main. Allow `dco == skipped`,
     # but still require every other dependency to succeed.
+    #
+    # `crd-compat` is needed and deliberately not part of this condition. A
+    # job skipped by its condition is reported as skipped, and a skipped
+    # required check counts as passed. The jobs named in the condition are
+    # required checks themselves, so their failure blocks a merge anyway.
+    # "CRD Schema Compatibility" is not one, so this job has to run and fail
+    # for it: see the first step. scripts/published_release_gate_test.go pins
+    # this.
     if: >-
       ${{
         always() &&
@@ -182,6 +209,16 @@ jobs:
         (needs.dco.result == 'success' || needs.dco.result == 'skipped')
       }}
     steps:
+      # The compatibility gates block a merge through this job, which is a
+      # required check: it fails unless the crd-compat job succeeded.
+      - name: Require the CRD and upgrade-path compatibility gates
+        env:
+          CRD_COMPAT_RESULT: ${{ needs.crd-compat.result }}
+        run: |
+          if [ "$CRD_COMPAT_RESULT" != "success" ]; then
+            echo "::error::The CRD Schema Compatibility job ended as '$CRD_COMPAT_RESULT'. It has to succeed before this can merge."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

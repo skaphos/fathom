@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -45,9 +46,10 @@ is kept, so a later install picks them up again; the namespace is kept too.
 of each kind will go and asking for confirmation (--yes skips the prompt;
 without a terminal, --yes is required). --export <file> first writes every
 resource to a file you can kubectl apply after a reinstall; nothing is
-deleted if writing it fails. --delete-namespace deletes the release
-namespace afterwards, listing and confirming anything in it Fathom did not
-create. Declining the confirmation changes nothing at all.
+deleted if writing it fails, and a file that exists is never overwritten.
+--delete-namespace deletes the release namespace afterwards, listing and
+confirming anything in it Fathom did not create. Declining the confirmation
+changes nothing at all.
 
 uninstall works with any fathomctl version: it needs no chart.`,
 		Args: cobra.NoArgs,
@@ -109,6 +111,15 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 	default:
 		return notHelmRefusal(in)
 	}
+	// From here on the export will be written. A file that is already there
+	// is never replaced: it may be the only copy of resources an earlier run
+	// deleted. With nothing to remove, above, no file is written, so none is
+	// looked for.
+	if opts.export != "" {
+		if _, err := os.Lstat(opts.export); err == nil {
+			return exportExistsError{path: opts.export}.refusal()
+		}
+	}
 	// The preflight runs even when no release namespace is known (a rerun
 	// after the release was removed): the cluster-wide cleanup and a purge
 	// must not start and then stop part-way on a missing permission.
@@ -122,6 +133,9 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 	var resources map[string][]unstructured.Unstructured
 	if opts.purgeCRDs {
 		if resources, err = fathomResources(ctx, c); err != nil {
+			return err
+		}
+		if err := refuseHeldResources(resources); err != nil {
 			return err
 		}
 	}
@@ -143,8 +157,26 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 			return errors.New("aborted: not confirmed; nothing was changed")
 		}
 	}
+	// Nothing depends on the export until the purge starts. When the command
+	// returns before that, it removes the file it wrote, so that the same
+	// command can be run again. From the first delete request on, the file
+	// is kept whatever happens (files.keep below).
+	files := &exportFiles{rename: f.renameFile}
+	defer func() {
+		removed, failed := files.discard()
+		for _, path := range removed {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Removed %s again: the purge had not started, so nothing depends on it.\n", path)
+		}
+		for _, err := range failed {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Could not remove the export of this run, whose purge had not started: %v. Remove it yourself, or pass another file name to --export next time.\n", err)
+		}
+	}()
 	if opts.export != "" {
-		n, err := exportResources(opts.export, resources)
+		n, err := exportResources(files, opts.export, resources)
+		// A file that appeared since the check above: nothing has changed yet.
+		if exists := (exportExistsError{}); errors.As(err, &exists) {
+			return exists.refusal()
+		}
 		if err != nil {
 			return fmt.Errorf("%w; nothing was deleted", err)
 		}
@@ -180,15 +212,32 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 		if err != nil {
 			return err
 		}
+		// Checked again before the export is rewritten and before any
+		// resource is deleted. The release is gone by now, so this is an
+		// error and not a refusal, which promises an unchanged cluster.
+		if held := heldFinalizers(final); len(held) > 0 {
+			return fmt.Errorf("the release is removed but no Fathom resource or CRD was deleted: a finalizer now holds %s\n"+
+				"next: %s\nthen run the command again", strings.Join(heldResources(held), ", "), heldNextStep(held))
+		}
 		if opts.export != "" && !sameResources(resources, final) {
-			n, err := exportResources(opts.export, final)
+			n, err := exportResources(files, opts.export, final)
 			if err != nil {
-				return fmt.Errorf("%w; the release is removed but no Fathom resource or CRD was deleted; rerun fathomctl uninstall --purge-crds --export <file>", err)
+				return fmt.Errorf("%w; the release is removed but no Fathom resource or CRD was deleted; run the command again", err)
 			}
 			_, _ = fmt.Fprintf(out, "Re-exported %d Fathom resource(s) to %s: they changed while the operator stopped.\n", n, opts.export)
 		}
 		resources = final
+		// The export is kept from before the first delete request, not
+		// from the first delete that reports success: a delete that fails
+		// with a timeout, a broken connection or a cancelled context may
+		// have been carried out. The line marks the same moment in the log
+		// of a run that is interrupted.
+		files.keep()
+		_, _ = fmt.Fprintf(out, "Purging %d Fathom resource(s) and every fathom.skaphos.io CRD.\n", countResources(resources))
 		if err := purgeResources(ctx, f, c, resources, opts.timeout); err != nil {
+			if opts.export != "" {
+				return fmt.Errorf("%w\n%s holds every resource this run deleted or may have deleted: keep it, and pass another file name to --export when you run the command again", err, opts.export)
+			}
 			return err
 		}
 		_, _ = fmt.Fprintf(out, "Deleted %d Fathom resource(s) and every fathom.skaphos.io CRD.\n", countResources(resources))
@@ -199,7 +248,7 @@ func runUninstall(ctx context.Context, cmd *cobra.Command, f *factory, opts *uni
 	switch {
 	case ns == "":
 	case opts.deleteNamespace:
-		if err := deleteAndWait(ctx, f, c, []client.Object{&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}}, opts.timeout); err != nil {
+		if err := deleteAndWait(ctx, f, c, []client.Object{&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}}, opts.timeout, byName); err != nil {
 			return fmt.Errorf("delete namespace %s: %w", ns, err)
 		}
 		_, _ = fmt.Fprintf(out, "Deleted namespace %s.\n", ns)
