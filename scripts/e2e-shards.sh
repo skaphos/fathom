@@ -30,7 +30,7 @@
 
 set -euo pipefail
 
-OPT_IN_SHARDS="external-dns metrics-server envoy-gateway istio argocd node-local-dns azure-workload-identity kube-state-metrics"
+OPT_IN_SHARDS="external-dns metrics-server envoy-gateway istio argocd node-local-dns azure-workload-identity kube-state-metrics velero"
 
 # STANDALONE_SHARDS are shards that are not addons. `lifecycle` installs,
 # upgrades and uninstalls Fathom with fathomctl on a cluster where the
@@ -88,6 +88,11 @@ shard_for_file() {
     test/e2e/azureworkloadidentity_test.go) echo azure-workload-identity ;;
     config/samples/*_azure_workload_identity.yaml) echo azure-workload-identity ;;
     config/rbac/addons/addon-azure-workload-identity.yaml) echo azure-workload-identity ;;
+
+    internal/adapter/declarative/velero*) echo velero ;;
+    test/e2e/velero_test.go) echo velero ;;
+    config/samples/*_velero.yaml) echo velero ;;
+    config/rbac/addons/addon-velero.yaml) echo velero ;;
 
     # --- The fathomctl lifecycle shard: its own spec and fixtures. The verbs
     # themselves (internal/cli, deploy/helm) are shared surface below.
