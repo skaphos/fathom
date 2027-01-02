@@ -118,7 +118,7 @@ the viper key by the rule above.
 > package and are **not** routed through viper — they have no env var or config
 > key. See the `Zap` field comment in `options.go`.
 
-> The `--webhook-cert-*` flags are deprecated and ignored. See
+> The `--webhook-cert-*` flags were removed in 1.0.0. See
 > [Webhook options removal](../../RELEASE.md#webhook-options-removal).
 
 ## Validation
@@ -286,8 +286,9 @@ use an impersonating client for `fathom-addon-<addon>` so each adapter reads
 only the resources declared in [RBAC reference](rbac.md).
 
 Leave it empty only for local out-of-cluster runs against a privileged
-kubeconfig; empty disables adapter impersonation and the adapter receives the
-operator client.
+kubeconfig; empty disables adapter impersonation, and adapters read the API server
+directly as the kubeconfig's user. That user needs the grants in the
+[RBAC reference](rbac.md) for every add-on you check.
 
 ## Tracing
 
