@@ -436,13 +436,17 @@ tasks:
         repin Dockerfile gcr.io/distroless/static:nonroot
 
   build-installer:
-    desc: Render consolidated install.yaml under dist/
+    desc: Render consolidated install.yaml, and the CRDs alone as crds.yaml, under dist/
     cmds:
       - task: manifests
       - task: generate
       - mkdir -p dist
       - (cd config/manager && {{.KUSTOMIZE}} edit set image controller={{.IMG}})
       - '{{.KUSTOMIZE}} build config/default > dist/install.yaml'
+      # The same CRDs as in install.yaml, for installs that apply CRDs
+      # separately. config/default includes config/crd and must change nothing
+      # in them; scripts/release_assets_gate_test.go renders both and compares.
+      - '{{.KUSTOMIZE}} build config/crd > dist/crds.yaml'
 
   # --- Cluster lifecycle ---
 
