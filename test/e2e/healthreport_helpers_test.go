@@ -245,38 +245,14 @@ func addonServiceAccount(addon string) string {
 	return "system:serviceaccount:" + namespace + ":fathom-addon-" + addon
 }
 
-// expectProbePodsDeleted proves that an adapter's role can delete the probe Pods
-// it launches. The launcher ignores a failed delete, so no check result shows
-// one; the Pods would only pile up until the orphan sweep, which runs hourly and
-// leaves Pods younger than five minutes alone.
-//
-// It asks the authorizer first, then looks for Pods left after the check's first
-// run. Pods older than the check are skipped: specs that restart the operator
-// mid-run can orphan one of an earlier check's.
-func expectProbePodsDeleted(addon, sampleName, ns, podPrefix string) {
+// expectMayDeleteProbePods proves that an adapter's role can delete the probe
+// Pods it launches. The launcher ignores a failed delete, so no check result
+// shows a missing grant. It asks the authorizer rather than looking for leftover
+// Pods, because a probe Pod does not name the check that launched it.
+func expectMayDeleteProbePods(addon, ns string) {
 	GinkgoHelper()
 	Expect(rbacCanI(addonServiceAccount(addon), "delete", "pods", "-n", ns)).To(Equal("yes"),
 		"the %s role may not delete its probe Pods in %s", addon, ns)
-
-	Eventually(func(g Gomega) {
-		_, err := latestHealthReport(sampleName, ns)
-		g.Expect(err).NotTo(HaveOccurred(), "the check has not completed a run")
-		var check struct {
-			Metadata struct {
-				Created time.Time `json:"creationTimestamp"`
-			} `json:"metadata"`
-		}
-		g.Expect(kubectlGetJSON(&check, "addoncheck", sampleName, ns)).To(Succeed())
-		pods, err := listProbePods(ns)
-		g.Expect(err).NotTo(HaveOccurred())
-		var left []string
-		for _, pod := range pods {
-			if strings.HasPrefix(pod.Metadata.Name, podPrefix) && !pod.Metadata.Created.Before(check.Metadata.Created) {
-				left = append(left, pod.Metadata.Name+" ("+pod.Status.Phase+")")
-			}
-		}
-		g.Expect(left).To(BeEmpty(), "probe Pods outlived the run that launched them")
-	}, 3*time.Minute, 5*time.Second).Should(Succeed())
 }
 
 // addonCheckReadyTrue reports whether the named AddonCheck's status has a

@@ -147,8 +147,8 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 		eventuallyNoErrorResults(ksmSampleName, ksmSampleNS)
 	})
 
-	It("should delete the probe Pods it launches", func() {
-		expectProbePodsDeleted("kube-state-metrics", ksmSampleName, ksmSampleNS, "fathom-ksm-")
+	It("may delete the probe Pods it launches", func() {
+		expectMayDeleteProbePods("kube-state-metrics", ksmSampleNS)
 	})
 
 	It("may read the StatefulSet of a sharded install", func() {

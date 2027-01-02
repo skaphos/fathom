@@ -157,7 +157,7 @@ var _ = Describe("CoreDNS AddonCheck", Ordered, Label(utils.CoreLabel, "coredns"
 		})
 	})
 
-	It("should delete the probe Pods it launches", func() {
-		expectProbePodsDeleted("coredns", corednsSampleName, corednsNamespace, "fathom-dns-")
+	It("may delete the probe Pods it launches", func() {
+		expectMayDeleteProbePods("coredns", corednsNamespace)
 	})
 })

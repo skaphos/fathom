@@ -164,7 +164,7 @@ var _ = Describe("NodeLocal DNSCache AddonCheck", Ordered, Label("node-local-dns
 		eventuallyNoErrorResults(nodeLocalDNSSampleName, nodeLocalDNSNamespace)
 	})
 
-	It("should delete the probe Pods it launches", func() {
-		expectProbePodsDeleted("node-local-dns", nodeLocalDNSSampleName, nodeLocalDNSNamespace, "fathom-nldns-")
+	It("may delete the probe Pods it launches", func() {
+		expectMayDeleteProbePods("node-local-dns", nodeLocalDNSNamespace)
 	})
 })
