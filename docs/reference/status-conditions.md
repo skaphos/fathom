@@ -24,7 +24,7 @@ All Fathom status conditions follow Kubernetes `metav1.Condition` conventions.
 | `type` | Stable category such as `Accepted`, `Ready`, or `AgentReady`. |
 | `status` | `True` means that condition currently applies; `False` means it currently does not. |
 | `reason` | Machine-readable cause within the condition type. Alerting and automation should key on this rather than free-form `message`. |
-| `message` | Human-readable context. Validation failures and API errors appear here. |
+| `message` | Human-readable context. Validation failures and API errors appear here. At most 1,024 bytes; a longer one ends in `... (shortened)`. |
 | `observedGeneration` | The `.metadata.generation` the controller evaluated when it wrote the condition. If it is lower than the object's current generation, the status is stale for the current spec. |
 | `lastTransitionTime` | When the condition last changed status/reason/message. Use it for "stuck" diagnostics, not as the source check's observation time. |
 
@@ -118,7 +118,7 @@ Status fields to start with:
   result transition.
 - `status.absent` - count of checks that reported an absent target marker.
 - `status.detectedVersion` - add-on version detected by adapters that support
-  version detection.
+  version detection. At most 256 bytes; a longer one ends in `... (shortened)`.
 - `status.lastRunTrigger` - last consumed non-empty `run-now` annotation value
   (see [On-demand runs](#on-demand-runs)).
 
@@ -410,7 +410,8 @@ Status fields to start with:
   says so explicitly, so a deliberate "this name must be gone" failure is not
   triaged as a DNS outage.
 - `status.targetResults` — one entry per pair, keyed by name, record type, and
-  resolver, carrying the message, the answers returned, and latency as evidence.
+  resolver, carrying the message, the answers returned, and latency as evidence. An
+  answer longer than 253 bytes is cut and ends in `... (shortened)`.
 - `status.observedTargets` — how many pairs the last run covered.
 - `status.lastRunTime` / `status.lastReportName` — when it last ran, and the
   `HealthReport` capturing the current verdict.
@@ -479,7 +480,8 @@ Important spec fields:
 - `spec.result` - aggregate result for this report.
 - `spec.checks` - per-family/per-target details.
 - `spec.observedAt` - source observation time.
-- `spec.detectedVersion` - add-on version when the adapter reports one.
+- `spec.detectedVersion` - add-on version when the adapter reports one. At most 256
+  bytes; a longer one ends in `... (shortened)`.
 
 Controllers use deterministic names for replay-safe report creation around
 status conflicts. If a deterministic name already exists, it is reused only when

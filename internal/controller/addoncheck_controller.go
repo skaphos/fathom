@@ -18,7 +18,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -251,7 +250,7 @@ func (r *AddonCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			ready.Reason = "InvalidPolicy"
 			ready.Message = "AddonCheck policy is invalid; adapter execution is skipped until it is corrected."
 		}
-		apiMeta.SetStatusCondition(&check.Status.Conditions, ready)
+		setCondition(&check.Status.Conditions, ready)
 	} else if !runtimeBacked {
 		// Runtime-backed checks publish Accepted from the worker after validating
 		// the uncached, fenced check against the exact snapshot that would run.
@@ -356,7 +355,7 @@ func builtinAdapterFor(adapters addonAdapterLookup, addonType string) (adapter.A
 
 func resolveAddonAdapter(check *fathomv1.AddonCheck, adapters addonAdapterLookup) (adapter.Adapter, bool) {
 	if adapters == nil {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type:               addonCheckConditionReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: check.Generation,
@@ -368,7 +367,7 @@ func resolveAddonAdapter(check *fathomv1.AddonCheck, adapters addonAdapterLookup
 	selectedAdapter, err := builtinAdapterFor(adapters, check.Spec.AddonType)
 	if err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
-			apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+			setCondition(&check.Status.Conditions, metav1.Condition{
 				Type:               addonCheckConditionReady,
 				Status:             metav1.ConditionFalse,
 				ObservedGeneration: check.Generation,
@@ -377,7 +376,7 @@ func resolveAddonAdapter(check *fathomv1.AddonCheck, adapters addonAdapterLookup
 			})
 			return nil, false
 		}
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type:               addonCheckConditionReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: check.Generation,
@@ -424,6 +423,9 @@ func (r *AddonCheckReconciler) runAddonCheck(ctx context.Context, log logr.Logge
 	if result.Duration == 0 {
 		result.Duration = time.Since(started)
 	}
+
+	// It comes from a workload's label or image, and is written to status too.
+	result.DetectedVersion = shortenText(result.DetectedVersion, maxDetectedVersionBytes)
 
 	// fathom_adapter_run_duration_seconds is recorded by each adapter's Run()
 	// per executed family — the adapter owns the accurate per-family outcome
@@ -489,7 +491,7 @@ func (r *AddonCheckReconciler) runAddonCheck(ctx context.Context, log logr.Logge
 		}
 		readyMessage = runErr.Error()
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               addonCheckConditionReady,
 		Status:             readyStatus,
 		ObservedGeneration: check.Generation,
@@ -920,7 +922,7 @@ func runtimeHealthReportForAddonCheck(
 			// could by now describe a different revision entirely.
 			AdapterName:     check.Spec.AddonType,
 			AdapterVersion:  evidence.Revision.AdapterVersion,
-			DetectedVersion: attempt.Evidence.DetectedVersion,
+			DetectedVersion: shortenText(attempt.Evidence.DetectedVersion, maxDetectedVersionBytes),
 			// Every runtime adapter is compiled by this operator build against
 			// this binary's adapter contract, so this is the exact contract the
 			// run used, not an assumption about someone else's adapter.
@@ -988,12 +990,12 @@ func setAddonCheckAccepted(check *fathomv1.AddonCheck, policyErrs []string) {
 	if len(policyErrs) > 0 {
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = "InvalidPolicy"
-		cond.Message = boundedText("AddonCheck policy is invalid: "+strings.Join(policyErrs, "; ")+".", addonCheckStatusTextLimit)
+		cond.Message = shortenText("AddonCheck policy is invalid: "+strings.Join(policyErrs, "; ")+".", addonCheckStatusTextLimit)
 	} else if msgs := cadenceClampMessages(check.Spec.Interval, check.Spec.Timeout); len(msgs) > 0 {
 		cond.Reason = conditionReasonSpecClamped
 		cond.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, cond)
+	setCondition(&check.Status.Conditions, cond)
 }
 
 // validateAddonCheckPolicy reports spec.policy misconfiguration the controller

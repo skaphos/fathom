@@ -269,13 +269,13 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 		accepted.Reason = conditionReasonSpecClamped
 		accepted.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, accepted)
+	setCondition(&check.Status.Conditions, accepted)
 
 	interval := nodeCertInterval(&check)
 
 	authenticityEnforced, err := ensureReportAuthenticityPolicy(ctx, r.Client, log)
 	if err != nil {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, false))
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, false))
 		if revokeErr := r.revokeNodeCertAgent(ctx, &check); revokeErr != nil {
 			cause := errors.Join(err, fmt.Errorf("revoke node-agent after report authenticity enforcement failed: %w", revokeErr))
 			r.invalidateAgentConditions(&check, "AgentRevocationFailed", "Report authenticity enforcement failed and the existing agent could not be fully revoked; its state and coverage are unknown: "+cause.Error())
@@ -1233,7 +1233,7 @@ func (r *NodeCertificateCheckReconciler) setCoverage(check *fathomv1.NodeCertifi
 				coverageGapSummary(expected, reported, ds.Status.DesiredNumberScheduled))
 		}
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 // coverageGapSummary describes the coverage gap, naming at most
@@ -1263,7 +1263,7 @@ func (r *NodeCertificateCheckReconciler) setAgentReady(check *fathomv1.NodeCerti
 		reason = "RolledOut"
 		message = "Node-agent DaemonSet is ready on all selected nodes."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionAgentReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,
@@ -1318,7 +1318,7 @@ func (r *NodeCertificateCheckReconciler) failProvisioning(ctx context.Context, l
 // advertised as current. The last completed verdict and report remain frozen.
 func (r *NodeCertificateCheckReconciler) invalidateAgentConditions(check *fathomv1.NodeCertificateCheck, reason, message string) {
 	for _, conditionType := range []string{nodeCertConditionAgentReady, nodeCertConditionCoverage} {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: conditionType, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: reason, Message: message,
 		})
@@ -1356,7 +1356,7 @@ const reasonAuthenticityUnavailable = "EnforcementUnavailable"
 func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.NodeCertificateCheck, rejections []reportRejection, authenticityEnforced bool) {
 	forged := forgeryRejections(rejections)
 	if len(forged) == 0 {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, authenticityEnforced))
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, authenticityEnforced))
 		return
 	}
 
@@ -1373,7 +1373,7 @@ func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.Nod
 	message := fmt.Sprintf("Rejected %d node report(s) that failed authenticity bindings: %s%s.",
 		len(forged), strings.Join(details, ", "), suffix)
 
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionAuthentic,
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: check.Generation,
@@ -1381,12 +1381,12 @@ func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.Nod
 		Message:            message,
 	})
 	if r.Recorder != nil {
-		r.Recorder.Eventf(check, nil, corev1.EventTypeWarning, eventReasonForgedReport, eventActionEvaluate, "%s", message)
+		recordWarning(r.Recorder, check, eventReasonForgedReport, eventActionEvaluate, "%s", message)
 	}
 }
 
 func (r *NodeCertificateCheckReconciler) setReady(check *fathomv1.NodeCertificateCheck, status metav1.ConditionStatus, reason, message string) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,

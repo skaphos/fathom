@@ -22,7 +22,6 @@ import (
 	"golang.org/x/sync/errgroup"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -204,7 +203,7 @@ func (r *DNSCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) (r
 		accepted.Reason = conditionReasonSpecClamped
 		accepted.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, accepted)
+	setCondition(&check.Status.Conditions, accepted)
 
 	interval := dnsCheckInterval(&check)
 	startedAt := time.Now()
@@ -448,6 +447,10 @@ func truncateTargetMessage(s string) string {
 // dnsAnswersMaxItems mirrors the MaxItems on DNSTargetResult.Answers.
 const dnsAnswersMaxItems = 16
 
+// dnsAnswerMaxLen mirrors the MaxLength on its items. An SRV answer also carries
+// numbers, and a name can hold escaped characters, so either can be longer.
+const dnsAnswerMaxLen = 253
+
 // splitProbeAnswers parses the probe's comma-joined answer list and bounds it to
 // what the schema accepts, so a record set larger than the cap cannot fail the
 // status write.
@@ -459,7 +462,7 @@ func splitProbeAnswers(joined string) []string {
 	answers := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
 	for _, part := range parts {
-		value := strings.TrimSpace(part)
+		value := shortenText(strings.TrimSpace(part), dnsAnswerMaxLen)
 		if value == "" {
 			continue
 		}
@@ -540,7 +543,7 @@ func (r *DNSCheckReconciler) setDNSCheckComplete(check *fathomv1.DNSCheck, plann
 			"%d of %d pairs were not reached before the run bound elapsed; raise spec.timeout (and spec.interval) or declare fewer targets. Each pair runs in its own probe pod, so pod start-up (scheduling, image pull, admission-injected init containers) usually dominates: compare targetResults[].runMillis with latencyMillis.",
 			unreached, planned)
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 // setDNSCheckReady reports whether Fathom could evaluate the check at all.
@@ -567,7 +570,7 @@ func (r *DNSCheckReconciler) setDNSCheckReady(check *fathomv1.DNSCheck, outcomes
 		condition.Reason = "ProbeExecutionFailed"
 		condition.Message = fmt.Sprintf("%d of %d pairs could not be evaluated.", errored, len(outcomes))
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 // publishDNSTargetSeries rebuilds the per-target gauge for this check: withdraw

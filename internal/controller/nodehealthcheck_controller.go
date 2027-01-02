@@ -212,7 +212,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		accepted.Reason = conditionReasonSpecClamped
 		accepted.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, accepted)
+	setCondition(&check.Status.Conditions, accepted)
 
 	items := resolveNodeHealthItems(&check)
 
@@ -231,7 +231,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		// The generation is rejected whether or not revocation succeeds, so
 		// Accepted=False is written first: a failed Delete must never persist
 		// Accepted=True for a refused spec.
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: nodeHealthConditionAccepted, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: conditionReasonItemsRejected, Message: message,
 		})
@@ -239,7 +239,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			// The previous generation's agent — possibly host-network or root —
 			// may still be running; say so rather than leave its old posture
 			// advertised, and persist through failProvisioning (COR-2).
-			apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+			setCondition(&check.Status.Conditions, metav1.Condition{
 				Type: nodeHealthConditionPrivileged, Status: metav1.ConditionUnknown, ObservedGeneration: check.Generation,
 				Reason: "AgentRevocationFailed", Message: "The specification was rejected but the previous generation's node-agent DaemonSet could not be removed and may still be running with its earlier privileges: " + err.Error(),
 			})
@@ -247,7 +247,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 		r.setReady(&check, metav1.ConditionFalse, conditionReasonItemsRejected, message)
 		r.invalidateAgentConditions(&check, conditionReasonItemsRejected, "The specification was rejected; the node-agent DaemonSet has been removed and nothing is evaluated for this generation.")
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: nodeHealthConditionPrivileged, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: conditionReasonItemsRejected, Message: "No agent is running: the specification was rejected.",
 		})
@@ -263,7 +263,7 @@ func (r *NodeHealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	authenticityEnforced, err := ensureReportAuthenticityPolicy(ctx, r.Client, log)
 	if err != nil {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type:               nodeHealthConditionAuthentic,
 			Status:             metav1.ConditionUnknown,
 			ObservedGeneration: check.Generation,
@@ -462,7 +462,7 @@ func (r *NodeHealthCheckReconciler) failProvisioning(ctx context.Context, log lo
 // setReportsNotCollected prevents an earlier generation's authenticity result
 // from being advertised when reconciliation stops before report collection.
 func (r *NodeHealthCheckReconciler) setReportsNotCollected(check *fathomv1.NodeHealthCheck) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAuthentic,
 		Status:             metav1.ConditionUnknown,
 		ObservedGeneration: check.Generation,
@@ -485,7 +485,7 @@ func (r *NodeHealthCheckReconciler) failEvaluation(ctx context.Context, log logr
 
 	message := fmt.Sprintf("Current evaluation is unavailable (%s): %v. The last complete verdict is retained.", phase, cause)
 	r.setReady(check, metav1.ConditionFalse, "EvaluationFailed", message)
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionCoverage,
 		Status:             metav1.ConditionUnknown,
 		ObservedGeneration: check.Generation,
@@ -527,7 +527,7 @@ func (r *NodeHealthCheckReconciler) revokeAgent(ctx context.Context, check *fath
 // observedGeneration, so the stale rows read as current.
 func (r *NodeHealthCheckReconciler) invalidateAgentConditions(check *fathomv1.NodeHealthCheck, reason, message string) {
 	for _, typ := range []string{nodeHealthConditionAgentReady, nodeHealthConditionCoverage} {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: typ, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: reason, Message: message,
 		})
@@ -1048,7 +1048,7 @@ func (r *NodeHealthCheckReconciler) setCoverage(check *fathomv1.NodeHealthCheck,
 				coverageGapSummary(expected, reported, ds.Status.DesiredNumberScheduled))
 		}
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 func (r *NodeHealthCheckReconciler) setAgentReady(check *fathomv1.NodeHealthCheck, ds *appsv1.DaemonSet) {
@@ -1064,7 +1064,7 @@ func (r *NodeHealthCheckReconciler) setAgentReady(check *fathomv1.NodeHealthChec
 		reason = "RolledOut"
 		message = "Node-agent DaemonSet is ready on all selected nodes."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAgentReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,
@@ -1102,7 +1102,7 @@ func (r *NodeHealthCheckReconciler) setAgentPrivileged(check *fathomv1.NodeHealt
 		condition.Message = "Node-agent runs with elevated privilege: " +
 			nodeHealthPrivilegeSummary(hostNetwork, root, nodeHealthHostMetricsPort(check), nodeHealthSocketPaths(items)) + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 func (r *NodeHealthCheckReconciler) setReadyFromState(check *fathomv1.NodeHealthCheck, ds *appsv1.DaemonSet, expected, reported map[string]struct{}) {
@@ -1125,7 +1125,7 @@ func (r *NodeHealthCheckReconciler) setReadyFromState(check *fathomv1.NodeHealth
 func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHealthCheck, rejections []reportRejection, enforced bool) {
 	forged := forgeryRejections(rejections)
 	if len(forged) == 0 {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeHealthConditionAuthentic, check.Generation, enforced))
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeHealthConditionAuthentic, check.Generation, enforced))
 		return
 	}
 
@@ -1142,7 +1142,7 @@ func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHeal
 	message := fmt.Sprintf("Rejected %d node report(s) that failed authenticity bindings: %s%s.",
 		len(forged), strings.Join(details, ", "), suffix)
 
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionAuthentic,
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: check.Generation,
@@ -1150,12 +1150,12 @@ func (r *NodeHealthCheckReconciler) setReportsAuthentic(check *fathomv1.NodeHeal
 		Message:            message,
 	})
 	if r.Recorder != nil {
-		r.Recorder.Eventf(check, nil, corev1.EventTypeWarning, eventReasonForgedReport, eventActionEvaluate, "%s", message)
+		recordWarning(r.Recorder, check, eventReasonForgedReport, eventActionEvaluate, "%s", message)
 	}
 }
 
 func (r *NodeHealthCheckReconciler) setReady(check *fathomv1.NodeHealthCheck, status metav1.ConditionStatus, reason, message string) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeHealthConditionReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,

@@ -87,7 +87,7 @@ func observeCheck(recorder events.EventRecorder, obj client.Object, kind string,
 		if next.Severity() >= fathomv1.HealthReportResultWarn.Severity() {
 			eventType = corev1.EventTypeWarning
 		}
-		recorder.Eventf(obj, nil, eventType, eventReasonResultChanged, eventActionEvaluate, "check result changed from %s to %s", previous, next)
+		recordEvent(recorder, obj, eventType, eventReasonResultChanged, eventActionEvaluate, "check result changed from %s to %s", previous, next)
 	}
 
 	// A Ready condition that just turned False — or changed its failure reason
@@ -99,7 +99,7 @@ func observeCheck(recorder events.EventRecorder, obj client.Object, kind string,
 	if ready := apiMeta.FindStatusCondition(conditions, checkConditionReady); ready != nil && ready.Status == metav1.ConditionFalse {
 		beforeReady := apiMeta.FindStatusCondition(previousConditions, checkConditionReady)
 		if beforeReady == nil || beforeReady.Status != metav1.ConditionFalse || beforeReady.Reason != ready.Reason {
-			recorder.Eventf(obj, nil, corev1.EventTypeWarning, ready.Reason, eventActionReconcile, "%s", ready.Message)
+			recordWarning(recorder, obj, ready.Reason, eventActionReconcile, "%s", ready.Message)
 			emittedFailure = true
 		}
 	}
@@ -108,7 +108,7 @@ func observeCheck(recorder events.EventRecorder, obj client.Object, kind string,
 	// failure above still leaves an event trail (FR-006) — but never two
 	// events for one cause.
 	if reconcileErr != nil && !emittedFailure {
-		recorder.Eventf(obj, nil, corev1.EventTypeWarning, eventReasonReconcileError, eventActionReconcile, "reconcile failed: %v", reconcileErr)
+		recordWarning(recorder, obj, eventReasonReconcileError, eventActionReconcile, "reconcile failed: %v", reconcileErr)
 	}
 
 	// A cadence clamp (Accepted=True/SpecClamped: stored interval/timeout below
@@ -119,7 +119,7 @@ func observeCheck(recorder events.EventRecorder, obj client.Object, kind string,
 		accepted.Status == metav1.ConditionTrue && accepted.Reason == conditionReasonSpecClamped {
 		beforeAccepted := apiMeta.FindStatusCondition(previousConditions, checkConditionAccepted)
 		if beforeAccepted == nil || beforeAccepted.Reason != accepted.Reason || beforeAccepted.Message != accepted.Message {
-			recorder.Eventf(obj, nil, corev1.EventTypeWarning, eventReasonCadenceClamped, eventActionReconcile, "%s", accepted.Message)
+			recordWarning(recorder, obj, eventReasonCadenceClamped, eventActionReconcile, "%s", accepted.Message)
 		}
 	}
 }
