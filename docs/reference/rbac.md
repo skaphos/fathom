@@ -195,13 +195,13 @@ ServiceAccount: `fathom-addon-node-local-dns` (namespace `fathom-system`)
 
 ServiceAccount: `fathom-addon-prometheus-operator` (namespace `fathom-system`)
 
-| API group | Resources | Verbs | Justification (why this, and why not less) |
-| --- | --- | --- | --- |
-| apps | deployments | get | Get the Prometheus Operator Deployment and the optional standalone webhook Deployment by name to score readiness. get only — the names and namespace are policy-overridable but each resolves to a single named Get; read-only. |
-| core | pods | list | List the operator and webhook Pods by label selector for restart counts and readiness behind their Deployments. list (not get) because Pod names are dynamic; read-only. |
-| admissionregistration.k8s.io | validatingwebhookconfigurations, mutatingwebhookconfigurations | get | Get the operator's ValidatingWebhookConfiguration and MutatingWebhookConfiguration by name to verify each caBundle is populated. get only — one named configuration of each kind, never a list. resourceNames would break the webhookConfigurationName override; read-only. |
-| apiextensions.k8s.io | customresourcedefinitions | get | Get each monitoring.coreos.com CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched by name, never listed; read-only. |
-| monitoring.coreos.com | prometheuses, alertmanagers, prometheusagents, thanosrulers | list | List the four kinds the operator runs as workloads to score their Reconciled and Available conditions. list only — instance names and namespaces are not known in advance. RBAC cannot limit a read to status, so the response carries each spec; the adapter reads only status.conditions. Deliberately excludes the Secrets those specs reference and the configuration kinds (ServiceMonitor, PodMonitor, Probe, ScrapeConfig, PrometheusRule, AlertmanagerConfig); read-only. |
+| Capability | API group | Resources | Verbs | Justification (why this, and why not less) |
+| --- | --- | --- | --- | --- |
+| `addon-prometheus-operator` | apps | deployments | get | Get the Prometheus Operator Deployment and the optional standalone webhook Deployment by name to score readiness. get only — the names and namespace are policy-overridable but each resolves to a single named Get; read-only. |
+| `addon-prometheus-operator` | core | pods | list | List the operator and webhook Pods by label selector for restart counts and readiness behind their Deployments. list (not get) because Pod names are dynamic; read-only. |
+| `addon-prometheus-operator` | admissionregistration.k8s.io | validatingwebhookconfigurations, mutatingwebhookconfigurations | get | Get the operator's ValidatingWebhookConfiguration and MutatingWebhookConfiguration by name to verify each caBundle is populated. get only — one named configuration of each kind, never a list. resourceNames would break the webhookConfigurationName override; read-only. |
+| `addon-prometheus-operator` | apiextensions.k8s.io | customresourcedefinitions | get | Get each monitoring.coreos.com CRD by name to verify it is Established and serves a supported version. get only — each CRD is fetched by name, never listed; read-only. |
+| `addon-prometheus-operator` | monitoring.coreos.com | prometheuses, alertmanagers, prometheusagents, thanosrulers | list | List the four kinds the operator runs as workloads to score their Reconciled and Available conditions. list only — instance names and namespaces are not known in advance. RBAC cannot limit a read to status, so the response carries each spec; the adapter reads only status.conditions. Deliberately excludes the Secrets those specs reference and the configuration kinds (ServiceMonitor, PodMonitor, Probe, ScrapeConfig, PrometheusRule, AlertmanagerConfig); read-only. |
 
 ## velero
 

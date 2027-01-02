@@ -95,6 +95,7 @@ func TestE2EShardPlannerClassifiesPaths(t *testing.T) {
 		{path: "internal/adapter/declarative/prometheusoperator.go", want: "prometheus-operator"},
 		{path: "test/e2e/prometheusoperator_test.go", want: "prometheus-operator"},
 		{path: "config/samples/fathom_v1_addoncheck_prometheus_operator.yaml", want: "prometheus-operator"},
+		{path: "config/rbac/capabilities/addon-prometheus-operator/rbac.yaml", want: "prometheus-operator"},
 		{path: "internal/adapter/kubestatemetrics/adapter.go", want: "kube-state-metrics"},
 		{path: "config/components/prometheus-rule/prometheusrule.yaml", want: "all"},
 		{path: "docs/guides/dns-checks.md", want: ""},

@@ -102,6 +102,7 @@ ClusterRole, which needs `active-probes` as well.
 | `addon-kured` | yes | `fathom-addon-kured` | `fathom-addon-impersonator-kured` | nothing more |
 | `addon-metrics-server` | yes | `fathom-addon-metrics-server` | `fathom-addon-impersonator-metrics-server` | nothing more |
 | `addon-node-local-dns` | yes | `fathom-addon-node-local-dns` | `fathom-addon-impersonator-node-local-dns` | `fathom-addon-node-local-dns-active`: `pods` get, create, delete |
+| `addon-prometheus-operator` | yes | `fathom-addon-prometheus-operator` | `fathom-addon-impersonator-prometheus-operator` | nothing more |
 | `addon-velero` | yes | `fathom-addon-velero` | `fathom-addon-impersonator-velero` | nothing more |
 | `addon-vpa` | yes | `fathom-addon-vpa` | `fathom-addon-impersonator-vpa` | nothing more |
 

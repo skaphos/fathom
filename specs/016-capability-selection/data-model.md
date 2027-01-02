@@ -12,7 +12,7 @@ No CRD change and nothing stored. The selection is manager configuration.
 |---|---|
 | `ID` | `dns-check`, `active-probes`, `node-certificate-check`, `node-health-check`, `addon-<adapter>`. Every other name is derived from it ([rule and table](contracts/configuration.md#names)). Renaming one is a breaking configuration change |
 | `Kind` or `Adapter` | the check kind or adapter it runs, if any. A test ties adapters to `BuiltInAdapters()` |
-| `DefaultOn` | true for all 21. A later capability may ship as false. Generated into the chart's data, and decides what `config/default` contains |
+| `DefaultOn` | true for all 22. A later capability may ship as false. Generated into the chart's data, and decides what `config/default` contains |
 
 **Selection**: `Unlisted` (`default` unless set, or `disabled`) and a state per capability
 (`enabled`, `disabled`, unset). A listed state wins. Otherwise `Unlisted: disabled` means off,

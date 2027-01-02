@@ -66,6 +66,7 @@ var all = []Capability{
 	addon("kured"),
 	addon("metrics-server"),
 	addon("node-local-dns"),
+	addon("prometheus-operator"),
 	addon("velero"),
 	addon("vpa"),
 }

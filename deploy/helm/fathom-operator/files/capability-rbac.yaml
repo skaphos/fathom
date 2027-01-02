@@ -677,6 +677,45 @@ capabilities:
   defaultOn: true
   id: addon-node-local-dns
 - adapter:
+    name: prometheus-operator
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - validatingwebhookconfigurations
+      - mutatingwebhookconfigurations
+      verbs:
+      - get
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - monitoring.coreos.com
+      resources:
+      - prometheuses
+      - alertmanagers
+      - prometheusagents
+      - thanosrulers
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-prometheus-operator
+- adapter:
     name: velero
     readerRules:
     - apiGroups:
