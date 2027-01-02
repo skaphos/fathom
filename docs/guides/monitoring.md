@@ -577,6 +577,13 @@ Catch the operator failing to run checks at all:
           summary: "Fathom {{ $labels.kind }} reconciles are erroring"
 ```
 
+A node-agent [name collision](../reference/status-conditions.md#nodecertificatecheck)
+is not a reconcile error and does not fire this alert: the check is reconciled
+again every minute and each pass counts as `outcome="success"`. It shows as a
+`NameCollision` Warning event on the check, as `Ready=False / NameCollision`,
+and, once the check's last run is old enough, through `FathomCheckStale`
+below.
+
 ### Check results and staleness
 
 `fathom_check_result` and `fathom_check_last_run_timestamp_seconds` make both

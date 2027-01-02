@@ -543,6 +543,47 @@ revocation and agent teardown. If cleanup also fails, the affected check
 reports `Ready=False / AgentRevocationFailed`; resolve migration and cleanup
 errors before removing any legacy RBAC.
 
+## Node-agent name collisions
+
+The operator no longer takes over an object that already has a name a
+node-agent needs. For a `NodeCertificateCheck` named `<check>` those are
+`<check>-node-agent` and `<check>-node-agent-report-access`; for a
+`NodeHealthCheck`, `<check>-node-health-agent` and
+`<check>-node-health-agent-report-access`. Earlier releases updated a
+ServiceAccount, Role, RoleBinding, NetworkPolicy or DaemonSet found under one
+of those names and made the check its owner. Now the operator writes such an
+object only when the check controls it, that is, when it carries a controller
+owner reference to the check. Otherwise the object is left as it is, no agent
+runs, and the check reports `Ready=False / NameCollision` with the object's
+kind and name. Once the object is removed the check recovers within about a
+minute.
+
+Objects from Fathom 0.7.0 are not affected: every one carries a controller
+owner reference to its check, so an upgrade keeps converging them in place.
+
+A RoleBinding under the earlier binding name, which is `<check>-node-agent` or
+`<check>-node-health-agent`, that the check does not control and that names the
+agent's ServiceAccount stops provisioning and is reported as `NameCollision`.
+Delete the RoleBinding, or remove the agent's ServiceAccount from its
+subjects, and the check recovers within about a minute. One that does not name
+the agent's ServiceAccount is left alone.
+
+Before upgrading, look for node-agent objects that no check controls. A check
+deleted with `kubectl delete --cascade=orphan` leaves its objects behind with
+Fathom's labels and no owner:
+
+```bash
+kubectl get serviceaccounts,roles,rolebindings,networkpolicies,daemonsets \
+  --all-namespaces -l fathom.skaphos.io/component \
+  -o custom-columns='KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[*].name'
+```
+
+A row whose `OWNER` is `<none>` is controlled by no check. Delete it if a check
+of that name should run, or leave it and name the check differently. Other
+objects under one of these names carry no Fathom label and are not listed;
+after the upgrade either kind surfaces as `NameCollision` on the check, which
+names it.
+
 ## Node metrics security migration
 
 This release changes the supported scrape boundary for node detail metrics.

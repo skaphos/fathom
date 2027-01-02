@@ -151,7 +151,7 @@ var _ = Describe("Owner reference permission enforcement", Ordered, func() {
 			ds, err := r.ensureDaemonSet(ctx, check, sa)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(metav1.IsControlledBy(ds, check)).To(BeTrue())
-			g.Expect(ensureScopedReportRBAC(ctx, operator, r.Scheme, check, agentLabels(check), sa, nil)).To(Succeed())
+			g.Expect(ensureScopedReportRBAC(ctx, operator, operator, r.Scheme, check, agentLabels(check), sa, nil)).To(Succeed())
 		}).Within(settle).Should(Succeed())
 	})
 
@@ -165,7 +165,7 @@ var _ = Describe("Owner reference permission enforcement", Ordered, func() {
 			ds, err := r.ensureDaemonSet(ctx, check, sa, items)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(metav1.IsControlledBy(ds, check)).To(BeTrue())
-			g.Expect(ensureScopedReportRBAC(ctx, operator, r.Scheme, check, nodeHealthAgentLabels(check), sa, nil)).To(Succeed())
+			g.Expect(ensureScopedReportRBAC(ctx, operator, operator, r.Scheme, check, nodeHealthAgentLabels(check), sa, nil)).To(Succeed())
 		}).Within(settle).Should(Succeed())
 	})
 
