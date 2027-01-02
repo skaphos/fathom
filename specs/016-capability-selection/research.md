@@ -110,7 +110,7 @@ Considered and dropped. Admission policies are read through an informer that sta
 first use, so a role copy without those rules runs today and would exit after an upgrade.
 Under Helm, dropped roles can still exist when the new manager starts. Access reviews for
 reader accounts need names that are gone once the accounts are. On OLM the metric would
-always be set. A missing watch permission keeps failing as it does today.
+be set for every capability that is off. A missing watch permission keeps failing as it does today.
 
 ## R7. Status of affected checks
 

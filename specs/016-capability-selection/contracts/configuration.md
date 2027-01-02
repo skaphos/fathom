@@ -11,7 +11,7 @@ One rule turns a capability's ID into every name:
 - **Helm value** under `capabilities`: the ID itself.
 - **Flag**: `--capability-` and the ID.
 - **Config file key** under `capabilities`: the ID with `-` as `_`, because environment
-  variables are derived from these keys, and a shell cannot set one that contains `-`.
+  variables are derived from these keys, and a shell cannot assign one that contains `-`.
 - **Environment variable**: `FATHOM_CAPABILITIES_` and that key in capitals.
 
 The Helm keys are flat and hyphenated, unlike the chart's other values, so that the name in
@@ -92,7 +92,8 @@ The shipped `values.yaml` has `unlisted: default` and every ID with an empty val
 
 - One template helper computes the effective state; the flags and every role come from
   it. Each capability's own default is generated into the chart's data file, so the chart
-  and the manager cannot differ.
+  and the manager of one release agree. The chart needs an image of its own release: an older
+  manager does not know the flags and refuses to start.
 - The chart **always** passes `--capability-unlisted` and every capability as a flag, with
   the **declared** value, empty for the ones not listed. That includes the shipped values. A
   flag that is given outranks environment and config file even when it is empty, so no
@@ -167,7 +168,7 @@ Set the variables under `spec.config.env` of the Subscription; OLM puts them on 
 Deployment. The bundle's Deployment therefore passes no `--capability-` flag, which would
 outrank them. The manager stops using
 the capability; the bundle's permissions stay. The bundle is built from `config/default`,
-so a capability that ships off **cannot be turned on** with OLM: the manager would start it
+so a capability that ships off **cannot be turned on** through OLM alone: the manager would start it
 without its permissions. Install with Helm or kustomize for either.
 
 ## fathomctl
@@ -175,4 +176,4 @@ without its permissions. Install with Helm or kustomize for either.
 `install` and `upgrade` take the selection through `-f` and `--set`. `run --wait` treats
 `CapabilityDisabled` as final. The permission check of `upgrade` also covers `delete` on
 ClusterRoles, ClusterRoleBindings, Roles, RoleBindings and ServiceAccounts, because Helm now
-deletes some of them during an upgrade. Nothing else changes.
+deletes some of them during an upgrade. Its other verbs get no new flags.

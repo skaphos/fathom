@@ -46,7 +46,9 @@ what its token could be used for. Turning all four writing capabilities off is t
 way to remove every one. It is not the only way: `active-probes` with cert-manager alone
 runs no pods, though it can create cert-manager `Certificate` and `Issuer` objects. In
 every case a token holder can still read through the enabled adapters' accounts and
-falsify Fathom's own results.
+falsify Fathom's own results. All this is about the accounts Fathom installs. Reader
+accounts an administrator adds for runtime definitions count with whatever they were
+given.
 
 The rest is the **core** and is not a capability: `HealthCheck`, `ClusterHealth`,
 `AddonCheck` reconciliation, report history and retention, events, leader election
@@ -76,7 +78,7 @@ selection, inspect the grants, and run the latter in kind.
 **Acceptance Scenarios**:
 
 1. **Given** the shipped read-only example (the four writing capabilities off, all
-   adapters on), **When** it is rendered, **Then** no account can create pods,
+   adapters on), **When** it is rendered, **Then** no account it installs can create pods,
    DaemonSets, Roles, RoleBindings or admission policies, and no reader account
    holds a write.
 2. **Given** only `addon-envoy-gateway` on, **When** it runs in kind with leader
@@ -98,8 +100,8 @@ and compare it with the permission table.
 
 1. **Given** one capability off, **When** the manifests are rendered, **Then**
    exactly the permissions only it needs are gone, and shared ones remain.
-2. **Given** both node checks off, **When** they are rendered, **Then** nothing can
-   write DaemonSets, Roles, RoleBindings, NetworkPolicies or admission policies.
+2. **Given** both node checks off, **When** they are rendered, **Then** no account they
+   install can write DaemonSets, Roles, RoleBindings, NetworkPolicies or admission policies.
 3. **Given** a capability off, **When** the manager starts, **Then** its controller, its
    background work and the watches on objects only it manages do not. The check kinds
    themselves are still watched: `HealthCheck`, retention and the report of a disabled
@@ -119,8 +121,8 @@ check, its `HealthCheck` and the `ClusterHealth`.
 
 1. **Given** the capability is off, **When** the check is reconciled, **Then**
    `Ready` is `False` with reason `CapabilityDisabled` and a message naming the
-   capability; its result is `Unknown`, its history stays, and `ClusterHealth` no
-   longer shows `Pass`.
+   capability; its result is `Unknown`, its history stays, and a `ClusterHealth` that
+   counts it no longer shows `Pass`.
 2. **Given** `active-probes` off, **When** a CoreDNS check runs, **Then** its
    read-only part is evaluated. DNS resolution is `Skipped` with the reason, or
    `Unknown` if the check asked for it explicitly.
@@ -144,7 +146,8 @@ up node agents.
    the guide shows how to remove.
 2. **Given** the capability was turned off first, **When** the administrator reads a
    remaining check or the metrics, **Then** both show that checks are affected. The
-   check warns that agents may still run, and deleting it removes them.
+   check warns that agents may still run, and an ordinary delete of the check makes
+   Kubernetes remove them.
 3. **Given** a 0.7.x kustomize install applied with plain `kubectl`, **When** the
    administrator moves to a narrow selection in one step using the guide, **Then** no
    role, binding or reader account of an unselected capability remains.
@@ -179,14 +182,16 @@ existing e2e suite.
 - **A kustomize overlay that lets one adapter probe and denies it to another**: the build
   fails. Active probes are one setting for the whole install.
 - **A selection made outside the chart's `capabilities` values**: a separately mounted
-  config file has no effect. In `config.data`, `extraEnv` or `extraArgs`, the
+  config file cannot change the selection. In `config.data`, `extraEnv` or `extraArgs`, the
   chart rejects it, because the roles would not follow.
 - **A turned-off adapter's name** stays reserved; a runtime definition cannot take it.
 - **A capability turned back on**: its checks run at the first reconcile, also those that
   had only run in part.
-- **A probe pod left behind**: it has no API token and a hard deadline, so it stops,
-  but nothing deletes the finished pod once the cleanup no longer runs: with `dns-check`
-  off, and `active-probes` or the three adapters that start pods off too.
+- **A probe pod left behind**: it has no API token. Once it is on a node, the kubelet ends
+  it at its deadline. A pod that was never scheduled does no work, but has no deadline
+  either: it stays, and would still run once if a node took it later. The cleanup deletes
+  only finished pods, and only while it runs, so the rest is deleted by hand, or with the
+  check in the case of `DNSCheck`.
 - **During a rollout**, the old manager can lose a permission seconds before it is
   replaced, and may briefly report an error.
 
@@ -222,7 +227,8 @@ existing e2e suite.
 - **FR-009**: The manager MUST NOT start anything belonging to a capability that is
   off, and MUST take the selection from configuration only.
 - **FR-010**: A check that needs a capability that is off MUST report it as in User
-  Story 3, never as a permission error. History MUST stay readable. When the capability
+  Story 3, never as a permission error, once the new manager runs. Its history MUST stay readable
+  until it expires as usual. When the capability
   returns, the check MUST be evaluated at the first reconcile.
 - **FR-011**: `HealthCheck`, `ClusterHealth` and retention MUST keep working for
   disabled kinds. All CRDs stay installed.
@@ -259,8 +265,8 @@ existing e2e suite.
   permissions by exactly its exclusive rows in the table, in Helm and kustomize.
 - **SC-003**: The enabled checks run using only the rendered permissions.
 - **SC-004**: The check alone tells its reader which capability is off.
-- **SC-005**: After the withdrawal guide, nothing from a withdrawn capability is left, and
-  nothing of another install was touched.
+- **SC-005**: After the withdrawal guide, nothing from a withdrawn capability is left except
+  reports, which expire as usual, and nothing of another install was touched.
 - **SC-006**: An upgrade without a selection changes no effective permission, apart from
   the exceptions in FR-013.
 
@@ -276,7 +282,7 @@ existing e2e suite.
 | Left out | Why |
 |---|---|
 | Permission check at manager start, with an exit | It could stop installs that work today, such as an administrator's role copy without the admission-policy reads, which are needed only once a node check runs |
-| Detecting missing or leftover permissions, with a metric | At start, Helm has not yet deleted the old roles; reader accounts that are gone cannot be named; on OLM it would always complain |
+| Detecting missing or leftover permissions, with a metric | At start, Helm has not yet deleted the old roles; reader accounts that are gone cannot be named; on OLM it would complain about every capability that is off |
 | `fathomctl status` lines and a refusal in `fathomctl upgrade` | The check's status, the metric and the chart notes cover the first version |
 | Namespace allowlist for probes | See D6 |
 | Draining node agents before the switch | See D3 |

@@ -94,6 +94,9 @@ adapter uses; this table assumes it has landed.
 | `dns-check`, both node checks, and the three adapters that probe with pods | nobody | nobody |
 | all four writing capabilities (the read-only example) | nobody | nobody |
 
+"Nobody" means none of the accounts Fathom installs. An account an administrator adds for a
+runtime definition can do what its own roles say, and the operator can act as it.
+
 ## Object names
 
 This contract and the tasks use **base names**, such as `manager-dns-check`. What is installed
@@ -110,8 +113,9 @@ Two core names differ in Helm today and stay: `manager-role` and `manager-rolebi
 `<fullname>-manager`, and the leader-election Role and its binding are both
 `<fullname>-leader-election`.
 
-Objects the operator creates at run time never get a prefix: `fathom-node-report-authenticity`
-(that is its whole name), the objects named after a check, and the Lease, named by
+Objects the operator creates at run time get no install prefix. The operator chooses their
+names: `fathom-node-report-authenticity` is the whole name of the policy and its binding, agent
+objects are named after their check (or a hash, when that is too long), and the Lease is named by
 `leader_election_id`.
 
 ## Rendering rules

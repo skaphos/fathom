@@ -57,8 +57,8 @@ otherwise be `Warn` or `Pass` becomes `Unknown`.
 
 While active probes are off, every `AddonCheck` whose adapter can use them carries a condition
 `ActiveProbes`, `False / CapabilityDisabled`. It is removed when they are back. A check whose
-condition does not match the current setting is due at the next reconcile, so neither an old
-`Pass` nor an old `Unknown` outlives the switch. An install that never turns them off never
+condition does not match the current setting is due at the next reconcile. The first run that
+completes after the switch replaces an old `Pass` or `Unknown`. An install that never turns them off never
 has the condition.
 
 **Check run requests** (spec 015): a request for a check whose capability is off is
@@ -71,7 +71,8 @@ rejected with `CapabilityDisabled`. It is not accepted and left to time out.
 | `fathom_capability_enabled{capability}` | `1` or `0` for every capability. Set from the selection when the manager starts, on every replica, whether or not any check exists |
 | `fathom_capability_blocked_checks{capability}` | existing checks that report `CapabilityDisabled`, or whose explicitly requested active part is `Unknown`, because it is off |
 
-The second is reported by the leader only, which is the replica that writes these statuses.
+The second is reported by the replica that writes these statuses: the leader, or the only manager
+when leader election is off.
 A part that is merely `Skipped` does not count: nobody asked for it. Deleted checks leave the
 count. Above zero means checks to delete or change, or a capability to turn back on.
 
@@ -116,21 +117,44 @@ kubectl -n <check-namespace> delete configmap \
 ```
 
 **If you skip steps 1 and 2**, the agents keep running, with their host mounts, root or
-host network if the check used them, and a token that can write their reports. Nothing
-reads the reports, repairs the agents or updates their image. The check and
+host network if the check used them, and a token that can write their reports. Fathom no
+longer reads their reports, restores their objects or updates their image, while Kubernetes keeps
+restarting their pods. The check and
 `fathom_capability_blocked_checks` show it. Deleting the checks still removes the agents and
 their permissions, because Kubernetes does it, not the operator. If a check was already
 deleted with `--cascade=orphan`, delete the objects that the first command in step 2 finds for it.
 
-**Probes.** Turn the capability off. If no cleanup runs any more, look for finished pods the
-old manager could not delete, and delete them by name in the namespaces of your checks:
+**Probes.** Turn the capability off. The old manager tries to delete its pods as it stops. What it
+leaves depends on the pod:
+
+| Leftover pod | What happens to it |
+|---|---|
+| on a node, started or not | the kubelet ends it at its deadline, a few seconds after the probe's timeout |
+| never scheduled (`Pending`, no node) | nothing enforces the deadline. It does no work, but stays, and would run once if a node took it later |
+| finished | the cleanup deletes it, if the cleanup still runs. It does not touch the two above |
+
+A `DNSCheck` owns its pods, so deleting the check deletes them in any state. Adapter probe pods have
+no owner. List everything that is left, with its state and node:
 
 ```sh
-kubectl get pods -A -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/probe \
-  --field-selector status.phase!=Running,status.phase!=Pending
+kubectl get pods -A -l fathom.skaphos.io/managed-by=fathom,fathom.skaphos.io/probe -o wide
 ```
 
-**Adapters.** Turn it off. Nothing runs for them.
+The labels do not name the check or the capability; the pod's name does:
+
+| Name starts with | From |
+|---|---|
+| `fathom-dnscheck-<check>-` | `dns-check` |
+| `fathom-dns-`, `fathom-nldns-`, `fathom-ksm-` | `active-probes` with coredns, node-local-dns, kube-state-metrics |
+
+Delete the ones from a capability you turned off, whatever their state, by exact name. Pods of a
+capability that is still on may be in use:
+
+```sh
+kubectl -n <pod-namespace> delete pod <pod-name>
+```
+
+**Adapters.** Turn it off. Only a probe pod, as above, can be left.
 
 ## Removing old objects
 
@@ -187,7 +211,8 @@ To go from **0.7.x** straight to a narrow selection:
      --as system:serviceaccount:fathom-system:fathom-controller-manager
    ```
 
-   `impersonate` must be listed only for the reader accounts of adapters that are on, and no
+   `impersonate` must be listed only for the reader accounts of adapters that are on and for any you
+   added for runtime definitions, and no
    write may be left that only a turned-off capability has in the
    [permission table](permissions.md).
 
