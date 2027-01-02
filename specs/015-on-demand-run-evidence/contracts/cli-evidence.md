@@ -98,7 +98,7 @@ nothing else from the operator. Each of its criteria can be decided from
 | Empty selection | `results` is empty | Blocked |
 | Required family skipped | Family `state=Skipped` | Blocked |
 | Required family did not run | Family `state=NotReported`, or absent | Blocked |
-| Required target skipped | Target `result=Skipped`, whatever the family's state | Blocked |
+| Required target skipped, or partly skipped | Target `skipped` above 0, whatever its `result` | Blocked |
 | Required target missing beside healthy siblings | No entry, `omittedTargets=0` | Blocked: missing |
 | Required target may have been left out | No entry, `omittedTargets>0` | Blocked: unproven |
 | Only an aggregate covers the required target | No entry of its own, one with `aggregate=true` for its family and kind | Blocked: unproven |

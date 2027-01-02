@@ -10,7 +10,7 @@ SPDX-License-Identifier: MIT
 **Created**: 2027-01-01
 
 **Status**: Accepted on 2027-01-01 by Shawn Stratton. The pull request review then
-led to a change of D2 and D7, marked below, which they accepted the same day.
+led to a change of D2 and D7, which they accepted the same day.
 
 **Input**: One specification for #423 (completion evidence for each on-demand
 run) and #426 (let automation request a run without rights to edit the check),
@@ -43,12 +43,12 @@ The first version serves `AddonCheck` only, built-in and runtime-backed.
 | # | Decision | Answer | What the alternative would have meant |
 | --- | --- | --- | --- |
 | D1 | Where the request and its evidence live | A namespaced `v1alpha1` `CheckRun`, one object per request | Status fields on the `v1` kinds freeze the format in a stable API. A standing trigger object keeps one rewritten list instead of a final record per request (research R4) |
-| D2, **changed** | How "may run this check" is enforced | By RBAC alone: a grant names the `CheckRun` objects a delegate may create | The accepted answer was a made-up verb `run`, tested by an admission policy. A policy only takes back what RBAC already allows, so it allows by default wherever it is not in effect (research R5) |
+| D2 | How "may run this check" is enforced | By RBAC alone: a grant names the `CheckRun` objects a delegate may create | The accepted answer was a made-up verb `run`, tested by an admission policy. A policy only takes back what RBAC already allows, so it allows by default wherever it is not in effect (research R5) |
 | D3 | Overlapping requests | May share one evaluation that starts after the operator saw all of them. Each gets its own record | One evaluation each: longer queues, no better evidence |
 | D4 | CLI | Opt-in `fathomctl run --evidence`, no silent fallback | A new default would break identities bound to today's runner role and change the JSON |
 | D5 | Kinds in the first version | `AddonCheck` only | More kinds would hold #423 behind #394 and #343 |
 | D6 | On by default | No. A spec 016 capability, `check-runs`, that is off unless listed | On by default, plain `helm upgrade` installs would be asked for a CRD they do not have |
-| D7, **changed** | Retention | 24 hours. While a name is taken, a new request under it is refused. Only its own requester can remove a record earlier, and it always can: `patch` is enough to have it garbage-collected. Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
+| D7 | Retention | 24 hours. While a name is taken, a new request under it is refused. Only its own requester can remove a record earlier, and it always can: `patch` is enough to have it garbage-collected. Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -218,8 +218,9 @@ enabling to removal, and list what is left.
 - **FR-003**: A request MAY state the check's generation. If the check has
   moved past it, the request MUST end `Superseded` without running.
 - **FR-004**: A request MUST have a deadline measured from its creation, with a
-  documented default and maximum. Every write of an outcome MUST check it first,
-  and MUST write `TimedOut` once it has passed.
+  documented default and maximum. Whoever decides an outcome MUST check it first,
+  and MUST decide `TimedOut` once it has passed. A write that was decided in time
+  may arrive later; the record states when it was decided.
 - **FR-005**: The object's name MUST be determined by the kind, the check and a
   slot, without ambiguity, and the API server MUST enforce it. A kind that is not
   supported yet MUST be refused at creation.
@@ -232,14 +233,17 @@ enabling to removal, and list what is left.
   Requests pending when it starts MAY share it. Each MUST get its own record
   with the shared run identity.
 - **FR-008**: The gap between two on-demand evaluations of one check MUST be at
-  least 10 seconds and at least as long as the last one took. At least two of the
+  least 10 seconds and at least as long as the last one took, as far as the operator
+  remembers it: after a start or a change of leader, 10 seconds. At least two of the
   four built-in workers, and two of the four runtime slots, MUST never do
   on-demand work.
 - **FR-009**: An on-demand evaluation MUST update the check's status, metrics
   and report history as a scheduled run does. It MUST NOT add a `HealthReport`
   when the verdict is unchanged.
 - **FR-010**: A result MUST be recorded only after the API server accepted the
-  check's own status write, made against the version that was evaluated.
+  check's own status write. That write MUST be guarded by the resource version of a
+  read that showed the evaluated UID and generation, and MUST be sent even when the
+  status is unchanged.
 - **FR-011**: The operator MUST read the check live before ending a request as
   `Superseded`, or `Rejected` because the check is missing.
 
@@ -280,8 +284,8 @@ enabling to removal, and list what is left.
 
 **Lifecycle and operation**
 
-- **FR-024**: The operator MUST NOT hold coverage or requester-supplied metadata
-  in memory for records it is not writing.
+- **FR-024**: The operator's cache MUST NOT keep coverage or requester-supplied
+  metadata.
 - **FR-025**: The operator MUST keep a finished record for the whole retention
   window and delete it after.
 - **FR-026**: Deleting a check MUST NOT delete its records. A delegate can remove

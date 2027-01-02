@@ -20,7 +20,7 @@ spec:
   checkRef: {kind: AddonCheck, name: coredns, uid: 3f0c…}
   checkGeneration: 4
   slot: release
-  requestID: 20270105T100210-7f3a1c
+  requestID: 7f3a1c5e9b204d86
   timeout: 5m
 status:
   runID: 6k2v9q…
@@ -32,6 +32,8 @@ status:
   reason: RunCompleted
   verdict: Warn
   adapterName: coredns
+  conditions:
+  - {type: Finished, status: "True", reason: Completed, lastTransitionTime: "2027-01-05T10:02:13Z", message: ""}
   coverage:
     totalTargets: 2
     omittedTargets: 0
@@ -39,14 +41,14 @@ status:
     - {name: dns_resolution, state: NotReported, counts: {pass: 0, warn: 0, fail: 0, error: 0, skipped: 0, unknown: 0}}
     - {name: system_health, state: Evaluated, result: Warn, counts: {pass: 1, warn: 1, fail: 0, error: 0, skipped: 0, unknown: 0}}
     targets:
-    - {family: system_health, targetRef: {apiVersion: apps/v1, kind: Deployment, namespace: kube-system, name: coredns}, result: Warn, checks: 1, message: 1 of 2 replicas available}
-    - {family: system_health, targetRef: {apiVersion: v1, kind: Service, namespace: kube-system, name: kube-dns}, result: Pass, checks: 1}
+    - {family: system_health, targetRef: {apiVersion: apps/v1, kind: Deployment, namespace: kube-system, name: coredns}, result: Warn, checks: 1, skipped: 0, message: 1 of 2 replicas available}
+    - {family: system_health, targetRef: {apiVersion: v1, kind: Service, namespace: kube-system, name: kube-dns}, result: Pass, checks: 1, skipped: 0}
 ```
 
 ## Guarantees
 
 1. **Fresh**: a `Completed` record describes an evaluation that started after
-   the operator saw the request.
+   the operator saw the request, and whose outcome was decided before the deadline.
 2. **Attributed**: it describes exactly the check UID in `spec` and the
    generation in `status`.
 3. **Final**: a record with an `outcome` never changes. It is kept for the whole
@@ -65,7 +67,7 @@ The guide (T035) carries a script that e2e runs. Any client must follow these
 rules:
 
 1. Create the request with server-side apply. That is what a grant by name allows.
-2. Use a new random `requestID` of at least 64 bits each time. Time and process ID
+2. Use a new random `requestID` each time, at least 16 hexadecimal digits. Time and process ID
    are not enough: two jobs can share both, and would then share one record.
 3. Free a taken slot only if its request is finished, or more than 30 seconds past
    its deadline, and delete it with its UID as a precondition.
@@ -91,8 +93,8 @@ A record can be read without any other object. Keep `metadata`, `spec` and
 - **From a pipeline**: keep the output of
   `fathomctl run … --evidence --wait -o json` before the slot is used again.
 - **From a collector**: watch `checkruns`, store each object once `outcome` is
-  set, and use `metadata.uid` as the key. It must not be down for longer than
-  the window. This is the only way to keep records that a delegate must not be able to
-  remove.
+  set, and use `metadata.uid` as the key. Only its stored copies are safe. A delegate
+  can remove a record at any time, so the collector may miss one while it is down. A
+  pipeline that depends on it checks that the copy exists before it frees the slot.
 
 Sign the copy if it must be provable later.

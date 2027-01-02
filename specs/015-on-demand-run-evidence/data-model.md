@@ -19,9 +19,9 @@ One new kind. No field is added to any `v1` kind.
 
 ### Name
 
-`addoncheck.<checkRef.name>.<slot>`, at most 253 characters, enforced by the
-schema. A slot has no dots, so the name stands for exactly one check and slot. With
-a slot of 40 characters, the check's name can have at most 201.
+`addoncheck.<checkRef.name>.<slot>`, enforced by the schema. A slot has no dots, so
+the name stands for exactly one check and slot. Kubernetes allows 253 characters in
+all, so with a slot of 40 the check's name can have at most 201.
 
 ### Spec (immutable)
 
@@ -32,7 +32,7 @@ a slot of 40 characters, the check's name can have at most 201.
 | `checkRef.uid` | string | Required, 1 to 128. The check this request is for |
 | `checkGeneration` | int64 | Optional, at least 1. End `Superseded` if the check has moved on |
 | `slot` | string | Required, 1 to 40, `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` |
-| `requestID` | string | Required, 8 to 64, `^[A-Za-z0-9-]+$`. Made up by the caller for each request, so that applying a new request over an old one is refused instead of ignored |
+| `requestID` | string | Required, 16 to 64, `^[A-Za-z0-9-]+$`. Random, made up by the caller for each request, so that applying a new request over an old one is refused instead of ignored |
 | `timeout` | duration | Optional, default `1h`, `10s` to `24h`. Runs from creation and includes waiting |
 
 ### Status (operator only)
@@ -41,17 +41,16 @@ a slot of 40 characters, the check's name can have at most 201.
 | --- | --- | --- |
 | `runID` | string, at most 63 | Once started. Shared by the requests the evaluation served |
 | `checkGeneration` | int64 | Once started. The generation evaluated |
-| `attempts` | int32, at most 5 | Once started |
+| `attempts` | int32, 1 to 5 | Once started |
 | `startedAt` | time | Once started. Start of the last attempt |
 | `revision`, `authority` | `v1.AddonCheckEvidenceRevision`, `v1.AddonCheckEvidenceAuthority` | Once started, runtime-backed only, whatever the outcome |
-| `finishedAt` | time | Finished |
+| `finishedAt` | time | Finished. When the outcome was decided, which is before it was written |
 | `outcome`, `reason` | enum; string, at most 128 | Finished |
 | `message` | string, at most 1024 | Optional |
-| `verdict` | `HealthReportResult` | `Completed` only. Computed as the check's `lastResult` is |
+| `verdict` | `v1.HealthReportResult` | `Completed` only. Computed as the check's `lastResult` is |
 | `coverage` | object | `Completed` only |
 | `adapterName`, `adapterVersion`, `detectedVersion` | string, at most 253 | `Completed`, when known |
-| `reportName` | string, at most 253 | Only if this run created a transition report |
-| `conditions` | list, at most 8 | `Finished`. `True` with the outcome. While `False`, its reason says what the request waits for, such as `MinimumGap` or `NoWorkerAvailable`, and is written only when a request cannot start at once |
+| `conditions` | list by type, at most 8 | `Finished`. `True`, with the outcome as its reason, when finished. While `False`, its reason says what the request waits for, such as `MinimumGap` or `NoWorkerAvailable`, and is written only when a request cannot start at once |
 
 ### Outcomes
 
@@ -59,13 +58,16 @@ a slot of 40 characters, the check's name can have at most 201.
 | --- | --- | --- |
 | `Completed` | The evaluation ended and was accepted. The verdict may be any result, including `Error` | `RunCompleted` |
 | `Failed` | An evaluation started and gave no verdict | The check's own reason, such as `AdapterRunFailed`, `ProbeLaunchFailed` or `IncompleteEvaluation`; `PublicationConflict` after five attempts; `InvalidCoverage` |
-| `TimedOut` | The request's deadline passed. Takes precedence over every other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
+| `TimedOut` | The deadline had passed when the outcome was decided. Takes precedence over every other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
 | `Superseded` | What was asked about is gone or has changed | `CheckRecreated`, `CheckDeleted`, `GenerationChanged`, `DefinitionChanged` |
 | `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `UnknownAddonType`, `CapabilityDisabled` |
 
 - `CheckNotFound`: no check of that name. `CheckRecreated`: one exists with
   another UID. `CheckDeleted`: it went after the request had started. All
   three, and `GenerationChanged`, follow a live read.
+- `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed` and `UnknownAddonType` come
+  from the check's own conditions, and only from one whose `observedGeneration` is the
+  check's generation. With an older one the request waits.
 - `CapabilityDisabled`: check runs are on, but the add-on's own capability is off.
 - An adapter error still sets a built-in check's `lastResult=Error`, as today.
   The record says `Failed`.
@@ -85,7 +87,8 @@ created --> waiting --> running --> Completed | Failed | Superseded | TimedOut
 is no phase field. Refusals that pass on their own, such as no leader yet or the
 gap, keep the request waiting. Refusals that need a person end it.
 
-Schema rules at the object root, so that removing `status` is covered too:
+Besides the field rules, the schema has three rules at the object root, so that
+removing `status` is covered too:
 
 ```text
 self.metadata.name == 'addoncheck.' + self.spec.checkRef.name + '.' + self.spec.slot
@@ -99,13 +102,14 @@ self.spec == oldSelf.spec
 | Field | Rules |
 | --- | --- |
 | `families` | At most 64. Never shortened. Sorted by name |
-| `targets` | At most 1000. Worst result first, then family, kind, namespace, name, `aggregate` |
-| `totalTargets` | Required. Distinct entries the run produced |
-| `omittedTargets` | Required. Entries left out to stay within bounds |
+| `targets` | At most 1000. By `result` in the order `Error`, `Fail`, `Unknown`, `Warn`, `Skipped`, `Pass`; then family, kind, namespace, name, API version, `aggregate` |
+| `totalTargets` | Required, at least 0. Distinct entries the run produced |
+| `omittedTargets` | Required, at least 0. Entries left out to stay within bounds |
 
-**Family**: `name`, at most 63 characters, as in `HealthReport`; `state`; `result`,
-absent for `NotReported`; `counts` of `pass`, `warn`, `fail`, `error`, `skipped`, `unknown`. Counts cover every
-result, including those of omitted targets.
+**Family**: `name`, 1 to 63 characters, as in `HealthReport`; `state`; `result`,
+absent for `NotReported`; `counts`, with `pass`, `warn`, `fail`, `error`, `skipped`
+and `unknown` all required. Counts cover every result, including those of omitted
+targets.
 
 | State | Meaning |
 | --- | --- |
@@ -116,9 +120,13 @@ result, including those of omitted targets.
 **Target**: `family`; `targetRef` (`v1.HealthReportTargetRef`); `result`;
 `aggregate`, `true` when the result stands for several objects that are not
 listed, in which case `targetRef` names the group and not an object; `checks`, the
-number of results folded into the entry; `message`, at most 256 characters,
+number of results folded into the entry, at least 1; `skipped`, how many of them
+were `Skipped`, always written; `message`, at most 256 characters,
 absent for `Pass`. An entry is unique by family, `targetRef` and
 `aggregate`, so a group never merges with an object of the same name.
+
+Results fold with `WorstResult`, as everywhere in Fathom. It lets `Skipped` lose to
+any other result, which is why `skipped` is counted.
 
 Ratio rollups decide a family's `result` and are not targets.
 
@@ -132,9 +140,11 @@ name, ends `Failed` with `InvalidCoverage`.
   makes the operator delete one.
 - Its requester can remove it earlier, with or without `delete` (research R5).
 - Unfinished requests are ended by their deadline, never pruned.
-- The operator deletes with the record's UID and resource version as
-  preconditions, so a name that was used again is never hit.
-- There is no owner reference to the check. Each prune pass has a write budget.
+- The operator deletes with the record's UID as a precondition, so a name that was
+  used again is never hit. It skips records that are already being deleted, such as
+  one held by a finalizer.
+- There is no owner reference to the check. Each prune pass has a budget that every
+  attempt counts against.
 
 ## Options
 

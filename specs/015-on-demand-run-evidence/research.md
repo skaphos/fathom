@@ -199,7 +199,8 @@ other status in the cluster, including the check's own `lastResult`.
 - The operator's cache keeps neither `status.coverage` nor anything the requester
   can fill: annotations, labels, owner references, finalizers and managed fields are dropped
   when an object is stored. The operator writes status as a patch that carries the
-  resource version, so a reduced copy is never written back.
+  resource version, so a reduced copy is never written back. Listing still decodes
+  each object once, so memory rises briefly when the operator starts or lists again.
 - controller-runtime resolves every kind named in its cache options at start and
   fails if one is not served (`pkg/cache/cache.go`, `defaultOpts`, v0.25.3). The
   entry is therefore added only when the capability is on and the kind is served.
@@ -215,15 +216,17 @@ The order of operations is the guarantee:
 2. Write `runID`, `startedAt`, the check's generation and, for runtime-backed
    checks, the revision and authority to each request.
 3. Evaluate.
-4. Write the check's status with the resource version the evaluation used. A
-   changed or recreated check makes this fail.
+4. Write the check's status, guarded by a resource version. Built-in checks use the
+   version they were evaluated at. Runtime-backed checks use the one their final
+   fence reads, after it has confirmed UID, generation, policy, revision and
+   authority. A check that changes after that makes the write fail.
 5. Write the final record to each request from step 1.
 
 Details:
 
-- **Step 4 is always sent**, even when the status is identical. The resource
-  version is the proof, and a live read of UID and generation would miss a status
-  written by someone else in between.
+- **Step 4 is always sent** for an evaluation that serves requests, even when the
+  status is identical. An accepted write is the proof. The runtime path skips an
+  identical write today.
 - **Conflict in step 4**: read the check live. Same UID and generation: evaluate
   again, at most five times. Different: `Superseded`.
 - **Failure in step 2**: leave that request out and go on with the others. A
@@ -231,9 +234,11 @@ Details:
 - **Failure in step 5**: write the same record again. The final-record rule
   makes a repeat harmless. After a crash the next leader finds `startedAt` with
   no outcome, and evaluates again.
-- **Deadline**: one helper writes every outcome. It compares the deadline with the
-  operator's clock immediately before the write, and writes `TimedOut` if it has
-  passed. A late timeout reconciler therefore cannot let `Completed` through. The
+- **Deadline**: one helper decides and writes every outcome. It compares the deadline
+  with the operator's clock, sets `finishedAt` to that moment, and decides `TimedOut`
+  if the deadline has passed. A late timeout reconciler therefore cannot let
+  `Completed` through. The API server cannot check a deadline at commit, so a slow
+  write can arrive after it; `finishedAt` still shows when it was decided. The
   request's creation time comes from the API server, so clock skew shifts the
   deadline by as much.
 - **Times come from the evaluation**, never from a `HealthReport`.
@@ -259,7 +264,8 @@ read costs one `get` and only happens on a mismatch.
   workers and two of the four runtime slots. The other two are always left for
   scheduled work.
 - The gap is at least 10 seconds and at least the length of the last on-demand
-  evaluation, so one check is busy on demand for at most half the time.
+  evaluation. The length is kept in memory only. After a start or a change of leader
+  the gap is 10 seconds until the next evaluation has been measured.
 - **No latency is promised.**
 
 ## R9. Coverage from what adapters report
@@ -280,8 +286,8 @@ the mark. Placeholders for a failed list, an absent API or an empty selection ar
 not aggregates: they combine nothing. This is an additive change to the adapter
 contract.
 
-Several results for one object in one family are folded to the worst, with a
-count. Ratio rollups set the family's result and are not targets, so a target
+Several results for one object in one family are folded to the worst, with a count
+of all and of the skipped ones. Ratio rollups set the family's result and are not targets, so a target
 can be `Fail` in a family that is `Pass`.
 
 ## R10. CLI

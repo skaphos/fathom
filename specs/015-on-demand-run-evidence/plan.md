@@ -34,8 +34,8 @@ impersonated users for delegation, and for controllers; e2e in kind
 **Target Platform**: the operator image and the `fathomctl` archives.
 Kubernetes 1.35 or later (#456)
 
-**Performance Goals**: four API writes per request beyond the run itself; no
-delay to scheduled checks (FR-008)
+**Performance Goals**: four API writes per request beyond the run itself; half
+of the workers never do on-demand work (FR-008)
 
 **Constraints**: no `v1` schema change, no webhook, no admission policy, no
 finalizer, off by default, `internal/cli` import boundary unchanged
