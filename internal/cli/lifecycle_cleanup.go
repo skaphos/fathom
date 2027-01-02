@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -62,10 +63,13 @@ func operatorCreatedLists() []client.ObjectList {
 
 // operatorCreatedObjects lists every object the operator created: labelled
 // objects in any namespace (check namespaces and kube-system probe Pods),
-// the shared admission policy and binding, and the leader-election Lease. It
-// also names the kinds this cluster does not serve, which can hold nothing:
-// uninstall must work on clusters older than Fathom supports, and Kubernetes
-// before 1.30 has no v1 admission policies.
+// the shared admission policy and binding, and the leader-election Lease.
+//
+// It also returns the admission policy kinds the cluster serves in no version
+// this can read. Kubernetes before 1.30 has no v1 admission policies, and an
+// administrator can disable them, but uninstall must work there too. Not served
+// does not mean absent: objects created while the API was served stay stored,
+// so the caller has to say what may remain.
 func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) (objs []client.Object, unserved []string, err error) {
 	for _, list := range operatorCreatedLists() {
 		if err := c.List(ctx, list, client.MatchingLabels{nodecert.LabelManagedBy: nodecert.ManagedByValue}); err != nil {
@@ -88,12 +92,23 @@ func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) (
 	}
 	for _, obj := range named {
 		err := c.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+		if kind := kindOf(obj); meta.IsNoMatchError(err) && strings.HasPrefix(kind, "ValidatingAdmissionPolicy") {
+			// Fathom writes v1 only, but the same stored object is readable and
+			// deletable through any version the cluster still serves.
+			beta := &unstructured.Unstructured{}
+			beta.SetGroupVersionKind(admissionregistrationv1.SchemeGroupVersion.WithKind(kind))
+			beta.SetAPIVersion(admissionregistrationv1.GroupName + "/v1beta1")
+			beta.SetName(obj.GetName())
+			obj, err = beta, c.Get(ctx, client.ObjectKeyFromObject(beta), beta)
+			if meta.IsNoMatchError(err) {
+				unserved = append(unserved, kind)
+				continue
+			}
+		}
 		switch {
 		case err == nil:
 			objs = append(objs, obj)
 		case apierrors.IsNotFound(err):
-		case meta.IsNoMatchError(err):
-			unserved = append(unserved, kindOf(obj))
 		default:
 			return nil, nil, fmt.Errorf("get %T %s: %w", obj, obj.GetName(), err)
 		}
@@ -114,8 +129,8 @@ func leaderElectionID(in *install) string {
 // deleteOperatorCreated removes every operator-created object and waits,
 // bounded by timeout, until they are gone (FR-030). It runs after the
 // release is uninstalled and its manager has stopped (waitManagerGone), so
-// nothing recreates them. It returns how many it removed and the kinds the
-// cluster does not serve.
+// nothing recreates them. It returns how many it removed and the admission
+// policy kinds it could not look for.
 func deleteOperatorCreated(ctx context.Context, f *factory, c client.Client, in *install, timeout time.Duration) (int, []string, error) {
 	objs, unserved, err := operatorCreatedObjects(ctx, c, in)
 	if err != nil {
@@ -189,6 +204,21 @@ func deleteAndWait(ctx context.Context, f *factory, c client.Client, objs []clie
 		return fmt.Errorf("still present after %s: %s", timeout, strings.Join(names, ", "))
 	}
 	return err
+}
+
+// warnUnservedPolicies says which admission objects uninstall could not look
+// for. It is a warning, not a failure: uninstall has done all it can, a rerun
+// cannot do more, and on Kubernetes before 1.30 they usually never existed.
+func warnUnservedPolicies(w io.Writer, kinds []string) {
+	if len(kinds) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Warning: this cluster does not serve admission policies in a version fathomctl can read, so it could not check for these. "+
+		"They may remain if the cluster ever served them:\n")
+	for _, kind := range kinds {
+		_, _ = fmt.Fprintf(w, "  %s %s\n", kind, reportAuthenticityPolicy)
+	}
+	_, _ = fmt.Fprintln(w, "To remove them, rerun fathomctl uninstall once admissionregistration.k8s.io/v1 or v1beta1 serves them.")
 }
 
 // kindOf is obj's kind, from its Go type when a typed client left it empty.
