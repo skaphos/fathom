@@ -58,16 +58,21 @@ all, so with a slot of 40 the check's name can have at most 201.
 | --- | --- | --- |
 | `Completed` | The evaluation ended and was accepted. The verdict may be any result, including `Error` | `RunCompleted` |
 | `Failed` | An evaluation started and gave no verdict | The check's own reason, such as `AdapterRunFailed`, `ProbeLaunchFailed` or `IncompleteEvaluation`; `PublicationConflict` after five attempts; `InvalidCoverage` |
-| `TimedOut` | The deadline had passed when the outcome was decided. Takes precedence over every other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
+| `TimedOut` | The deadline had passed when the outcome was decided. Checked before any other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
 | `Superseded` | What was asked about is gone or has changed | `CheckRecreated`, `CheckDeleted`, `GenerationChanged`, `DefinitionChanged` |
-| `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `UnknownAddonType`, `CapabilityDisabled` |
+| `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `CapabilityDisabled` |
 
 - `CheckNotFound`: no check of that name. `CheckRecreated`: one exists with
   another UID. `CheckDeleted`: it went after the request had started. All
   three, and `GenerationChanged`, follow a live read.
-- `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed` and `UnknownAddonType` come
-  from the check's own conditions, and only from one whose `observedGeneration` is the
-  check's generation. With an older one the request waits.
+- `InvalidPolicy`, `MissingAdapter` and `AdapterLookupFailed` come from the check's
+  own conditions, and only from one whose `observedGeneration` is the check's
+  generation. With an older one the request waits.
+- A runtime-backed check that cannot start for any other reason, such as
+  `UnknownAddonType`, `BindingMismatch`, `AuthorizationRevoked` or no leader, keeps the
+  request waiting with that reason. Another object can change that without the check
+  changing. The deadline ends the wait. Once started, the same reasons end it `Failed`,
+  except lost leadership, after which the next leader runs it again.
 - `CapabilityDisabled`: check runs are on, but the add-on's own capability is off.
 - An adapter error still sets a built-in check's `lastResult=Error`, as today.
   The record says `Failed`.
@@ -84,8 +89,9 @@ created --> waiting --> running --> Completed | Failed | Superseded | TimedOut
 ```
 
 *Waiting* has no `startedAt`. *Running* has `startedAt` and no `outcome`. There
-is no phase field. Refusals that pass on their own, such as no leader yet or the
-gap, keep the request waiting. Refusals that need a person end it.
+is no phase field. If two outcomes are written at the same time, the first one the
+API server accepts stands. A run that finished in time can therefore end `TimedOut`,
+but a run that did not can never end `Completed`.
 
 Besides the field rules, the schema has three rules at the object root, so that
 removing `status` is covered too:
@@ -118,8 +124,8 @@ targets.
 | `NotReported` | The check can report this family and did not. It may be disabled or have matched nothing |
 
 **Target**: `family`; `targetRef` (`v1.HealthReportTargetRef`); `result`;
-`aggregate`, `true` when the result stands for several objects that are not
-listed, in which case `targetRef` names the group and not an object; `checks`, the
+`aggregate`, `true` when `targetRef` names a group and not one object, however many
+objects were in it; `checks`, the
 number of results folded into the entry, at least 1; `skipped`, how many of them
 were `Skipped`, always written; `message`, at most 256 characters,
 absent for `Pass`. An entry is unique by family, `targetRef` and

@@ -27,8 +27,24 @@ creation with that name ([research.md](../research.md) R5).
 The whole name has at most 253 characters. With a slot of 40, the check's name can
 have at most 201.
 
-**Never grant `create` on `checkruns` without `resourceNames` to automation.** It
-allows running every `AddonCheck` in the namespace, in any number.
+### What each verb allows
+
+| Verb on `checkruns` | With `resourceNames` (a delegate) | Without (a person) |
+| --- | --- | --- |
+| `create` with `patch` | Request a run under the granted names, by apply | As the next two rows |
+| `create` | Nothing alone | Request any `AddonCheck` in the namespace, in any number, by an ordinary create. Can take a name that a delegate was granted, which blocks that slot |
+| `patch`, `update` | Change metadata on its own requests, and so have its own records removed | Do that to **everyone's** records, or pin them with a finalizer |
+| `delete`, `deletecollection` | `delete`: remove its own requests and records | Remove **everyone's** |
+| `get` | Read its own records | Read everyone's |
+
+No verb on `checkruns` changes a request's `spec` or a record's `status`.
+
+- A delegate needs `create`, `patch` and `get`, and usually `delete`, always with
+  `resourceNames`.
+- A person who may run any check needs `create` and `get`, and no more.
+  `fathomctl run --evidence` without `--slot` uses only these.
+- **Never give automation any of these without `resourceNames`**, and give nobody
+  `patch`, `update` or `delete` without them, except to administer the records.
 
 ## Minimal installation
 
@@ -71,7 +87,7 @@ records must outlive the delegate's wishes, run a collector
 | Role | Change |
 | --- | --- |
 | `fathomctl-viewer-role` | Gains `get`, `list`, `watch` on `checkruns` |
-| `fathomctl-runner-role` | Unchanged |
+| `fathomctl-runner-role` | Gains the same reads, so it stays a superset of the viewer. It creates no requests |
 
 Fathom ships no role that creates requests, because a useful one names your
 checks, and none that writes their status.

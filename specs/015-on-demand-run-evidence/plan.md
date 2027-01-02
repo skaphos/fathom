@@ -114,15 +114,20 @@ keeps the order of research R7 in one place.
   for the next evaluation, which is always safe.
 - **Status writes** are patches that carry the resource version. The cached copy is
   reduced (research R6) and is never written back.
-- **Worker share**: a non-blocking semaphore of two. Without a slot the check is
-  requeued. A scheduled run that is due anyway serves pending requests without one.
+- **Worker share**: a non-blocking semaphore of two. An evaluation needs a slot to
+  serve requests, scheduled ones too. Without a slot the requests wait, and a scheduled
+  run goes ahead without them.
 - **Shared with the annotation**: one evaluation may consume a due token and
   serve requests. The token's own rules do not change.
 
 ## Delivery
 
-Seven pull requests, in [tasks.md](tasks.md). Each leaves `main` releasable, and the
-default install changes in none of them. Only the last one depends on spec 016.
+Seven pull requests, in [tasks.md](tasks.md). Each leaves `main` releasable. Only the
+last one depends on spec 016.
+
+The CRD ships from PR 1, because every install method takes all generated CRDs. Until
+PR 7 the API server accepts a `CheckRun` and nothing answers it. No shipped role can
+create one, and the release notes say so.
 
 | PR | Content | Can start | Merges after |
 | --- | --- | --- | --- |
@@ -131,8 +136,8 @@ default install changes in none of them. Only the last one depends on spec 016.
 | 3 | Request reconciler, not wired | After PR 1 | 1 |
 | 4 | Built-in evaluation, not wired | After PR 3 | 2, 3, #444 |
 | 5 | Runtime-backed evaluation, not wired | After PR 4 | 4, #460 |
-| 6 | `fathomctl run --evidence`, hidden flag | After PR 1 | 1 |
-| 7 | Enable: capability, permissions, wiring, docs, e2e, flag shown | After PR 5 | 5, 6, 016 PR 3 (switch and Helm) and 016 PR 4 (kustomize) |
+| 6 | `fathomctl run --evidence`, not registered | After PR 1 | 1 |
+| 7 | Enable: capability, permissions, wiring, docs, e2e, flag registered | After PR 5 | 5, 6, 016 PR 3 (switch and Helm) and 016 PR 4 (kustomize) |
 
 PRs 1 to 5 and 7 touch API types, controllers or `internal/app/run.go` and need a
 full `kind e2e` run. PR 6 needs the core shard.
@@ -142,7 +147,7 @@ full `kind e2e` run. PR 6 needs the core shard.
 | Risk | Mitigation |
 | --- | --- |
 | Spec 016 slips | PRs 1 to 6 do not need it. Only PR 7 waits |
-| Kubernetes changes how it authorizes an apply that creates | T004 runs on the minimum and the pinned version, and at every Kubernetes bump. The failure mode is refusal |
+| Kubernetes changes how it authorizes an apply that creates | T004 runs on every supported minor, and a test keeps that list complete. The failure mode is refusal |
 | A grant is given without `resourceNames` | The documentation leads with the named grant and warns against the other. Fathom ships no such role |
 | Changes to the check reconciler alter scheduled runs | No helper, no new behaviour. Existing tests run with the capability on |
 | The record does not fit #424 | PR 6 is reviewed against the table in `contracts/cli-evidence.md`. The kind is alpha |

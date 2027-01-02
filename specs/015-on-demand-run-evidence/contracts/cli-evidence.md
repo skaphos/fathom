@@ -20,10 +20,12 @@ fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>]
 - The caller needs the reads that the selection needs: `get` on a named
   `AddonCheck`; also `get` on the `HealthCheck` when that is named; `list` for
   `--all` and `-l`. The minimal role supports named `AddonCheck`s only.
-- Creates one `CheckRun` per target by server-side apply, with the UID and
-  generation it just read and a fresh `requestID`. Without `--slot` it uses a
-  random slot, which needs unrestricted `create`. Delegates pass the slot they were
-  granted.
+- Creates one `CheckRun` per target, with the UID and generation it just read and a
+  fresh `requestID`. Without `--slot` it uses a random slot and an ordinary create.
+  With `--slot` it uses server-side apply, as a grant by name needs. The verbs are in
+  [authorization.md](authorization.md#what-each-verb-allows).
+- `--dry-run` works as today: it prints the targets, and creates and deletes
+  nothing.
 - With `--slot`, if the name is taken by a request that is finished, or more than
   30 seconds past its deadline, deletes it first, with its UID as a precondition.
   The second case frees a slot that no operator has answered. Otherwise, or if it

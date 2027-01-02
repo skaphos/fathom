@@ -187,7 +187,7 @@ enabling to removal, and list what is left.
 - **A request is deleted and its name reused**: the caller compares UIDs and does
   not take the new record for its own.
 - **The check's status write loses a race** to an unrelated change: nothing was
-  published, so the evaluation is repeated, at most five times.
+  published, so the evaluation is repeated, at most five evaluations in all.
 - **Writing the record fails**: the same record is written again. If the
   operator stops first, the next leader evaluates again.
 - **The deadline passes while a result is being written**: whoever writes the
@@ -219,8 +219,8 @@ enabling to removal, and list what is left.
   moved past it, the request MUST end `Superseded` without running.
 - **FR-004**: A request MUST have a deadline measured from its creation, with a
   documented default and maximum. Whoever decides an outcome MUST check it first,
-  and MUST decide `TimedOut` once it has passed. A write that was decided in time
-  may arrive later; the record states when it was decided.
+  and MUST decide `TimedOut` once it has passed. The record states when it was
+  decided. The first outcome the API server accepts stands.
 - **FR-005**: The object's name MUST be determined by the kind, the check and a
   slot, without ambiguity, and the API server MUST enforce it. A kind that is not
   supported yet MUST be refused at creation.
@@ -331,7 +331,8 @@ enabling to removal, and list what is left.
 | --- | --- | --- |
 | Delegate | Create, read and remove requests and records under its own names | Change a check, run another, see or touch other names, write a record |
 | Configuration owner | Edit checks. Grant names, if they hold `create` on `checkruns` | Write records |
-| Anyone with unrestricted `create` on `checkruns` | Run any `AddonCheck` in the namespace | Change a check |
+| A person with `create` on all `checkruns` | Run any `AddonCheck` in the namespace, and take a delegate's free slot | Change a check, or remove another's record |
+| Anyone with `patch`, `update` or `delete` on all `checkruns` | Remove or pin everyone's records | Change a record |
 | Anyone with write access to `checkruns/status` | Write a false record. No role Fathom ships gives this | |
 | Operator | Run requests. Write records, and delete expired ones | Create requests. Change check specs |
 | Cluster administrator | Everything | Not constrained by this design |
@@ -354,8 +355,11 @@ Limits to document:
 - A delegate can set metadata on its own request, such as a finalizer, which
   then has to be removed by hand before the object, its namespace or the CRD can
   go.
-- Unrestricted `create` is not limited in number, as for any other kind. Give it
-  only to people, or add a `ResourceQuota`.
+- Only named delegates are limited to their own records. What each verb allows with
+  and without names is in
+  [contracts/authorization.md](contracts/authorization.md#what-each-verb-allows).
+- `create` without names is not limited in number, as for any other kind. Give it only
+  to people, or add a `ResourceQuota`.
 - Anyone who can patch a check can still trigger it with the annotation. Remove
   the old role when you move automation to named requests.
 

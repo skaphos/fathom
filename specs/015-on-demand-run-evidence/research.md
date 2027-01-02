@@ -204,7 +204,7 @@ other status in the cluster, including the check's own `lastResult`.
 - controller-runtime resolves every kind named in its cache options at start and
   fails if one is not served (`pkg/cache/cache.go`, `defaultOpts`, v0.25.3). The
   entry is therefore added only when the capability is on and the kind is served.
-- People with unrestricted `create` can store any number of requests, as with any
+- People with `create` without names can store any number of requests, as with any
   other kind. That is a grant for people, and a `ResourceQuota` limits it. Fathom
   ships no such role in the first version.
 
@@ -228,7 +228,7 @@ Details:
   status is identical. An accepted write is the proof. The runtime path skips an
   identical write today.
 - **Conflict in step 4**: read the check live. Same UID and generation: evaluate
-  again, at most five times. Different: `Superseded`.
+  again, at most five evaluations in all. Different: `Superseded`.
 - **Failure in step 2**: leave that request out and go on with the others. A
   delegate may have deleted or changed its own request, and must not stall the rest.
 - **Failure in step 5**: write the same record again. The final-record rule
@@ -278,12 +278,13 @@ decided inside each adapter, so disabled, matched nothing, and forgot to report
 look the same. The record says `NotReported` and does not guess. For a gate that
 is enough: a required family that reported nothing must block either way.
 
-**Aggregates.** Some results combine several objects under one name, such as the
-pod projection scan and the EndpointSlices behind a service. Taken as a target,
-that would hide that single objects are not listed. The engine marks them with a
+**Aggregates.** Some results name a group instead of an object, such as the pod
+projection scan and the EndpointSlices behind a service, which are reported under the
+service's name even when there is only one. Taken as a target, that would hide that
+single objects are not listed. The engine marks them with a
 new well-known detail, `aggregate`, like the existing `absent`, and coverage carries
 the mark. Placeholders for a failed list, an absent API or an empty selection are
-not aggregates: they combine nothing. This is an additive change to the adapter
+not aggregates: they observed nothing. This is an additive change to the adapter
 contract.
 
 Several results for one object in one family are folded to the worst, with a count
