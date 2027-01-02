@@ -219,7 +219,14 @@ release commits. The first release after 0.7.0 still has to show that:
 - the `checks` job can read the runs and jobs with its job token;
 - a run that was re-run is judged by its latest attempt (seen so far only on
   re-run pull-request runs);
-- the e2e run of a release commit gets its own concurrency group.
+- the e2e run of a release commit gets its own concurrency group;
+- the `release` job's own check of CI and e2e, its third step, passes with the
+  job token;
+- if `checks` fails, **Re-run failed jobs** on the Release run also runs the
+  `release` job that was skipped. The recovery steps under
+  "If CI or e2e did not pass" depend on it, and it can only be seen when a
+  release really has to be recovered. Until then it rests on GitHub's
+  documented behaviour.
 
 Remove this paragraph after that release.
 
