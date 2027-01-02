@@ -54,13 +54,6 @@ type MetricsOptions struct {
 	ProjectedLabels []string `mapstructure:"projected_labels"`
 }
 
-// WebhookOptions configures the controller manager's webhook server.
-type WebhookOptions struct {
-	CertPath string `mapstructure:"cert_path"`
-	CertName string `mapstructure:"cert_name"`
-	CertKey  string `mapstructure:"cert_key"`
-}
-
 // TracingOptions configures OpenTelemetry trace export for the operator
 // (SKA-293). When Enabled is false the operator installs a no-op tracer
 // provider and never builds an exporter, so the reconcile/adapter hot paths
@@ -121,7 +114,6 @@ type Options struct {
 	RuntimeLoading         RuntimeLoadingOptions `mapstructure:"runtimeLoading"`
 	Retention              RetentionOptions      `mapstructure:"retention"`
 	Metrics                MetricsOptions        `mapstructure:"metrics"`
-	Webhook                WebhookOptions        `mapstructure:"webhook"`
 	Tracing                TracingOptions        `mapstructure:"tracing"`
 	DNSCheck               DNSCheckOptions       `mapstructure:"dnscheck"`
 	HealthProbeBindAddress string                `mapstructure:"health_probe_bind_address"`
@@ -208,10 +200,6 @@ func DefaultOptions() Options {
 			CertKey:       "tls.key",
 			AllowInsecure: false,
 		},
-		Webhook: WebhookOptions{
-			CertName: "tls.crt",
-			CertKey:  "tls.key",
-		},
 		Tracing: TracingOptions{
 			Enabled:       false,
 			SamplingRatio: 1.0,
@@ -238,14 +226,6 @@ func DefaultOptions() Options {
 // Validate returns an error if the resolved options are internally inconsistent.
 func (o *Options) Validate() error {
 	var errs []error
-	if o.Webhook.CertPath != "" {
-		if o.Webhook.CertName == "" {
-			errs = append(errs, errors.New("webhook.cert_name must be set when webhook.cert_path is set"))
-		}
-		if o.Webhook.CertKey == "" {
-			errs = append(errs, errors.New("webhook.cert_key must be set when webhook.cert_path is set"))
-		}
-	}
 	if o.Metrics.CertPath != "" {
 		if o.Metrics.CertName == "" {
 			errs = append(errs, errors.New("metrics.cert_name must be set when metrics.cert_path is set"))
@@ -399,12 +379,6 @@ func bindings(defaults Options) []flagBinding {
 			usage: "The name of the metrics server certificate file."},
 		{flagName: "metrics-cert-key", viperKey: "metrics.cert_key", stringDef: defaults.Metrics.CertKey,
 			usage: "The name of the metrics server key file."},
-		{flagName: "webhook-cert-path", viperKey: "webhook.cert_path", stringDef: defaults.Webhook.CertPath,
-			usage: "The directory that contains the webhook certificate."},
-		{flagName: "webhook-cert-name", viperKey: "webhook.cert_name", stringDef: defaults.Webhook.CertName,
-			usage: "The name of the webhook certificate file."},
-		{flagName: "webhook-cert-key", viperKey: "webhook.cert_key", stringDef: defaults.Webhook.CertKey,
-			usage: "The name of the webhook key file."},
 		{flagName: "health-probe-bind-address", viperKey: "health_probe_bind_address", stringDef: defaults.HealthProbeBindAddress,
 			usage: "The address the probe endpoint binds to."},
 		{flagName: "leader-elect", viperKey: "leader_elect", isBool: true, boolDef: defaults.LeaderElect,
@@ -412,7 +386,7 @@ func bindings(defaults Options) []flagBinding {
 		{flagName: "leader-election-id", viperKey: "leader_election_id", stringDef: defaults.LeaderElectionID,
 			usage: "The name of the resource used for leader election."},
 		{flagName: "enable-http2", viperKey: "enable_http2", isBool: true, boolDef: defaults.EnableHTTP2,
-			usage: "If set, HTTP/2 will be enabled for the metrics and webhook servers."},
+			usage: "If set, HTTP/2 will be enabled for the metrics server."},
 		{flagName: "probe-image", viperKey: "probe_image", stringDef: defaults.ProbeImage,
 			usage: "Container image used by adapters that launch probe pods. Per-AddonCheck thresholds still override this."},
 		{flagName: "node-agent-image", viperKey: "node_agent_image", stringDef: defaults.NodeAgentImage,

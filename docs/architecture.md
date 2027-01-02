@@ -97,8 +97,8 @@ behavior is unchanged.
 Pods run in the *check's* namespace — which is what makes a check author's reach
 exactly their existing reach, and puts the query under that namespace's own
 NetworkPolicy — and a namespaced owner must share its dependent's namespace.
-Adapter probe Pods follow the add-on under check into *its* namespace, so they
-cannot be owned and rely on the label-based orphan sweep instead.
+Adapter probe Pods also run in the check's own namespace by default, but they
+carry no `ownerReference` and rely on the label-based orphan sweep instead.
 
 ### Result severity
 
@@ -467,8 +467,8 @@ but is unhealthy still reports `Fail`.
 Active in-cluster network checks (today: the CoreDNS and node-local-dns
 `dns_resolution` families and kube-state-metrics' `metrics_endpoint`) do not run
 inside the operator pod. Instead an adapter launches a single-shot, hardened
-**probe pod** per check, in the workload's namespace, so the resolver topology
-matches real workloads rather than the operator (see
+**probe pod** per check, in the check's own namespace by default, so the
+resolver topology matches real workloads rather than the operator (see
 [ADR-0003](adr/0003-probe-pod-model.md)).
 
 - **Manifest builder (`internal/probe/pod.go`):** `Pod(Request)` builds the pod.

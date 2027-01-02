@@ -134,9 +134,9 @@ var _ = Describe("DNSCheck lifecycle", Ordered, Label(utils.CoreLabel, "dnscheck
 	})
 
 	// T042 / US4 — FR-113 and FR-114. DNSCheck is the first kind whose probe
-	// Pods can carry an ownerReference at all: a namespaced owner must share its
-	// dependent's namespace, and FR-031 is what puts them together. Adapter
-	// probes land in the addon's namespace and cannot do this.
+	// Pods carry an ownerReference: a namespaced owner must share its dependent's
+	// namespace, and FR-031 is what puts them together. Adapter probes run in the
+	// check's own namespace by default but carry no ownerReference.
 	It("owns its probe Pods and garbage-collects them when the check is deleted", func() {
 		manifest := writeDNSCheckManifest("owned-probe", "40s", "2m")
 		DeferCleanup(func() {

@@ -146,9 +146,9 @@ wrong answer:
 
 - **Probe pods** — active network checks (today, the CoreDNS and
   node-local-dns `dns_resolution` families and kube-state-metrics'
-  `metrics_endpoint`) launch a single-shot, hardened pod *in the workload's
-  namespace*, so DNS is resolved — and metrics are scraped — with the same
-  topology a real workload would see.
+  `metrics_endpoint`) launch a single-shot, hardened pod *in the check's own
+  namespace* by default, so DNS is resolved — and metrics are scraped — with
+  the same topology a real workload would see.
 - **The node-agent DaemonSet** — on-disk certificate scanning must happen *on
   each node*, so `NodeCertificateCheck` provisions a hardened, read-only agent
   per node.

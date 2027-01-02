@@ -54,9 +54,6 @@ func TestDefaultOptions_MatchFlagDefaults(t *testing.T) {
 	if !reflect.DeepEqual(gotMetrics, wantMetrics) {
 		t.Errorf("Metrics: got %+v, want %+v", got.Metrics, want.Metrics)
 	}
-	if got.Webhook != want.Webhook {
-		t.Errorf("Webhook: got %+v, want %+v", got.Webhook, want.Webhook)
-	}
 	if got.Tracing != want.Tracing {
 		t.Errorf("Tracing: got %+v, want %+v", got.Tracing, want.Tracing)
 	}
@@ -208,8 +205,6 @@ func TestLoad_ConfigOverridesDefault(t *testing.T) {
 metrics:
   bind_address: ":2222"
   secure: false
-webhook:
-  cert_path: /etc/webhook
 leader_elect: false
 leader_election_id: custom.example.com
 `), 0o600); err != nil {
@@ -231,15 +226,55 @@ leader_election_id: custom.example.com
 	if got.Metrics.Secure {
 		t.Errorf("Metrics.Secure: got true, want false")
 	}
-	if got.Webhook.CertPath != "/etc/webhook" {
-		t.Errorf("Webhook.CertPath: got %q, want /etc/webhook", got.Webhook.CertPath)
-	}
 	// Config sets leader_elect: false, which must override the true default.
 	if got.LeaderElect {
 		t.Errorf("LeaderElect: got true, want false (config should override the true default)")
 	}
 	if got.LeaderElectionID != "custom.example.com" {
 		t.Errorf("LeaderElectionID: got %q, want custom.example.com", got.LeaderElectionID)
+	}
+}
+
+// Fathom serves no webhook. Setting one of its removed flags must fail loudly;
+// RELEASE.md tells upgraders to expect exactly this error.
+func TestRemovedWebhookFlags_AreUnknown(t *testing.T) {
+	for _, name := range []string{"webhook-cert-path", "webhook-cert-name", "webhook-cert-key"} {
+		t.Run(name, func(t *testing.T) {
+			err := NewRootCommand().ParseFlags([]string{"--" + name + "=x"})
+			if err == nil {
+				t.Fatalf("--%s was accepted, want an unknown flag error", name)
+			}
+			if want := "unknown flag: --" + name; !strings.Contains(err.Error(), want) {
+				t.Errorf("error: got %q, want contains %q", err, want)
+			}
+		})
+	}
+}
+
+// The removed config keys and environment variables are ignored, not rejected.
+func TestLoad_RemovedWebhookConfigAndEnvAreIgnored(t *testing.T) {
+	t.Setenv("FATHOM_WEBHOOK_CERT_PATH", "/does/not/exist")
+	t.Setenv("FATHOM_WEBHOOK_CERT_NAME", "tls.crt")
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte("webhook:\n  cert_path: /does/not/exist\n  cert_key: tls.key\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	fs, zapOpts := newTestFlags(t)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Load(fs, *zapOpts, configPath, true)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	want := DefaultOptions()
+	got.Zap = want.Zap
+	got.Metrics.ProjectedLabels = nil // nil and empty mean the same
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("options: got %+v, want defaults %+v", got, want)
 	}
 }
 
@@ -412,28 +447,20 @@ func TestValidate(t *testing.T) {
 			mutate: func(*Options) {},
 		},
 		{
-			name: "webhook cert path without name",
-			mutate: func(o *Options) {
-				o.Webhook.CertPath = "/etc/webhook"
-				o.Webhook.CertName = ""
-			},
-			wantErr: "webhook.cert_name",
-		},
-		{
-			name: "webhook cert path without key",
-			mutate: func(o *Options) {
-				o.Webhook.CertPath = "/etc/webhook"
-				o.Webhook.CertKey = ""
-			},
-			wantErr: "webhook.cert_key",
-		},
-		{
 			name: "metrics cert path without name",
 			mutate: func(o *Options) {
 				o.Metrics.CertPath = "/etc/metrics"
 				o.Metrics.CertName = ""
 			},
 			wantErr: "metrics.cert_name",
+		},
+		{
+			name: "metrics cert path without key",
+			mutate: func(o *Options) {
+				o.Metrics.CertPath = "/etc/metrics"
+				o.Metrics.CertKey = ""
+			},
+			wantErr: "metrics.cert_key",
 		},
 		{
 			name: "empty health probe address",

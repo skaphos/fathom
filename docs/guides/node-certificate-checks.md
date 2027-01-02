@@ -323,9 +323,11 @@ The agent is built for least privilege:
 - **Reports are bound to the source check and writing node.** Creation cannot
   be name-scoped with RBAC, so admission requires the exact ServiceAccount
   derived from the immutable source labels (`<source-name>-node-agent` for this
-  kind), as well as the writer's node-bound token claim. This stops another
-  principal in the namespace or one compromised node from forging another
-  check's or node's verdict. Each report carries a
+  kind), as well as the writer's node-bound token claim. One compromised node
+  cannot forge another node's verdict, and a principal that cannot obtain the
+  agent's identity cannot create a report or change its content. See
+  [Protect the check's namespace](#protect-the-checks-namespace) for who can
+  obtain it. Each report carries a
   `fathom.skaphos.io/node-name` annotation, and the
   operator provisions a cluster-scoped **`ValidatingAdmissionPolicy`**
   (`fathom-node-report-authenticity`) that requires this annotation to equal the
@@ -381,6 +383,78 @@ The agent is built for least privilege:
 When you `delete` a `NodeCertificateCheck`, its DaemonSet, ServiceAccount,
 Roles, RoleBindings and NetworkPolicy are garbage-collected via their owner
 references; its reports stay for the retention window (see above).
+
+### Protect the check's namespace
+
+A report is trusted because of the ServiceAccount token that wrote it. The token
+must belong to the check's node-agent ServiceAccount (`<check>-node-agent`, or
+`<check>-node-health-agent` for a `NodeHealthCheck`) and carry a claim for the
+node being reported.
+
+Any principal that can create pods using that ServiceAccount, or mint tokens for
+it that carry a node claim, can obtain that identity and set the check's verdict.
+The verdict also reaches any `HealthCheck` and `ClusterHealth` built on it. **The
+check's namespace is therefore part of the trust boundary.** Agents also mount
+`hostPath` volumes, so the namespace must usually allow the `privileged` Pod
+Security Standard, and anyone who can create pods there can mount host paths too.
+
+Restrict the namespace:
+
+- **Use a dedicated namespace for node-scoped checks**, not an application or
+  tenant namespace and not the operator's. The examples here use `fathom-system`
+  for brevity. Keeping checks out of it lets you enforce the `restricted` Pod
+  Security Standard there.
+- **Do not bind the built-in `edit` or `admin` ClusterRole in it.** Both allow
+  creating pods and ServiceAccount tokens. Check for ClusterRoleBindings that
+  grant the same permissions everywhere.
+- **Keep these permissions with cluster administrators:**
+  - `create`, `update` or `patch` on pods, and on workloads such as Deployments,
+    DaemonSets and Jobs
+  - `create` on `serviceaccounts/token`
+  - `impersonate` on ServiceAccounts
+  - `pods/exec` and `pods/ephemeralcontainers`
+  - write access to ConfigMaps, where reports are stored
+  - write access to Roles and RoleBindings
+- **If you enforce this with an admission policy**, exempt each of these only for
+  what it does:
+  - the operator: ServiceAccounts, ConfigMaps, DaemonSets, Roles and RoleBindings
+  - the node-agents: creating and updating ConfigMaps
+  - the Kubernetes controllers: pods and ConfigMaps, and deleting everything the
+    check owns. Garbage collection removes the agent's DaemonSet, ServiceAccount,
+    Role, RoleBinding and NetworkPolicy after the check is deleted, so blocking it
+    would leave the agent's permissions behind.
+  - the kubelets: ServiceAccount tokens
+
+Writing a check is a privileged action too. Its author chooses which host paths
+are mounted, from a fixed allowlist for each kind
+([certificate checks](#platform-coverage-and-root-only-certificates),
+[health checks](node-health-checks.md#which-path-to-measure)), and whether agents
+run on control-plane nodes. For a `NodeHealthCheck`, the author can also turn on host
+networking and root with the CRI socket
+([what each check costs](node-health-checks.md#what-each-check-costs)). Give
+check access only to people you trust with that.
+
+The kustomize install ships the ClusterRoles
+`fathom-nodecertificatecheck-editor-role` and
+`fathom-nodehealthcheck-editor-role`. Bind them with a RoleBinding in the check's
+namespace; a ClusterRoleBinding would allow checks in every namespace. The Helm
+chart does not ship them, so create a Role like this one and bind it the same
+way:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: node-check-editor
+  namespace: node-checks   # your dedicated namespace
+rules:
+  - apiGroups: ["fathom.skaphos.io"]
+    resources: ["nodecertificatechecks", "nodehealthchecks"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+```
+
+See [Operator RBAC](../reference/operator-rbac.md#trust-boundary) for the
+operator's own trust boundary.
 
 ## Reference
 
