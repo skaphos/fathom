@@ -17,7 +17,7 @@ run) and #426 (let automation request a run without rights to edit the check),
 so that #424 (strict qualification policy in the CLI) can be built on it.
 
 **Tracks**: skaphos/fathom#423, #426. Enables #424. Depends on
-`016-capability-selection` (#422). Related: #323, #443, #444, #445.
+`016-capability-selection` (#422). Related: #323, #443, #444, #456, #460.
 
 ## Summary
 
@@ -144,7 +144,7 @@ pass, fail, time out and are superseded.
    rights of `fathomctl run` are unchanged.
 2. **Given** `--evidence`, **When** the run finishes, **Then** the JSON holds
    the complete record and nothing from an older result.
-3. **Given** `--evidence` where the feature is not served, **Then** the command
+3. **Given** `--evidence` where the API server does not know the kind, **Then** the command
    fails and says so. It does not fall back to the annotation.
 
 ### User Story 5 - Turn it on, operate it, remove it (Priority: P3)
@@ -308,9 +308,9 @@ enabling to removal, and list what is left.
   family and target: present and its result, skipped, not reported, aggregated,
   or left out of the record. It MUST do so without reading a `HealthReport` or
   the check's status.
-- **FR-034**: When current-run evidence is unavailable, or a selection cannot be
-  resolved completely, the CLI MUST say so. It MUST NOT substitute an older
-  result or run a part of the selection as if it were all.
+- **FR-034**: When current-run evidence is unavailable, the CLI MUST say so, and
+  MUST NOT substitute an older result. It MUST refuse a selection that it cannot
+  prove complete.
 
 ### Key Entities
 
@@ -363,8 +363,8 @@ Limits to document:
   or names the correct outcome.
 - **SC-003**: Every refusal in User Story 2 is made by a real API server in an
   automated test that runs without the operator.
-- **SC-004**: Ten requests created during an evaluation that serves none of them
-  are all served by one further evaluation.
+- **SC-004**: Ten requests that the operator has seen during an evaluation that
+  serves none of them are all served by one further evaluation.
 - **SC-005**: No record's status exceeds 256 KiB, for any input.
 - **SC-006**: While delegates request without pause, two built-in workers and two
   runtime slots never do on-demand work. No latency is promised.
@@ -374,13 +374,14 @@ Limits to document:
 
 ## Assumptions
 
-- The cluster runs Kubernetes 1.35 or later, Fathom's minimum (#445).
+- The cluster runs Kubernetes 1.35 or later, Fathom's minimum (#456).
 - Spec 016 lets a capability ship off by default, and makes no permission check
   at start.
-- #443 is fixed before runtime-backed checks are served.
+- #460 is merged before runtime-backed checks are served.
 
 ## Later
 
+- `ClusterHealth` as a selection for evidence, once it can be resolved completely.
 - `DNSCheck`, after #394. It needs a target qualifier for the record type and
   resolver, and a count of targets the run did not reach.
 - `NodeCertificateCheck` and `NodeHealthCheck`, after #343. A run restarts

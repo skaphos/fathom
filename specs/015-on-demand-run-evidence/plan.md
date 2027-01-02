@@ -32,7 +32,7 @@ capability, off unless listed.
 impersonated users for delegation, and for controllers; e2e in kind
 
 **Target Platform**: the operator image and the `fathomctl` archives.
-Kubernetes 1.35 or later (#445)
+Kubernetes 1.35 or later (#456)
 
 **Performance Goals**: four API writes per request beyond the run itself; no
 delay to scheduled checks (FR-008)
@@ -126,11 +126,11 @@ default install changes in none of them. Only the last one depends on spec 016.
 
 | PR | Content | Can start | Merges after |
 | --- | --- | --- | --- |
-| 1 | Kind, CRD, delegation tests, uninstall support, ADR | **Now** | |
+| 1 | Kind, CRD, delegation tests, uninstall support, ADR | **Now** | #456, which makes 1.35 the minimum |
 | 2 | Coverage and the aggregate mark | **Now**, types from PR 1 | 1 |
 | 3 | Request reconciler, not wired | After PR 1 | 1 |
 | 4 | Built-in evaluation, not wired | After PR 3 | 2, 3, #444 |
-| 5 | Runtime-backed evaluation, not wired | After PR 4 | 4, #443 |
+| 5 | Runtime-backed evaluation, not wired | After PR 4 | 4, #460 |
 | 6 | `fathomctl run --evidence`, hidden flag | After PR 1 | 1 |
 | 7 | Enable: capability, permissions, wiring, docs, e2e, flag shown | After PR 5 | 5, 6, 016 PR 3 (switch and Helm) and 016 PR 4 (kustomize) |
 

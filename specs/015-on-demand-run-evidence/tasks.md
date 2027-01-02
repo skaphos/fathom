@@ -34,11 +34,11 @@ Phase 7 does.** Phase 1 can start now.
 
 ## Phase 1: Foundational and User Story 2 - The kind and its boundary (PR 1, P1)
 
-**Goal**: The CRD exists everywhere, a delegate can create exactly the requests it was granted, and the kind can be removed. Nothing serves it.
+**Goal**: The CRD exists everywhere, a delegate can create exactly the requests it was granted, and the kind can be removed. The API server accepts requests; nothing processes them.
 
 **Independent Test**: envtest with an impersonated delegate and no operator.
 
-**Waits for**: nothing. The minimum Kubernetes version is 1.35.
+**Waits for**: nothing to start. Merges after #456, which makes Kubernetes 1.35 the enforced minimum. Before that, the chart would put this CRD on versions that T003 and T004 do not cover.
 
 **Releasable because**: an unused CRD changes no behaviour and no permission of the operator.
 
@@ -49,7 +49,7 @@ Phase 7 does.** Phase 1 can start now.
 - [ ] T005 [US5] Write tests first in `internal/cli/lifecycle_cleanup_test.go` and `internal/cli/uninstall_test.go`: `--purge-crds` counts and deletes `CheckRun`s, and its plan says that nothing is saved; with `--export <file>` they are written complete, with status, to `<file>.checkruns.json` before anything is deleted, and are not in `<file>`; if that file cannot be written, nothing is deleted; a request held by a finalizer is named in the error
 - [ ] T006 [US5] Add `CheckRun` to `purgeKinds` in `internal/cli/lifecycle_cleanup.go`, and the separate archive to the export in `internal/cli/lifecycle_cleanup.go` and `internal/cli/uninstall.go`. Extend the permission pre-check and `docs/reference/fathomctl.md`
 - [ ] T007 [P] Write the ADR `docs/adr/NNNN-checkrun-request-object.md` (next free number): one object per request, and delegation by object name instead of an admission policy, with the reasons from research R4 and R5. Explain that RBAC restricts `create` by name for server-side apply, because the name is in the URL, although the Kubernetes documentation speaks only of ordinary creates; point to `createAuthorizerAttributes` in the API server and to T004. Note that the status shape may change until PR 7 ships
-- [ ] T008 State in `docs/reference/api-versioning.md` that `CheckRun` is alpha and not served yet. Run the gates
+- [ ] T008 State in `docs/reference/api-versioning.md` that `CheckRun` is alpha, and that requests are accepted but not processed until PR 7. Run the gates
 
 **Checkpoint**: the security boundary of #426 is complete and tested before anything can run.
 
@@ -65,9 +65,9 @@ Phase 7 does.** Phase 1 can start now.
 
 **Releasable because**: nothing calls the fold, and the detail key only adds information to reports.
 
-- [ ] T009 [P] [US3] Write tests first in `internal/checkrun/coverage_test.go`: family states `Evaluated`, `Skipped`, `NotReported`; counts include omitted results; results for one family and object fold to the worst with `checks`; an aggregate stays marked and is never merged with an object of its own; rollups set the family result and are no targets; order is worst first, then family, kind, namespace, name
-- [ ] T010 [US3] Add a fuzz test in `internal/checkrun/coverage_test.go`: for any input the encoded status is at most 256 KiB, there are at most 1000 targets, and listed plus omitted equals total (SC-005)
-- [ ] T011 [US3] Add the well-known detail key `aggregate` with `MarkAggregate` and `IsAggregate` to `pkg/adapter/adapter.go`, beside `absent`. Set it wherever a result's target is a `listName()` in `internal/adapter/declarative/` (`podprojection.go`, `condition.go`, `field.go`, `annotation.go`), and in any built-in adapter that reports one result for many objects. Test each, and document the key in `docs/authoring-adapters.md`
+- [ ] T009 [P] [US3] Write tests first in `internal/checkrun/coverage_test.go`: family states `Evaluated`, `Skipped`, `NotReported`; counts include omitted results; results for one family and object fold to the worst with `checks`; an aggregate stays marked and is never merged with an object of the same name; rollups set the family result and are no targets; order is worst first, then family, kind, namespace, name, `aggregate`; a 65th family or a name of 64 characters is an error
+- [ ] T010 [US3] Add a fuzz test in `internal/checkrun/coverage_test.go`: for any input, family names included, the encoded status is at most 256 KiB, there are at most 1000 targets, and listed plus omitted equals total (SC-005)
+- [ ] T011 [US3] Add the well-known detail key `aggregate` with `MarkAggregate` and `IsAggregate` to `pkg/adapter/adapter.go`, beside `absent`. Set it only on results that combine several observed objects: the scan in `internal/adapter/declarative/podprojection.go`, and the EndpointSlice results in `internal/adapter/declarative/webhook.go` and `internal/adapter/coredns/adapter.go`. Look for others in the built-in adapters. Leave placeholders for a failed list, an absent API or an empty selection unmarked. Test both, and document the key in `docs/authoring-adapters.md`
 - [ ] T012 [US3] Implement the fold in `internal/checkrun/coverage.go`: messages at most 256 characters and absent for `Pass`; above 256 KiB drop messages first, then targets from the end. Keep the package free of Kubernetes clients with a test in `scripts/checkrun_import_boundary_test.go`. Run the gates
 
 **Checkpoint**: coverage is final and tested.
@@ -85,10 +85,10 @@ Phase 7 does.** Phase 1 can start now.
 **Releasable because**: the manager does not start it.
 
 - [ ] T013 [P] [US1] Write deadline tests first in `internal/controller/checkrun_controller_test.go` for FR-004: a request past its deadline ends `TimedOut`, waiting and running, with the matching reason; with the timeout reconciler paused, a result written after the deadline still ends `TimedOut`; the default, `10s` and `24h` apply
-- [ ] T014 [P] [US1] Write retention tests first in `internal/controller/checkrun_retention_test.go` for FR-025 and FR-026: nothing is deleted before the window ends; records go after it; deleting the check leaves its records; unfinished requests are never deleted; each pass respects its write budget
-- [ ] T015 [P] [US1] Write stale-cache tests first in `internal/controller/checkrun_target_test.go` for FR-011: cached check missing, older, or with another UID while the live one matches: the request waits. Live check missing, recreated or newer: `CheckNotFound`, `CheckDeleted`, `CheckRecreated`, `GenerationChanged`
+- [ ] T014 [P] [US1] Write retention tests first in `internal/controller/checkrun_retention_test.go` for FR-025 and FR-026: nothing is deleted before the window ends; records go after it; deleting the check leaves its records; unfinished requests are never deleted; a name that was used again between the decision and the delete is not hit (UID and resource version preconditions); each pass respects its write budget
+- [ ] T015 [P] [US1] Write stale-cache tests first in `internal/controller/checkrun_target_test.go` for FR-011: cached check missing, older, or with another UID while the live one matches: the request waits. Live check missing, recreated or newer: `CheckNotFound`, `CheckDeleted`, `CheckRecreated`, `GenerationChanged`. Add a case for each reason taken from the check, and for `CapabilityDisabled`
 - [ ] T016 [US1] Implement the one helper that writes an outcome in `internal/controller/checkrun_evidence.go`: deadline first, then a status patch with the resource version
-- [ ] T017 [US1] Implement the reconciler in `internal/controller/checkrun_controller.go`: target resolution with the live read, blocking reasons taken from the check, `CapabilityDisabled`, deadlines, waiting reasons, prune pass. Run the gates
+- [ ] T017 [US1] Implement the reconciler in `internal/controller/checkrun_controller.go`: target resolution with the live read, blocking reasons taken from the check, `CapabilityDisabled` from an injected function that says whether an add-on is enabled and answers yes until T028 wires it, deadlines, waiting reasons, prune pass. Run the gates
 
 **Checkpoint**: everything except running works in envtest.
 
@@ -104,7 +104,7 @@ Phase 7 does.** Phase 1 can start now.
 
 **Releasable because**: the manager passes no evidence helper, and without one the reconciler behaves as before.
 
-- [ ] T018 [US1] Write evaluation tests first in `internal/controller/checkrun_evidence_test.go`: two consecutive `Pass` runs give two records and no report; a request during a run waits for the next; ten requests created during a scheduled run share one evaluation (SC-004); a status written by someone else between evaluation and publication, with the same UID and generation, repeats the evaluation, also when this run's status is identical; at most five attempts; changed generation and recreation end `Superseded`; a failed record write is repeated unchanged; a restart between each pair of steps in research R7
+- [ ] T018 [US1] Write evaluation tests first in `internal/controller/checkrun_evidence_test.go`: two consecutive `Pass` runs give two records and no report; a request during a run waits for the next; ten requests seen during a scheduled run share one evaluation (SC-004); a request that is deleted or changed before its start record leaves the others unaffected; one evaluation serves a request and a due run-now token, also when the token is replaced or removed meanwhile; status, metrics and history change as in a scheduled run (FR-009); a status written by someone else between evaluation and publication, with the same UID and generation, repeats the evaluation, also when this run's status is identical; at most five attempts; changed generation and recreation end `Superseded`; a failed record write is repeated unchanged; a restart between each pair of steps in research R7
 - [ ] T019 [US1] Implement the pending set, at most 50, and the start and final records in `internal/controller/checkrun_evidence.go`, in the order of research R7
 - [ ] T020 [US1] Call it from `Reconcile` and `runAddonCheck` in `internal/controller/addoncheck_controller.go`: pending requests make the check due; only when the helper is set, watch `CheckRun` and map waiting requests; always send the status write for an evaluation that serves requests; fill coverage, adapter fields and `reportName`
 - [ ] T021 [US1] Add the gap and the two-slot share to `internal/controller/addoncheck_controller.go`, with tests in `internal/controller/checkrun_load_test.go` for FR-008 and SC-006: the gap is never below 10 seconds or the last duration; with requests pending on many checks, at most two workers do on-demand work at any moment. Run the gates
@@ -119,12 +119,12 @@ Phase 7 does.** Phase 1 can start now.
 
 **Independent Test**: envtest and the runtime fixtures, with the helper set by the test.
 
-**Waits for**: PR 4 and #443.
+**Waits for**: PR 4 and #460.
 
 **Releasable because**: as for PR 4.
 
 - [ ] T022 [US1] Write tests first in `internal/controller/checkrun_runtime_test.go`: queued shows no verdict; a request during a run is served by the queued wake; a failed attempt is `Failed`; a replaced definition is `Superseded` with `DefinitionChanged`; lost leadership repeats the run; `revision` and `authority` are present from the start and survive in `Failed`, `TimedOut` and `Superseded` records (FR-019)
-- [ ] T023 [US1] Read the pending set and write start records at the pre-run fence, and write final records after `publish`, in `internal/controller/addoncheck_runtime.go`. Enqueue on a pending request in `internal/controller/addoncheck_controller.go`
+- [ ] T023 [US1] Read the pending set and write start records at the pre-run fence, and write final records after `publish`, in `internal/controller/addoncheck_runtime.go`. In `internal/controller/addoncheck_controller.go`, enqueue on a pending request, and count one as due where #460's worker decides whether to run
 - [ ] T024 [US1] Limit on-demand work to two of the four runtime slots in `internal/adapter/runtime/scheduler.go`. Test that the other two never take it. Run the gates
 
 **Checkpoint**: #423's controller criteria are met on both paths.
@@ -141,7 +141,7 @@ Phase 7 does.** Phase 1 can start now.
 
 **Releasable because**: the flag is hidden until PR 7.
 
-- [ ] T025 [US4] Write tests first in `internal/cli/run_evidence_test.go`. Selection: a `ClusterHealth` with 100 children and 101 matches is refused before anything is created; two `HealthCheck`s with one source give one result with both in `via`; unsupported kinds; empty selection. Requests: explicit timeouts of `9s` and `25h` are refused before anything is created; the default is three estimates plus 30 seconds and at most `24h`; slot in use; a slot freed, with a UID precondition, when its request is finished or more than 30 seconds past its deadline, and not before; `delete` not granted; a name that does not fit. Waiting: every `state`; request deleted and recreated under the same name is `Unreadable`; read error; no status after 60 seconds; deadline; exit codes; no annotation is written and no check status is read
+- [ ] T025 [US4] Write tests first in `internal/cli/run_evidence_test.go`. Selection: a `ClusterHealth` is refused before anything is created; a `HealthCheck` resolves to its source; unsupported kinds; an empty selection prints `results: []` and exits `1`. `requestID` is random. Requests: explicit timeouts of `9s` and `25h` are refused before anything is created; the default is three times `run --wait`'s estimate plus 30 seconds, and at most `24h`; slot in use; a slot freed, with a UID precondition, when its request is finished or more than 30 seconds past its deadline, and not before; `delete` not granted; a name that does not fit. Waiting: every `state`; request deleted and recreated under the same name is `Unreadable`; read error; no status after 90 seconds; deadline; exit codes; no annotation is written and no check status is read
 - [ ] T026 [US4] Implement `--evidence` and `--slot` in `internal/cli/run_evidence.go` and register them, hidden, in `internal/cli/run.go`, as contracts/cli-evidence.md defines
 - [ ] T027 [P] [US4] Add golden files for the envelope in `internal/cli/testdata/` and a test that maps each row of the #424 table to a field (SC-008). Run the gates
 
@@ -159,14 +159,14 @@ Phase 7 does.** Phase 1 can start now.
 
 **Releasable because**: the capability is off unless listed.
 
-- [ ] T028 [US5] Add `check-runs` to the capability list from spec 016 in `internal/capability/`, shipped off and off with `capabilities.unlisted=default`. Add `check_runs.retention_window` (default `24h`, at least `1h`) to `internal/app/options.go`. Start the reconciler and pass the evidence helper only when the capability is on and available
-- [ ] T029 [US5] In `internal/app/run.go`, with the capability on and before the manager is built, ask whether the kind is served, and with self subject access reviews whether every verb in contracts/authorization.md is held. Ask again for about 30 seconds while something is missing. Then treat the feature as unavailable, log everything that is missing, and set `fathom_check_runs_available` to `0`. Only if all is there, add `CheckRun` to the cache options with a transform that drops coverage, annotations, labels, owner references and managed fields (FR-024)
-- [ ] T030 [US5] Test in `internal/app/run_test.go` against a real API server: without the CRD the manager starts and serves other checks, with the capability off and with it on; the same with each verb missing in turn, including `watch`, `delete` and the status patch. A role applied 10 seconds after the start is picked up. Test that a refused status write lowers the metric, and that no code writes a cached `CheckRun` back
-- [ ] T031 [US5] Add the permission markers, the generated roles and the Helm value `capabilities.checkRuns`. Test that the rules equal contracts/authorization.md, work with both node checks off, and are absent with the capability off. Add `checkruns` reads to `config/rbac/fathomctl_viewer_role.yaml`, and a test in `internal/controller/operator_rbac_doc_test.go` that no shipped role but the operator's writes `checkruns/status`, and that none grants `create` on `checkruns`
+- [ ] T028 [US5] Add `check-runs` to the capability list from spec 016 in `internal/capability/`, shipped off, and off with `unlisted: default`. Wire the function from T017 to the add-on capabilities. Add `check_runs.retention_window` (default `24h`, at least `1h`) to `internal/app/options.go`. Start the reconciler and pass the evidence helper only when the capability is on and available
+- [ ] T029 [US5] In `internal/app/run.go`, with the capability on and before the manager is built, ask whether the kind is served, and with self subject access reviews whether every verb in contracts/authorization.md is held. Ask again for about 30 seconds while something is missing. Then treat the feature as unavailable, log everything that is missing, and set `fathom_check_runs_available` to `0`. Only if all is there, add `CheckRun` to the cache options with a transform that drops coverage, annotations, labels, owner references, finalizers and managed fields (FR-024)
+- [ ] T030 [US5] Test in `internal/app/run_test.go` against a real API server: without the CRD the manager starts and serves other checks, with the capability off and with it on; the same with each verb missing in turn, including `watch`, `delete` and the status patch. A role applied 10 seconds after the start is picked up. Test that a refused status write lowers the metric, that no code writes a cached `CheckRun` back, and that a record with a large finalizer list is cached without it
+- [ ] T031 [US5] Add the permission markers, the generated roles and the Helm value `capabilities.check-runs`. Test that the rules equal contracts/authorization.md, work with both node checks off, and are absent with the capability off. Add `checkruns` reads to `config/rbac/fathomctl_viewer_role.yaml`, and a test in `internal/controller/operator_rbac_doc_test.go` that no shipped role but the operator's writes `checkruns/status`, and that none grants `create` on `checkruns`
 - [ ] T032 [P] [US5] Add the two metrics in contracts/operations.md to `internal/metrics/metrics.go` and `docs/guides/monitoring.md`
 - [ ] T033 [US5] Add the component `config/components/capabilities/check-runs/`, and the check-runs row to the capability reference that spec 016 generates
-- [ ] T034 [US1] Add `test/e2e/checkrun_test.go` and assign it to the core shard in `scripts/e2e-shards.sh`: the contract's `kubectl` script as a delegate, twice; the delegate's refusals; both node checks off; a start without the CRD with the capability off and on. Extend `test/e2e/addondefinition_test.go` with one runtime-backed request and `test/e2e/fathomctl_test.go` with one `--evidence` run
-- [ ] T035 [US5] Write `docs/guides/delegated-runs.md`: the named grant first and why it works, slots, name length, the script, the hook Job for GitOps, archive, audit, the trust boundary and its limits, enabling, switching off, downgrade and uninstall per install method. Show `--evidence` and `--slot` and document them in `docs/reference/fathomctl.md`. Update `docs/reference/operator-rbac.md`, `configuration.md`, `status-conditions.md`, `api-versioning.md` and `RELEASE.md`
+- [ ] T034 [US1] Add `test/e2e/checkrun_test.go` and assign it to the core shard in `scripts/e2e-shards.sh`: the guide's `kubectl` script as a delegate, twice; the delegate's refusals; both node checks off; a start without the CRD with the capability off and on. Extend `test/e2e/addondefinition_test.go` with one runtime-backed request and `test/e2e/fathomctl_test.go` with one `--evidence` run
+- [ ] T035 [US5] Write `docs/guides/delegated-runs.md`: the named grant first and why it works, slots, name length, a script that follows the rules in contracts/checkrun-api.md, the hook Job for GitOps, archive, audit, the trust boundary and its limits, enabling, switching off, with cleanup commands that list first and delete by exact name, downgrade and uninstall per install method. Show `--evidence` and `--slot` and document them in `docs/reference/fathomctl.md`. Update `docs/reference/operator-rbac.md`, `configuration.md`, `status-conditions.md`, `api-versioning.md` and `RELEASE.md`
 - [ ] T036 Run the gates, with the existing trigger and `fathomctl run` tests unmodified (SC-007)
 
 **Checkpoint**: #423 and #426 can close. Both need the built-in and the runtime-backed path, so neither closes earlier.
@@ -183,9 +183,9 @@ Phase 7 does.** Phase 1 can start now.
 ## Dependencies & Execution Order
 
 ```text
-PR 1 -+-> PR 2 --------+
-      +-> PR 3 --------+-> PR 4 (#444) -> PR 5 (#443) -+
-      +-> PR 6 ----------------------------------------+-> PR 7 (spec 016: PR 2, 3, 4)
+#456 -> PR 1 -+-> PR 2 -+
+              +-> PR 3 -+-> PR 4 (#444) -> PR 5 (#460) -+
+              +-> PR 6 ---------------------------------+-> PR 7 (spec 016: PR 2, 3, 4)
 ```
 
 - Within a phase, test tasks come before the code they test. In PR 1, T003 and T004 test generated schema and follow T002.
@@ -199,7 +199,7 @@ PR 1 -+-> PR 2 --------+
 ## Implementation Strategy
 
 - **Smallest useful set**: all seven. Nothing is reachable before PR 7, on purpose: requests must not be accepted and left unanswered.
-- **A release may be cut after any PR.** Until PR 7, release notes mention only that the CRD is present and not served.
+- **A release may be cut after any PR.** Until PR 7, release notes say only that the CRD is present and that requests are accepted but not processed.
 
 ## Requirement coverage
 

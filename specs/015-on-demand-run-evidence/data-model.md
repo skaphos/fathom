@@ -58,7 +58,7 @@ a slot of 40 characters, the check's name can have at most 201.
 | Outcome | Meaning | Reasons |
 | --- | --- | --- |
 | `Completed` | The evaluation ended and was accepted. The verdict may be any result, including `Error` | `RunCompleted` |
-| `Failed` | An evaluation started and gave no verdict | The check's own reason, such as `AdapterRunFailed`, `ProbeLaunchFailed` or `IncompleteEvaluation`; `PublicationConflict` after five attempts |
+| `Failed` | An evaluation started and gave no verdict | The check's own reason, such as `AdapterRunFailed`, `ProbeLaunchFailed` or `IncompleteEvaluation`; `PublicationConflict` after five attempts; `InvalidCoverage` |
 | `TimedOut` | The request's deadline passed. Takes precedence over every other outcome | `DeadlineBeforeStart`, `DeadlineDuringRun` |
 | `Superseded` | What was asked about is gone or has changed | `CheckRecreated`, `CheckDeleted`, `GenerationChanged`, `DefinitionChanged` |
 | `Rejected` | It will never run | `CheckNotFound`, `InvalidPolicy`, `MissingAdapter`, `AdapterLookupFailed`, `UnknownAddonType`, `CapabilityDisabled` |
@@ -99,12 +99,12 @@ self.spec == oldSelf.spec
 | Field | Rules |
 | --- | --- |
 | `families` | At most 64. Never shortened. Sorted by name |
-| `targets` | At most 1000. Worst result first, then family, kind, namespace, name |
+| `targets` | At most 1000. Worst result first, then family, kind, namespace, name, `aggregate` |
 | `totalTargets` | Required. Distinct entries the run produced |
 | `omittedTargets` | Required. Entries left out to stay within bounds |
 
-**Family**: `name`; `state`; `result`, absent for `NotReported`; `counts` of
-`pass`, `warn`, `fail`, `error`, `skipped`, `unknown`. Counts cover every
+**Family**: `name`, at most 63 characters, as in `HealthReport`; `state`; `result`,
+absent for `NotReported`; `counts` of `pass`, `warn`, `fail`, `error`, `skipped`, `unknown`. Counts cover every
 result, including those of omitted targets.
 
 | State | Meaning |
@@ -117,12 +117,14 @@ result, including those of omitted targets.
 `aggregate`, `true` when the result stands for several objects that are not
 listed, in which case `targetRef` names the group and not an object; `checks`, the
 number of results folded into the entry; `message`, at most 256 characters,
-absent for `Pass`. An entry is unique by family and `targetRef`.
+absent for `Pass`. An entry is unique by family, `targetRef` and
+`aggregate`, so a group never merges with an object of the same name.
 
 Ratio rollups decide a family's `result` and are not targets.
 
 If the encoded status exceeds 256 KiB, messages are dropped first, then targets
-from the end of the order.
+from the end of the order. A run with more than 64 families, or a longer family
+name, ends `Failed` with `InvalidCoverage`.
 
 ## Retention
 
@@ -130,13 +132,15 @@ from the end of the order.
   makes the operator delete one.
 - Its requester can remove it earlier, with or without `delete` (research R5).
 - Unfinished requests are ended by their deadline, never pruned.
+- The operator deletes with the record's UID and resource version as
+  preconditions, so a name that was used again is never hit.
 - There is no owner reference to the check. Each prune pass has a write budget.
 
 ## Options
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `capabilities.check_runs` | off, also with `capabilities.unlisted=default` | Serve requests (spec 016) |
+| `capabilities.check_runs` (Helm: `capabilities.check-runs`) | off, also with `unlisted: default` | Serve requests (spec 016) |
 | `check_runs.retention_window` | `24h`, at least `1h` | How long a finished record is kept |
 
 ## Existing objects

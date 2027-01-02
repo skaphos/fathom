@@ -13,12 +13,13 @@ Without `--evidence`, `fathomctl run` is unchanged.
 fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>] [--wait] [--timeout <d>] [-o json|yaml]
 ```
 
-- Resolves targets as today and asks for confirmation above ten checks. The caller
-  needs the reads that the chosen selection needs: a named `AddonCheck` needs only
-  `get` on it; `--all`, `-l`, `HealthCheck` and `ClusterHealth` need what they need
-  today. The minimal role supports named `AddonCheck`s only.
-- Refuses a `ClusterHealth` whose `status.children` holds fewer than its
-  `matchedCount`, before creating anything.
+- Resolves targets as today and asks for confirmation above ten checks, except
+  that it refuses a `ClusterHealth` before creating anything. Its status lists what
+  the operator last selected, at most 100, so a complete and current selection
+  cannot be proven from it. Name the checks, or use `-l`.
+- The caller needs the reads that the selection needs: `get` on a named
+  `AddonCheck`; also `get` on the `HealthCheck` when that is named; `list` for
+  `--all` and `-l`. The minimal role supports named `AddonCheck`s only.
 - Creates one `CheckRun` per target by server-side apply, with the UID and
   generation it just read and a fresh `requestID`. Without `--slot` it uses a
   random slot, which needs unrestricted `create`. Delegates pass the slot they were
@@ -31,10 +32,10 @@ fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>]
   `NotRequested` and says how long the slot may be.
 - A target of a kind that is not supported yet is `NotRequested`.
 - `--timeout` must be between 10 seconds and 24 hours, and is checked before
-  anything is created. The default is three times today's estimate for the check
-  plus 30 seconds, at most 24 hours: one evaluation that may already be running,
-  the gap after it, and its own. Waiting for a free worker can take longer; then
-  the request ends `TimedOut`, and `--timeout` is the answer.
+  anything is created. The default is three times what `run --wait` estimates for
+  the same selection, plus 30 seconds, at most 24 hours: one evaluation that may
+  already be running, the gap after it, and its own. If that is not enough, the
+  request ends `TimedOut`; use `--timeout`.
 - Prints each request's name and UID to stderr before waiting, so an interrupted
   pipeline can still find the record.
 - `--wait` polls with `get` until there is an outcome, or until the request's
@@ -42,8 +43,9 @@ fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>]
 - Never writes the annotation, and never reads `lastRunTrigger`, `lastResult` or
   a `HealthReport`.
 - If the kind is not served, it fails before creating anything. If a request
-  has no status after 60 seconds, it warns that no operator may be serving
-  requests, and keeps waiting. Waiting reasons are printed to stderr.
+  has no status after 90 seconds, it warns that no operator may be serving
+  requests, and keeps waiting. A runtime-backed check can take a minute to start
+  after the operator does (#461). Waiting reasons are printed to stderr.
 
 ## Output
 
@@ -53,7 +55,7 @@ fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>]
   "results": [
     {
       "target": "addoncheck/fathom-system/coredns",
-      "via": ["healthcheck/fathom-system/coredns", "healthcheck/team-a/dns"],
+      "via": "healthcheck/fathom-system/coredns",
       "state": "Finished",
       "run": { "apiVersion": "fathom.skaphos.io/v1alpha1", "kind": "CheckRun", "…": "…" }
     },
@@ -66,9 +68,6 @@ fathomctl run (<kind>/<name> | --all | -l <selector>) --evidence [--slot <name>]
 }
 ```
 
-`via` lists every selected object that led to the target. Today's output, which
-keeps only the first, does not change.
-
 | `state` | Meaning | `run` |
 | --- | --- | --- |
 | `Finished` | The record has an outcome | Present |
@@ -77,8 +76,8 @@ keeps only the first, does not change.
 | `Unreadable` | Created, but deleted, replaced or not readable | Absent; `name` and `uid` given |
 
 `run` is the unmodified resource, and its `metadata.uid` takes the place of the
-token. An empty selection is an error and prints no results. New fields may be
-added under this version; a changed meaning changes the version.
+token. An empty selection prints the envelope with `results: []` and exits `1`.
+New fields may be added under this version; a changed meaning changes the version.
 
 ## Exit code
 
@@ -95,7 +94,7 @@ nothing else from the operator. Each of its criteria can be decided from
 | #424 must detect | Read from | Strict result |
 | --- | --- | --- |
 | Evidence unavailable, incomplete, failed or timed out | `state` is not `Finished`, or `outcome` is not `Completed` | Blocked |
-| Required check missing | In neither `target` nor `via` of any result | Blocked |
+| Required check missing | No result with that `target` | Blocked |
 | Empty selection | `results` is empty | Blocked |
 | Required family skipped | Family `state=Skipped` | Blocked |
 | Required family did not run | Family `state=NotReported`, or absent | Blocked |

@@ -32,8 +32,10 @@ which generation it ran against.
 
 **Runtime-backed `AddonCheck`**
 
-- The reconcile only queues work, and marks the token as consumed at that
-  point (#443).
+- The reconcile only queues work. Up to release 0.7.0 it also marks the token as
+  consumed at that point (#443). #460 moves that into the write that publishes the
+  verdict, and has the worker decide on an uncached read whether a run is still
+  due. This design builds on #460: a pending request must count as due there too.
 - `RuntimeFence` already captures UID, generation, policy digest, definition
   revision, binding, service account and leader epoch, and checks them again
   before publishing. This design reuses it.
@@ -68,7 +70,7 @@ which generation it ran against.
 | C8 | `Pass` with a family or target that was never looked at | Nothing | Read |
 | C9 | Annotation removed by other tooling before completion | Reported as superseded | Read |
 
-Fixing #443 and #444 closes C1 to C4 for annotation callers. C5 to C9 follow
+#460 closes C1 and #444 closes C2 to C4 for annotation callers. C5 to C9 follow
 from having one slot and no record.
 
 ## R3. Options
@@ -195,7 +197,7 @@ other status in the cluster, including the check's own `lastResult`.
   server, so one name can hold at most one object of about 1.5 MiB, etcd's default
   limit for a request.
 - The operator's cache keeps neither `status.coverage` nor anything the requester
-  can fill: annotations, labels, owner references and managed fields are dropped
+  can fill: annotations, labels, owner references, finalizers and managed fields are dropped
   when an object is stored. The operator writes status as a patch that carries the
   resource version, so a reduced copy is never written back.
 - controller-runtime resolves every kind named in its cache options at start and
@@ -224,6 +226,8 @@ Details:
   written by someone else in between.
 - **Conflict in step 4**: read the check live. Same UID and generation: evaluate
   again, at most five times. Different: `Superseded`.
+- **Failure in step 2**: leave that request out and go on with the others. A
+  delegate may have deleted or changed its own request, and must not stall the rest.
 - **Failure in step 5**: write the same record again. The final-record rule
   makes a repeat harmless. After a crash the next leader finds `startedAt` with
   no outcome, and evaluates again.
@@ -268,11 +272,12 @@ decided inside each adapter, so disabled, matched nothing, and forgot to report
 look the same. The record says `NotReported` and does not guess. For a gate that
 is enough: a required family that reported nothing must block either way.
 
-**Aggregates.** Some checks report one result for many objects, under a made-up
-name such as `Pod/workload-pods` (`listName()` in the declarative engine). Taken
-as a target, that would hide that single objects are not listed. The engine marks
-such results with a new well-known detail, `aggregate`, like the existing
-`absent`, and coverage carries the mark. This is an additive change to the adapter
+**Aggregates.** Some results combine several objects under one name, such as the
+pod projection scan and the EndpointSlices behind a service. Taken as a target,
+that would hide that single objects are not listed. The engine marks them with a
+new well-known detail, `aggregate`, like the existing `absent`, and coverage carries
+the mark. Placeholders for a failed list, an absent API or an empty selection are
+not aggregates: they combine nothing. This is an additive change to the adapter
 contract.
 
 Several results for one object in one family are folded to the worst, with a
@@ -294,9 +299,9 @@ versioned envelope around unmodified `CheckRun` objects.
 The CLI polls with `get` and compares the UID that the creation returned, so a
 request that was deleted and replaced is not taken for its own.
 
-**Selections must be complete.** `status.children` of a `ClusterHealth` is cut at
-100, while `matchedCount` is not. Evidence mode refuses when they differ. Two
-`HealthCheck`s that share a source keep both names in the output.
+**No `ClusterHealth`.** Its status is the operator's last selection, cut at 100. It
+can miss a check that has matched since. Repeating the selection in the CLI would
+duplicate the controller, so evidence mode leaves the kind out.
 
 ## R11. Installing, switching off and removing
 

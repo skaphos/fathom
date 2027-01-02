@@ -59,69 +59,27 @@ status:
 Not guaranteed: one evaluation per request (compare `runID`); a record after the
 window; that the check's current status still matches the record.
 
-## Requesting with kubectl
+## Requesting without fathomctl
 
-Requests are made with server-side apply, because that is what a grant by name
-allows. The script frees the slot by the same rule as `fathomctl`, and fails unless
-its own request completed with an accepted verdict. It needs GNU `date`, and expects
-every job that uses the slot to use the same timeout.
+The guide (T035) carries a script that e2e runs. Any client must follow these
+rules:
 
-```sh
-set -eu
-ns=fathom-system check=coredns slot=release timeout=300   # seconds
-name=addoncheck.$check.$slot
-
-# Free the slot: only a finished request, or one 30 seconds past its deadline.
-old=$(kubectl -n $ns get checkrun $name --ignore-not-found \
-  -o jsonpath='{.metadata.uid} {.metadata.creationTimestamp} {.status.outcome}')
-set -- $old
-if [ -n "${1:-}" ]; then
-  age=$(( $(date -u +%s) - $(date -u -d "$2" +%s) ))
-  if [ -z "${3:-}" ] && [ $age -le $((timeout + 30)) ]; then
-    echo "slot $slot is in use" >&2; exit 1
-  fi
-  echo "{\"apiVersion\":\"v1\",\"kind\":\"DeleteOptions\",\"preconditions\":{\"uid\":\"$1\"}}" |
-    kubectl delete -f - --raw \
-      /apis/fathom.skaphos.io/v1alpha1/namespaces/$ns/checkruns/$name >/dev/null
-fi
-
-check_uid=$(kubectl -n $ns get addoncheck $check -o jsonpath='{.metadata.uid}')
-run_uid=$(kubectl apply --server-side -o jsonpath='{.metadata.uid}' -f - <<YAML
-apiVersion: fathom.skaphos.io/v1alpha1
-kind: CheckRun
-metadata: {name: $name, namespace: $ns}
-spec:
-  checkRef: {kind: AddonCheck, name: $check, uid: $check_uid}
-  slot: $slot
-  requestID: $(date -u +%Y%m%dT%H%M%S)-$$
-  timeout: ${timeout}s
-YAML
-)
-
-for _ in $(seq $(((timeout + 30) / 2))); do
-  state=$(kubectl -n $ns get checkrun $name \
-    -o jsonpath='{.metadata.uid} {.status.outcome} {.status.verdict}')
-  set -- $state
-  [ "$1" = "$run_uid" ] || { echo "request was replaced" >&2; exit 1; }
-  [ -z "${2:-}" ] || break
-  sleep 2
-done
-case "${2:-none} ${3:-none}" in
-  "Completed Pass"|"Completed Warn"|"Completed Skipped") echo "$2 $3" ;;
-  *) echo "not accepted: ${2:-no outcome} ${3:-}" >&2; exit 1 ;;
-esac
-```
-
-Any failing `kubectl` ends the script. The previous record is gone once the slot is
-freed, so archive it first. No outcome after the deadline means that no operator
-serves requests.
+1. Create the request with server-side apply. That is what a grant by name allows.
+2. Use a new random `requestID` of at least 64 bits each time. Time and process ID
+   are not enough: two jobs can share both, and would then share one record.
+3. Free a taken slot only if its request is finished, or more than 30 seconds past
+   its deadline, and delete it with its UID as a precondition.
+4. Keep the UID that the creation returned. If a later read shows another, the
+   request was replaced.
+5. Succeed only on `outcome=Completed` with an accepted verdict. A read error, a
+   missing record and no outcome by the deadline are failures.
 
 ## GitOps
 
 A `CheckRun` is an action, not desired state. Do not commit one. It also cannot be
 a plain manifest hook, because the check's UID is not known in Git. Use a hook
 Job (an Argo CD sync hook, a Helm hook, or a Job after a Flux reconciliation)
-that runs the script above or `fathomctl run --evidence --wait`. The Job's service
+that runs the guide's script or `fathomctl run --evidence --wait`. The Job's service
 account needs the role in [authorization.md](authorization.md). That role can be
 committed.
 
