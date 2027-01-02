@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +346,51 @@ func TestRun_DefaultWaitTimeoutUsesLargestCheckTimeout(t *testing.T) {
 	got := runWaitTimeout(targets, 0)
 	if got != 2*time.Minute+waitMargin {
 		t.Fatalf("default wait = %s, want 2m30s", got)
+	}
+}
+
+// The operator runs checks of one runtime definition one at a time, so a bulk
+// wait has to cover the whole group. Checks of different definitions overlap,
+// up to the pool's size.
+func TestRun_DefaultWaitTimeoutCoversQueuedRuntimeChecks(t *testing.T) {
+	checks := func(addonType string, n int, timeout time.Duration) []runTarget {
+		var targets []runTarget
+		for i := range n {
+			name := fmt.Sprintf("%s-%d", addonType, i)
+			check := addonCheck("team-a", name)
+			check.Spec.AddonType = addonType
+			check.Spec.Timeout = &metav1.Duration{Duration: timeout}
+			targets = append(targets, addonTarget("team-a", name, check))
+		}
+		return targets
+	}
+	fiveDefinitions := slices.Concat(
+		checks("custom-a", 1, 40*time.Second), checks("custom-b", 1, 40*time.Second), checks("custom-c", 1, 40*time.Second),
+		checks("custom-d", 1, 40*time.Second), checks("custom-e", 1, 40*time.Second))
+	for _, tc := range []struct {
+		name      string
+		targets   []runTarget
+		requested time.Duration
+		want      time.Duration
+	}{
+		{name: "one runtime check", targets: checks("custom-a", 1, 30*time.Second), want: 30*time.Second + waitMargin},
+		{name: "four checks of one definition", targets: checks("custom-a", 4, 30*time.Second), want: 2*time.Minute + waitMargin},
+		{name: "two definitions in parallel", want: 90*time.Second + waitMargin,
+			targets: slices.Concat(checks("custom-a", 3, 30*time.Second), checks("custom-b", 2, 30*time.Second))},
+		{name: "built-in checks do not queue", targets: checks("coredns", 4, 30*time.Second), want: 30*time.Second + waitMargin},
+		{name: "mixed, queue is longest", want: 90*time.Second + waitMargin,
+			targets: slices.Concat(checks("coredns", 4, time.Minute), checks("custom-a", 3, 30*time.Second))},
+		{name: "mixed, built-in is longest", want: 5*time.Minute + waitMargin,
+			targets: slices.Concat(checks("coredns", 1, 5*time.Minute), checks("custom-a", 3, 30*time.Second))},
+		// The fifth waits for one of four slots: 40s plus a quarter of the other 160s.
+		{name: "more definitions than slots", targets: fiveDefinitions, want: 80*time.Second + waitMargin},
+		{name: "explicit timeout", targets: checks("custom-a", 4, 30*time.Second), requested: 45 * time.Second, want: 45 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runWaitTimeout(tc.targets, tc.requested); got != tc.want {
+				t.Fatalf("wait timeout = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

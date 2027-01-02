@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 const (
@@ -107,7 +109,7 @@ Skipped; 1 otherwise.`,
 		},
 	}
 	cmd.Flags().BoolVar(&opts.wait, "wait", false, "Wait for the run to complete and print its verdict.")
-	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "How long --wait may take. Defaults to a conservative estimate plus 30s (the largest, for several checks).")
+	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "How long --wait may take. Defaults to a conservative estimate plus 30s (the largest, for several checks). Selected checks of one runtime definition run one at a time, and the default covers that, but not other work already queued.")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip the confirmation prompt when more than 10 checks would be triggered.")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Print the checks that would be triggered and exit without writing anything.")
 	cmd.Flags().BoolVar(&opts.all, "all", false, "Trigger every executable check in the namespace scope.")
@@ -391,8 +393,10 @@ func waitForOutcomes(ctx context.Context, c client.Client, f *factory, targets [
 }
 
 // runWaitTimeout preserves a positive user override exactly. Otherwise it
-// uses the largest target estimate because all waits run concurrently, then
-// adds one shared margin for operator observation and status publication.
+// uses the largest target estimate because all waits run concurrently, or the
+// time the selected runtime-backed checks need to get through the operator's
+// queue if that is longer. It then adds one shared margin for operator
+// observation and status publication.
 func runWaitTimeout(targets []runTarget, requested time.Duration) time.Duration {
 	if requested > 0 {
 		return requested
@@ -401,7 +405,43 @@ func runWaitTimeout(targets []runTarget, requested time.Duration) time.Duration 
 	for _, t := range targets {
 		estimate = max(estimate, t.ref.Kind.DefaultWaitEstimate(t.obj))
 	}
+	estimate = max(estimate, runtimeQueueEstimate(targets))
 	return saturatingDurationAdd(estimate, waitMargin)
+}
+
+// runtimeQueueEstimate bounds how long the operator needs to run the selected
+// runtime-backed AddonChecks. It runs the checks of one definition one at a
+// time, and at most MaxConcurrentRuns definitions at once. Work already queued
+// by others is not visible here and not included.
+//
+// An add-on type this release has no built-in adapter for is taken to be a
+// runtime definition.
+func runtimeQueueEstimate(targets []runTarget) time.Duration {
+	builtin := definitions.BuiltinNames()
+	perDefinition := map[string]time.Duration{}
+	for _, t := range targets {
+		check, ok := t.obj.(*fathomv1.AddonCheck)
+		if !ok || slices.Contains(builtin, check.Spec.AddonType) {
+			continue
+		}
+		name := check.Spec.AddonType
+		perDefinition[name] = saturatingDurationAdd(perDefinition[name], t.ref.Kind.DefaultWaitEstimate(check))
+	}
+	var longest time.Duration
+	for _, d := range perDefinition {
+		longest = max(longest, d)
+	}
+	if len(perDefinition) <= definitions.MaxConcurrentRuns {
+		return longest
+	}
+	// With more definitions than slots, the longest one can also wait while the
+	// rest share the slots.
+	var rest time.Duration
+	for _, d := range perDefinition {
+		rest = saturatingDurationAdd(rest, d)
+	}
+	rest -= longest
+	return saturatingDurationAdd(longest, rest/definitions.MaxConcurrentRuns)
 }
 
 func confirm(in io.Reader, prompt io.Writer, n int) bool {
