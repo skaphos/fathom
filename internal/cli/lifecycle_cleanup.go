@@ -110,7 +110,7 @@ func operatorCreatedObjects(ctx context.Context, c client.Client, in *install) (
 			objs = append(objs, obj)
 		case apierrors.IsNotFound(err):
 		default:
-			return nil, nil, fmt.Errorf("get %T %s: %w", obj, obj.GetName(), err)
+			return nil, nil, fmt.Errorf("get %s: %w", describeObject(obj), err)
 		}
 	}
 	return objs, unserved, nil
