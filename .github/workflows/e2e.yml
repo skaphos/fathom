@@ -17,11 +17,12 @@ on:
 # The exception is a release commit. release.yml publishes only after this
 # workflow passed on that commit (scripts/check-release-ci.sh), so its run gets
 # a group of its own: the next push to main does not cancel it, and re-running
-# it does not cancel a newer run. The prefix is the release PR subject that
-# scripts/check-release-commit.sh requires.
+# it does not cancel a newer run. The prefixes are the two release commit
+# subjects that scripts/check-release-commit.sh accepts;
+# scripts/release_ci_gate_test.go keeps the two lists the same.
 concurrency:
   # Quoted: the expression contains ": ", which YAML would read as a mapping.
-  group: "e2e-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(main): release ') && github.sha || github.ref }}"
+  group: "e2e-${{ github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'chore(main): release ') || startsWith(github.event.head_commit.message, 'chore(release): bump . to ')) && github.sha || github.ref }}"
   cancel-in-progress: true
 
 # Minimum privilege: the jobs only read repository contents (checkout) and

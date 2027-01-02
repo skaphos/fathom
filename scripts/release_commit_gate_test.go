@@ -253,6 +253,11 @@ func TestReleaseCommitFailsClosed(t *testing.T) {
 
 var pinnedCheckout = regexp.MustCompile(`^actions/checkout@[0-9a-f]{40}$`)
 
+// hostedRunner matches the labels of GitHub's own Ubuntu runners, whichever
+// image version the workflow pins. Anything else, a self-hosted runner above
+// all, is not where the gates and the signing identity belong.
+var hostedRunner = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
+
 // releaseWorkflowProblems reports changes to release.yml that could bypass
 // either gate: the release commit check, or the wait for CI and e2e. It allows
 // only the keys known to be harmless, so a new one has to be considered here.
@@ -334,8 +339,8 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 	for name, job := range jobs {
 		// A job has no env of its own, and runs on a GitHub-hosted runner.
 		allowed := []string{"name", "permissions", "runs-on", "steps", "timeout-minutes"}
-		if job["runs-on"] != "ubuntu-latest" {
-			problems = append(problems, name+" job does not run on ubuntu-latest")
+		if runner, _ := job["runs-on"].(string); !hostedRunner.MatchString(runner) {
+			problems = append(problems, name+" job does not run on a GitHub-hosted Ubuntu runner")
 		}
 		if name != "checks" {
 			allowed = append(allowed, "needs")
@@ -415,6 +420,24 @@ func TestReleaseWorkflowRunsGatesFirst(t *testing.T) {
 	}
 }
 
+// jobLine returns the first line of one job of a workflow that starts with
+// prefix. The cases below take the lines they edit from release.yml this way,
+// so that a routine update of what follows the prefix, such as a new action
+// commit or runner image, does not break them.
+func jobLine(t *testing.T, workflow, job, prefix string) string {
+	t.Helper()
+	start := strings.Index(workflow, "\n  "+job+":\n")
+	if start < 0 {
+		t.Fatalf("release.yml has no %s job", job)
+	}
+	at := strings.Index(workflow[start:], "\n"+prefix)
+	if at < 0 {
+		t.Fatalf("the %s job of release.yml has no line starting %q", job, prefix)
+	}
+	line := workflow[start+at+1:]
+	return line[:strings.Index(line, "\n")+1]
+}
+
 // editJob applies one replacement inside the text of one job of a workflow,
 // because the checks and release jobs share several lines. An empty job means
 // anywhere in the workflow.
@@ -441,20 +464,27 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 	const (
 		jobs       = "\njobs:\n"
 		env        = "\nenv:\n"
-		runner     = "    runs-on: ubuntu-latest\n"
 		checks     = "\n  checks:\n"
 		release    = "\n  release:\n"
 		public     = "\n  verify-public:\n"
 		commitGate = "      - name: Check the tag is a release commit on main\n"
 		ciGate     = "      - name: Wait for CI and the full e2e suite to pass on this commit\n"
 		recheck    = "      - name: Check CI and e2e are still green on this commit\n"
-		checkout   = "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
 		fetch      = "          fetch-depth: 0\n"
 		ciRun      = "        run: ./scripts/check-release-ci.sh HEAD\n"
 		token      = "          GH_TOKEN: ${{ github.token }}\n"
 
 		notTagsAlone = "workflow is not triggered by v* tag pushes alone"
 		notStrict    = "workflow is not strict YAML"
+	)
+	var (
+		workflow        = readReleaseWorkflow(t)
+		checksRunner    = jobLine(t, workflow, "checks", "    runs-on: ")
+		releaseRunner   = jobLine(t, workflow, "release", "    runs-on: ")
+		checksCheckout  = jobLine(t, workflow, "checks", "      - uses: actions/checkout@")
+		releaseCheckout = jobLine(t, workflow, "release", "      - uses: actions/checkout@")
+		someCommit      = strings.Repeat("0123456789", 4)
+		notHosted       = " job does not run on a GitHub-hosted Ubuntu runner"
 	)
 	for _, tc := range []struct{ name, job, old, new, want string }{
 		{"workflow defaults", "", jobs, "\ndefaults: {run: {shell: sh}}\n" + jobs, "workflow sets defaults"},
@@ -476,7 +506,9 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"second run in the commit gate", "release", commitGate, commitGate + "        run: echo skipped\n", notStrict},
 
 		{"release env", "release", release, release + "    env: {BASH_ENV: ./scripts/env.sh}\n", "release job sets env"},
-		{"release runner", "release", runner, "    runs-on: self-hosted\n", "release job does not run on ubuntu-latest"},
+		{"release runner", "release", releaseRunner, "    runs-on: self-hosted\n", "release" + notHosted},
+		{"release runner by labels", "release", releaseRunner, "    runs-on: [self-hosted, linux]\n", "release" + notHosted},
+		{"release runner group", "release", releaseRunner, "    runs-on: {group: builders}\n", "release" + notHosted},
 		{"release gate env", "release", commitGate, commitGate + "        env: {BASH_ENV: ./scripts/env.sh}\n", "release commit gate step sets env"},
 
 		{"release defaults", "release", release, release + "    defaults: {run: {shell: sh}}\n", "release job sets defaults"},
@@ -486,9 +518,9 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"release needs another job", "release", "    needs: checks\n", "    needs: verify-public\n", "release job does not need the checks job"},
 		{"release checkout ref", "release", fetch, fetch + "          ref: main\n", "release checkout input sets ref"},
 		{"release checkout of another repository", "release", fetch, fetch + "          repository: example/fork\n", "release checkout input sets repository"},
-		{"release checkout at a tag", "release", checkout, "      - uses: actions/checkout@v7\n", "release job: first step is not the checkout"},
-		{"release checkout from a fork", "release", checkout, "      - uses: example/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n", "release job: first step is not the checkout"},
-		{"release checkout of a path in the action", "release", checkout, "      - uses: actions/checkout/sub@3d3c42e5aac5ba805825da76410c181273ba90b1\n", "release job: first step is not the checkout"},
+		{"release checkout at a tag", "release", releaseCheckout, "      - uses: actions/checkout@v7\n", "release job: first step is not the checkout"},
+		{"release checkout from a fork", "release", releaseCheckout, "      - uses: example/checkout@" + someCommit + "\n", "release job: first step is not the checkout"},
+		{"release checkout of a path in the action", "release", releaseCheckout, "      - uses: actions/checkout/sub@" + someCommit + "\n", "release job: first step is not the checkout"},
 		{"release gate if", "release", commitGate, commitGate + "        if: false\n", "release commit gate step sets if"},
 		{"release gate continue-on-error", "release", commitGate, commitGate + "        continue-on-error: true\n", "release commit gate step sets continue-on-error"},
 		{"release gate shell", "release", commitGate, commitGate + "        shell: bash {0} || true\n", "release commit gate step sets shell"},
@@ -509,13 +541,13 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 
 		{"checks if", "checks", checks, checks + "    if: false\n", "checks job sets if"},
 		{"checks env", "checks", checks, checks + "    env: {BASH_ENV: ./scripts/env.sh}\n", "checks job sets env"},
-		{"checks runner", "checks", runner, "    runs-on: self-hosted\n", "checks job does not run on ubuntu-latest"},
+		{"checks runner", "checks", checksRunner, "    runs-on: self-hosted\n", "checks" + notHosted},
 		{"checks commit gate env", "checks", commitGate, commitGate + "        env: {PATH: ./bin}\n", "checks commit gate step sets env"},
 		{"checks continue-on-error", "checks", checks, checks + "    continue-on-error: true\n", "checks job sets continue-on-error"},
 		{"checks needs", "checks", checks, checks + "    needs: verify-public\n", "checks job sets needs"},
 		{"checks with a write scope", "checks", "      actions: read\n", "      actions: read\n      packages: write\n", "checks job permissions are not contents: read and actions: read"},
 		{"checks checkout ref", "checks", fetch, fetch + "          ref: main\n", "checks checkout input sets ref"},
-		{"checks checkout at a branch", "checks", checkout, "      - uses: actions/checkout@main\n", "checks job: first step is not the checkout"},
+		{"checks checkout at a branch", "checks", checksCheckout, "      - uses: actions/checkout@main\n", "checks job: first step is not the checkout"},
 		{"checks commit gate if", "checks", commitGate, commitGate + "        if: false\n", "checks commit gate step sets if"},
 		{"checks step before gates", "checks", commitGate, "      - run: echo early\n" + commitGate, "checks job is not the checkout and the two gates"},
 		{"checks step between gates", "checks", ciGate, "      - run: echo between\n" + ciGate, "checks job is not the checkout and the two gates"},
@@ -528,9 +560,31 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"CI gate pointed elsewhere", "checks", token, token + "          GITHUB_API_URL: https://example.test\n", "checks CI gate step env is not as pinned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			edited := editJob(t, readReleaseWorkflow(t), tc.job, tc.old, tc.new)
+			edited := editJob(t, workflow, tc.job, tc.old, tc.new)
 			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, tc.want) {
 				t.Errorf("problems = %q, want %q", problems, tc.want)
+			}
+		})
+	}
+
+	// What a routine update changes is not a problem: another commit of the
+	// checkout action, with or without a version comment, and another
+	// GitHub-hosted Ubuntu image.
+	for name, edit := range map[string][2]string{
+		"new checkout commit": {releaseCheckout, "      - uses: actions/checkout@" + someCommit + " # v99.0.0\n"},
+		"no version comment":  {checksCheckout, "      - uses: actions/checkout@" + someCommit + "\n"},
+		"pinned runner image": {releaseRunner, "    runs-on: ubuntu-24.04\n"},
+		"arm runner image":    {checksRunner, "    runs-on: ubuntu-24.04-arm\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, job := range []string{"checks", "release"} {
+				if !strings.Contains(workflow[strings.Index(workflow, "\n  "+job+":\n"):], edit[0]) {
+					continue
+				}
+				edited := editJob(t, workflow, job, edit[0], edit[1])
+				if problems := releaseWorkflowProblems(t, edited); len(problems) > 0 {
+					t.Errorf("%s job: problems = %q, want none", job, problems)
+				}
 			}
 		})
 	}

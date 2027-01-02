@@ -966,23 +966,46 @@ func findKey(node any, key, path string) string {
 	return ""
 }
 
-// TestE2ERunOfAReleaseCommitIsNotCancelled: e2e.yml cancels a run on main
-// when the next push arrives. A release waits for its commit's run, so that
-// run gets a concurrency group of its own. The prefix is the release PR
-// subject that check-release-commit.sh requires.
-func TestE2ERunOfAReleaseCommitIsNotCancelled(t *testing.T) {
-	t.Parallel()
-	const group = "e2e-${{ github.event_name == 'push' && " +
-		"startsWith(github.event.head_commit.message, 'chore(main): release ') && github.sha || github.ref }}"
-	concurrency, _ := workflowFile(t, e2eWorkflow)["concurrency"].(map[string]any)
-	if got := concurrency["group"]; got != group {
-		t.Errorf("e2e.yml concurrency group = %q, want %q", got, group)
-	}
-	commitGate, err := os.ReadFile(releaseCommitGate)
+// releaseSubjectPrefixes reads check-release-commit.sh: the release commit
+// subjects it accepts, each up to the version, in its order.
+func releaseSubjectPrefixes(t *testing.T) []string {
+	t.Helper()
+	script, err := os.ReadFile(releaseCommitGate)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(commitGate), `"chore(main): release ${version}"`) {
-		t.Errorf("%s no longer requires the subject prefix the e2e.yml group matches", releaseCommitGate)
+	// The one case arm that lists the subjects: "<prefix>${version}" | ...) ;;
+	arm := regexp.MustCompile(`(?m)^\s*"[^"]*\$\{version\}"(\s*\|\s*"[^"]*\$\{version\}")*\)\s*;;\s*$`).FindAll(script, -1)
+	if len(arm) != 1 {
+		t.Fatalf("%s: found %d case arms listing release subjects, want 1", releaseCommitGate, len(arm))
+	}
+	var prefixes []string
+	for _, subject := range regexp.MustCompile(`"([^"]*)\$\{version\}"`).FindAllSubmatch(arm[0], -1) {
+		prefixes = append(prefixes, string(subject[1]))
+	}
+	return prefixes
+}
+
+// TestE2ERunOfAReleaseCommitIsNotCancelled: e2e.yml cancels a run on main
+// when the next push arrives. A release waits for its commit's run, so that
+// run gets a concurrency group of its own. The group has to recognise every
+// subject check-release-commit.sh accepts as a release commit, and no other:
+// the expected expression is built from that script, so a subject added to
+// either side fails here until the other follows.
+func TestE2ERunOfAReleaseCommitIsNotCancelled(t *testing.T) {
+	t.Parallel()
+	prefixes := releaseSubjectPrefixes(t)
+	if len(prefixes) < 2 || !slices.Contains(prefixes, "chore(main): release ") {
+		t.Fatalf("release subject prefixes read from %s = %q", releaseCommitGate, prefixes)
+	}
+	var recognised []string
+	for _, prefix := range prefixes {
+		recognised = append(recognised, "startsWith(github.event.head_commit.message, '"+prefix+"')")
+	}
+	group := "e2e-${{ github.event_name == 'push' && (" + strings.Join(recognised, " || ") +
+		") && github.sha || github.ref }}"
+	concurrency, _ := workflowFile(t, e2eWorkflow)["concurrency"].(map[string]any)
+	if got := concurrency["group"]; got != group {
+		t.Errorf("e2e.yml concurrency group =\n  %q\nwant, from the subjects %s accepts,\n  %q", got, releaseCommitGate, group)
 	}
 }
