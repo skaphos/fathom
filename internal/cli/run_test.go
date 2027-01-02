@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 // execRun runs `fathomctl run <args>` against the factory and returns stdout,
@@ -349,10 +350,11 @@ func TestRun_DefaultWaitTimeoutUsesLargestCheckTimeout(t *testing.T) {
 	}
 }
 
-// The operator runs checks of one runtime definition one at a time, so a bulk
-// wait has to cover the whole group. Checks of different definitions overlap,
-// up to the pool's size.
+// A runtime-backed check holds its slot for at most MaxRunDuration, whatever its
+// spec.timeout. Checks of one definition run one at a time, and at most
+// MaxConcurrentRuns definitions overlap.
 func TestRun_DefaultWaitTimeoutCoversQueuedRuntimeChecks(t *testing.T) {
+	const slot = definitions.MaxRunDuration
 	checks := func(addonType string, n int, timeout time.Duration) []runTarget {
 		var targets []runTarget
 		for i := range n {
@@ -364,27 +366,35 @@ func TestRun_DefaultWaitTimeoutCoversQueuedRuntimeChecks(t *testing.T) {
 		}
 		return targets
 	}
-	fiveDefinitions := slices.Concat(
-		checks("custom-a", 1, 40*time.Second), checks("custom-b", 1, 40*time.Second), checks("custom-c", 1, 40*time.Second),
-		checks("custom-d", 1, 40*time.Second), checks("custom-e", 1, 40*time.Second))
+	perDefinition := func(definitionCount, checkCount int) []runTarget {
+		var targets []runTarget
+		for i := range definitionCount {
+			targets = append(targets, checks(fmt.Sprintf("custom-%d", i), checkCount, slot)...)
+		}
+		return targets
+	}
 	for _, tc := range []struct {
 		name      string
 		targets   []runTarget
 		requested time.Duration
 		want      time.Duration
 	}{
-		{name: "one runtime check", targets: checks("custom-a", 1, 30*time.Second), want: 30*time.Second + waitMargin},
-		{name: "four checks of one definition", targets: checks("custom-a", 4, 30*time.Second), want: 2*time.Minute + waitMargin},
-		{name: "two definitions in parallel", want: 90*time.Second + waitMargin,
-			targets: slices.Concat(checks("custom-a", 3, 30*time.Second), checks("custom-b", 2, 30*time.Second))},
-		{name: "built-in checks do not queue", targets: checks("coredns", 4, 30*time.Second), want: 30*time.Second + waitMargin},
-		{name: "mixed, queue is longest", want: 90*time.Second + waitMargin,
-			targets: slices.Concat(checks("coredns", 4, time.Minute), checks("custom-a", 3, 30*time.Second))},
+		{name: "one check, timeout below the cap", targets: checks("custom", 1, 5*time.Second), want: slot + waitMargin},
+		{name: "one check, timeout at the cap", targets: checks("custom", 1, slot), want: slot + waitMargin},
+		{name: "one check, timeout above the cap", targets: checks("custom", 1, 10*time.Minute), want: slot + waitMargin},
+		{name: "four of one definition", targets: checks("custom", 4, slot), want: 4*slot + waitMargin},
+		{name: "four of one definition, short timeouts", targets: checks("custom", 4, 5*time.Second), want: 4*slot + waitMargin},
+		{name: "two definitions in parallel", want: 3*slot + waitMargin,
+			targets: slices.Concat(checks("custom-a", 3, slot), checks("custom-b", 2, slot))},
+		{name: "as many definitions as slots", targets: perDefinition(definitions.MaxConcurrentRuns, 2), want: 2*slot + waitMargin},
+		// The fifth definition shares the slots: its own run plus a quarter of the other four.
+		{name: "five definitions", targets: perDefinition(5, 1), want: slot + 4*slot/definitions.MaxConcurrentRuns + waitMargin},
+		{name: "built-in checks keep their timeout", targets: checks("coredns", 4, 10*time.Second), want: 10*time.Second + waitMargin},
+		{name: "mixed, queue is longest", want: 3*slot + waitMargin,
+			targets: slices.Concat(checks("coredns", 4, time.Minute), checks("custom", 3, slot))},
 		{name: "mixed, built-in is longest", want: 5*time.Minute + waitMargin,
-			targets: slices.Concat(checks("coredns", 1, 5*time.Minute), checks("custom-a", 3, 30*time.Second))},
-		// The fifth waits for one of four slots: 40s plus a quarter of the other 160s.
-		{name: "more definitions than slots", targets: fiveDefinitions, want: 80*time.Second + waitMargin},
-		{name: "explicit timeout", targets: checks("custom-a", 4, 30*time.Second), requested: 45 * time.Second, want: 45 * time.Second},
+			targets: slices.Concat(checks("coredns", 1, 5*time.Minute), checks("custom", 3, 10*time.Minute))},
+		{name: "explicit timeout", targets: checks("custom", 4, slot), requested: 45 * time.Second, want: 45 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := runWaitTimeout(tc.targets, tc.requested); got != tc.want {
