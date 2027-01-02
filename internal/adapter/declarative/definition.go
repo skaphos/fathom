@@ -29,7 +29,7 @@ SPDX-License-Identifier: MIT
 // RBAC: declarative adapters' cluster reads are NOT granted to the operator
 // ServiceAccount. Each definition's own RBAC field (surfaced via
 // Engine.RBACRules) is the per-addon least-privilege source the RBAC generator
-// emits a scoped read-only ClusterRole from, into config/rbac/addons/; the
+// emits a scoped read-only ClusterRole from, into config/rbac/capabilities/; the
 // operator only impersonates that ServiceAccount at run time (SKA-58). There are
 // deliberately no +kubebuilder:rbac markers here — the engine's reads are scoped
 // per addon, not aggregated onto the operator role.
@@ -342,6 +342,11 @@ type CRDCheck struct {
 	SupportedVersions []string
 	// Absence scores a NotFound CRD (Required -> Fail, Optional -> Skipped).
 	Absence Posture
+	// RequiredWith makes an Optional CRD Required when any of these CRDs is
+	// installed: the addon runs a controller for them that needs it. It then
+	// Fails when it is missing or serves none of SupportedVersions. Built-in
+	// definitions only: the AddonDefinition API does not expose it.
+	RequiredWith []string
 	// UnsupportedVersionOutcome scores an established CRD serving no recognized
 	// version; defaults to OutcomeWarn when empty.
 	UnsupportedVersionOutcome adapter.Outcome
@@ -386,9 +391,10 @@ type ConditionCheck struct {
 	// resolves its namespace via firstNamespace (like a WorkloadCheck
 	// singleton).
 	Names []string
-	// Absence scores a NotFound named object (Required -> Fail, Optional ->
-	// Skipped), always tagged with the adapter.DetailAbsent marker. Only
-	// meaningful in named mode; list mode keeps its NoMatchingObjects skip.
+	// Absence scores a NotFound named object, and in either mode a resource API
+	// that is not installed (Required -> Fail, Optional -> Skipped), always
+	// tagged with the adapter.DetailAbsent marker. A list of an installed kind
+	// that matches nothing keeps its NoMatchingObjects skip.
 	Absence Posture
 	// ClusterScoped lists (or, in named mode, gets) without a namespace when true.
 	ClusterScoped bool
@@ -397,6 +403,10 @@ type ConditionCheck struct {
 	DefaultNamespace string
 	// ConditionType is the status condition inspected (e.g. "Ready").
 	ConditionType string
+	// ConditionTypes replaces ConditionType in list mode to score several
+	// conditions from one list: each object gets one result per type, all under
+	// the same scoring fields. Built-in definitions only, like StatusOutcomes.
+	ConditionTypes []string
 	// ExpectedStatus is the required condition status (e.g. "True").
 	ExpectedStatus string
 	// AbsentCondition scores a missing condition; defaults to OutcomeFail.
@@ -405,6 +415,17 @@ type ConditionCheck struct {
 	// defaults to OutcomeFail. An empty result set across all namespaces is
 	// always OutcomeSkipped.
 	Mismatch adapter.Outcome
+	// StatusOutcomes maps specific unexpected statuses to their outcome, ahead
+	// of Mismatch: a state that is no outage (Unknown -> Warn), or an add-on
+	// whose releases report one healthy state under more than one status (KEDA's
+	// Paused is Unknown or False when not paused). Built-in definitions only: the
+	// AddonDefinition API does not expose it.
+	StatusOutcomes map[string]adapter.Outcome
+	// WarnOnStaleGeneration scores a passing condition as Warn when its
+	// observedGeneration is set and lower than metadata.generation: the
+	// controller has not evaluated the current spec. Any other outcome stays as
+	// it is. Built-in definitions only, like StatusOutcomes.
+	WarnOnStaleGeneration bool
 }
 
 // FieldCheck scores a scalar field of listed custom resources against an
@@ -482,6 +503,15 @@ type WebhookCheck struct {
 	// namespaces; the first policy namespace overrides it, because the
 	// backing service lives wherever the addon was installed.
 	ServiceNamespace string
+	// ExpectedServiceThresholdKey overrides ExpectedService from policy
+	// thresholds; "" disables the override.
+	ExpectedServiceThresholdKey string
+	// WorkloadNameThresholdKey is the threshold that renames the workload behind
+	// the service, for an add-on that gives both the same name (istio's
+	// istiod-<rev>). ExpectedService follows it only when policy also renames
+	// this configuration: with the default name, the check is still reading the
+	// default install's webhook, which points at the default service.
+	WorkloadNameThresholdKey string
 	// Absence scores a NotFound configuration (Required -> Fail, Optional ->
 	// Skipped), always tagged with the adapter.DetailAbsent marker.
 	Absence Posture

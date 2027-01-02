@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -230,6 +231,154 @@ releases:
 				t.Errorf("refused upgrade changed the cluster: %v", w)
 			}
 		})
+	}
+}
+
+// dropped is what the 0.7.0 chart had and the new one does not, and an object that
+// Helm never deletes.
+const dropped = `
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: fathom-fathom-operator-addon-impersonator, namespace: fathom-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: fathom-fathom-operator-addon-impersonator, namespace: fathom-system}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kept, annotations: {helm.sh/resource-policy: keep}}
+`
+
+// An upgrade is refused up front if the caller cannot delete what the new chart no
+// longer has, and only for that (#422). The installed release here is the new
+// chart's own render, plus what 0.7.0 had and the new chart does not.
+func TestUpgradeNeedsToDeleteWhatTheChartDropped(t *testing.T) {
+	withVersion(t, "v0.6.0", true)
+	rendered, err := (&helmReleaseClient{renderConfig: offlineConfig}).Render(context.Background(),
+		releaseRequest{Name: "fathom", Namespace: "fathom-system", Version: "0.6.0", Upgrade: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clusterRole, _, ok := strings.Cut(rendered[strings.Index(rendered, "kind: ClusterRole\n"):], "\n---")
+	if !ok {
+		t.Fatal("the chart renders no ClusterRole")
+	}
+	without := strings.Replace(rendered, clusterRole, "kind: \"\"", 1)
+	for _, tc := range []struct {
+		name, manifest string
+		denied, args   []string
+		// wants are in the refusal; without any, the upgrade runs.
+		wants []string
+		// broken is set when the error is no refusal.
+		broken bool
+	}{
+		{name: "nothing is dropped", manifest: rendered, denied: []string{"delete roles", "delete rolebindings", "delete clusterroles", "delete serviceaccounts"}},
+		{name: "only what is not dropped is denied", manifest: rendered + dropped, denied: []string{"delete clusterroles", "delete clusterrolebindings", "delete serviceaccounts", "delete configmaps"}},
+		{
+			name: "what is dropped is denied", manifest: rendered + dropped, denied: []string{"delete roles", "delete rolebindings", "delete clusterroles"},
+			wants: []string{
+				"delete roles.rbac.authorization.k8s.io/fathom-fathom-operator-addon-impersonator in namespace fathom-system",
+				"delete rolebindings.rbac.authorization.k8s.io/fathom-fathom-operator-addon-impersonator in namespace fathom-system",
+				"no longer has them",
+			},
+		},
+		{name: "what is added does not matter without a rollback", manifest: without, denied: []string{"delete clusterroles"}},
+		{
+			name: "a rollback deletes what is added", manifest: without, denied: []string{"delete clusterroles"}, args: []string{"--rollback-on-failure"},
+			wants: []string{"delete clusterroles.rbac.authorization.k8s.io/", "with --rollback-on-failure"},
+		},
+		{
+			name: "what is dropped cannot be read", manifest: rendered + dropped, denied: []string{"get roles"},
+			wants: []string{"lacks: get roles.rbac.authorization.k8s.io/fathom-fathom-operator-addon-impersonator in namespace fathom-system;"},
+		},
+		{
+			name: "a dropped cluster-scoped object", manifest: rendered + "\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: old}\n",
+			denied: []string{"delete clusterroles"},
+			wants:  []string{"lacks: delete clusterroles.rbac.authorization.k8s.io/old (cluster-wide);"},
+		},
+		{name: "another version of the same object", manifest: strings.ReplaceAll(rendered, "rbac.authorization.k8s.io/v1\n", "rbac.authorization.k8s.io/v1beta1\n"), denied: []string{"delete roles", "delete clusterroles"}},
+		{name: "a release without a manifest", denied: []string{"get roles", "delete roles", "delete clusterroles"}},
+		{name: "a manifest that is no YAML", manifest: "kind: [", broken: true, wants: []string{"read the installed release's manifest:"}},
+		{
+			name: "a dropped kind the cluster does not know", manifest: rendered + "\n---\napiVersion: example.com/v1\nkind: Widget\nmetadata: {name: old}\n",
+			broken: true, wants: []string{"this upgrade deletes Widget old:"},
+		},
+		{name: "a dry run deletes nothing", manifest: rendered + dropped, denied: []string{"delete roles"}, args: []string{"--dry-run"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := upgradeEnv(t, "0.5.1", "0.5.1", nil, nil)
+			env.rc.releases["fathom-system/fathom"].Manifest = tc.manifest
+			for _, permission := range tc.denied {
+				env.denied[permission] = true
+			}
+			before := len(env.log.all())
+			_, _, err := execVerb(env.f, "upgrade", tc.args...)
+			if len(tc.wants) == 0 {
+				if err != nil {
+					t.Fatalf("upgrade: %v", err)
+				}
+				return
+			}
+			if err == nil || strings.Contains(err.Error(), reasonMissingPermissions) == tc.broken {
+				t.Fatalf("err = %v, want %s: %v", err, reasonMissingPermissions, !tc.broken)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say %q:\n%v", want, err)
+				}
+			}
+			if strings.Count(err.Error(), "delete clusterroles") > 1 || strings.Contains(err.Error(), "/kept") {
+				t.Errorf("the refusal names objects that stay:\n%v", err)
+			}
+			if w := env.log.all()[before:]; len(w) != 0 {
+				t.Errorf("refused upgrade changed the cluster: %v", w)
+			}
+		})
+	}
+}
+
+// The new chart's manifest comes from a render, so only a fake can break it.
+func TestUpgradeNamesAnUnreadableNewManifest(t *testing.T) {
+	err := requireDeletes(context.Background(), nil, nil, &install{}, "kind: [", false)
+	if err == nil || !strings.Contains(err.Error(), "read the new chart's manifest:") {
+		t.Errorf("err = %v, want it to name the new chart's manifest", err)
+	}
+}
+
+// An upgrade that failed before Helm deleted anything leaves a revision with the
+// new manifest. Helm still deletes what the last deployed revision had, so the
+// retry must check for that, and start from that revision's values.
+func TestUpgradeRetryComparesWithTheDeployedRevision(t *testing.T) {
+	env := replaceEnv(t)
+	rel := env.rc.releases["fathom-system/fathom"]
+	rel.Config = map[string]any{"leaderElectionID": "deployed.example.com"}
+	rendered, err := env.rc.Render(context.Background(), releaseRequest{Name: "fathom", Namespace: "fathom-system", Version: "0.7.0", Values: rel.Config, Upgrade: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.Manifest = rendered + dropped
+	env.rc.upgradeErr = errors.New("helm upgrade: the API server went away")
+	if _, _, err := execVerb(env.f, "upgrade", "--accept-incompatible-crds", "--set", "leaderElectionID=failed.example.com"); err == nil {
+		t.Fatal("the first upgrade did not fail")
+	}
+	if rel := env.rc.releases["fathom-system/fathom"]; rel.Status != releaseFailed || strings.Contains(rel.Manifest, "addon-impersonator\n") {
+		t.Fatalf("the failed revision is %s with the manifest\n%s", rel.Status, rel.Manifest)
+	}
+
+	env.rc.upgradeErr = nil
+	env.denied["delete roles"] = true
+	_, _, err = execVerb(env.f, "upgrade")
+	if err == nil || !strings.Contains(err.Error(), "delete roles.rbac.authorization.k8s.io/fathom-fathom-operator-addon-impersonator") {
+		t.Fatalf("the retry's err = %v, want the Role the deployed revision still has", err)
+	}
+	delete(env.denied, "delete roles")
+	if _, _, err := execVerb(env.f, "upgrade"); err != nil {
+		t.Fatalf("the retry: %v", err)
+	}
+	if got := env.rc.releases["fathom-system/fathom"].Config["leaderElectionID"]; got != "deployed.example.com" {
+		t.Errorf("the retry kept leaderElectionID %v, want the deployed revision's", got)
 	}
 }
 

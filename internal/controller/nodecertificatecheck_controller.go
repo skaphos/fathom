@@ -173,42 +173,49 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/status,verbs=update
 // The operator creates dependents whose controller owner reference to the check
 // sets blockOwnerDeletion. Clusters running the
 // OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
 // that without update on the owner's /finalizers, even though Fathom sets no
 // finalizer.
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update,roleName=manager-node-certificate-check
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
-// All managed-resource writes below go through CreateOrUpdate (Update, never
-// Patch), and only the DaemonSet is ever deleted directly (revokeNodeCertAgent,
-// when the spec turns invalid; deleting the check removes it by ownership);
+// All managed-resource writes below are a Create or an Update (never a Patch),
+// and an existing object is updated only when the check is its controller
+// owner (ensureOwned, #395). Only the DaemonSet is ever deleted directly
+// (revokeNodeCertAgent, when the agent may no longer run; deleting the check
+// removes it by ownership);
 // the ServiceAccount, RoleBinding, and NetworkPolicy are owner-referenced and
 // removed by garbage collection, so those grants carry no patch/delete (#153).
-// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete,roleName=manager-node-certificate-check
 // The node-agent ServiceAccount needs create/get/update on its own report
 // ConfigMap; the operator grants those verbs through a per-check namespaced
 // Role. RBAC escalation prevention requires the operator to already hold every
 // verb it confers, so the manager must also hold create (not just
 // get;list;watch;update) on configmaps.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
+// Clusters running the OwnerReferencesPermissionEnforcement admission plugin let
+// the operator set an owner on an existing report only if it may delete that
+// report. This is a Role in the operator namespace: cluster-wide it would reach
+// every ConfigMap.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=delete,namespace=system,roleName=manager-node-certificate-check
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 // The per-check node-agent NetworkPolicy (#153) is owner-referenced, so
 // deletion rides garbage collection — no delete verb.
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 // Coverage is computed against the nodes the agent pods actually landed on
 // (expectedAgentNodes). That takes one list of the agent's own pods, in the
 // check's namespace. Resolving the DaemonSet's node selector instead would
 // require a cluster-wide read on nodes, which this controller deliberately does
 // not take (compare #255).
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list,roleName=manager-node-certificate-check
 // The controller ensures a cluster-scoped ValidatingAdmissionPolicy + binding
 // that authenticate per-node report ConfigMaps (#155). Creating a VAP confers no
 // privilege of its own, so this grant does not trip the RBAC escalation check.
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 
 // Reconcile ensures the node-agent DaemonSet and its RBAC exist (the DaemonSet
 // is revoked when provisioning fails), rolls up the per-node report ConfigMaps into a HealthReport,
@@ -269,14 +276,14 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 		accepted.Reason = conditionReasonSpecClamped
 		accepted.Message = strings.Join(msgs, "; ") + "."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, accepted)
+	setCondition(&check.Status.Conditions, accepted)
 
 	interval := nodeCertInterval(&check)
 
 	authenticityEnforced, err := ensureReportAuthenticityPolicy(ctx, r.Client, log)
 	if err != nil {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, false))
-		if revokeErr := r.revokeNodeCertAgent(ctx, &check); revokeErr != nil {
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, false))
+		if revokeErr := withoutCollisions(r.revokeNodeCertAgent(ctx, &check)); revokeErr != nil {
 			cause := errors.Join(err, fmt.Errorf("revoke node-agent after report authenticity enforcement failed: %w", revokeErr))
 			r.invalidateAgentConditions(&check, "AgentRevocationFailed", "Report authenticity enforcement failed and the existing agent could not be fully revoked; its state and coverage are unknown: "+cause.Error())
 			return r.failProvisioning(ctx, log, before, &check, "AgentRevocationFailed", cause)
@@ -285,9 +292,25 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 		return r.failProvisioning(ctx, log, before, &check, "AdmissionPolicyProvisioningFailed", err)
 	}
 
+	// A name the agent needs that is held by an object this check does not
+	// control is a collision at whichever step meets it (#395).
+	fail := func(reason string, cause error) (ctrl.Result, error) {
+		if isNameCollision(cause) {
+			return r.failNameCollision(ctx, log, before, &check, cause)
+		}
+		return r.failProvisioning(ctx, log, before, &check, reason, cause)
+	}
+
 	saName, err := r.ensureAgentRBAC(ctx, &check)
+	// The one RBAC failure that does not stop the agent is reported when the
+	// reconcile is otherwise done.
+	undrained, err := splitUndrainedBinding(err)
 	if err != nil {
-		if revokeErr := r.revokeNodeCertAgent(ctx, &check); revokeErr != nil {
+		if isNameCollision(err) {
+			return r.failNameCollision(ctx, log, before, &check, err)
+		}
+		revoked := r.revokeNodeCertAgent(ctx, &check)
+		if revokeErr := withoutCollisions(revoked); revokeErr != nil {
 			cause := errors.Join(
 				fmt.Errorf("provision node-agent RBAC: %w", err),
 				fmt.Errorf("revoke node-agent after RBAC provisioning failed: %w", revokeErr),
@@ -295,19 +318,23 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 			r.invalidateAgentConditions(&check, "AgentRevocationFailed", "Node-agent RBAC provisioning failed and the existing agent could not be fully revoked; its state and coverage are unknown: "+cause.Error())
 			return r.failProvisioning(ctx, log, before, &check, "AgentRevocationFailed", cause)
 		}
-		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "Node-agent RBAC provisioning failed for this generation; existing agent access was revoked: "+err.Error())
+		revocation := "existing agent access was revoked"
+		if left := leftAlone(revoked); left != "" {
+			revocation += "; " + left
+		}
+		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "Node-agent RBAC provisioning failed for this generation; "+revocation+": "+err.Error())
 		return r.failProvisioning(ctx, log, before, &check, "RBACProvisioningFailed", err)
 	}
 
 	// Converge the NetworkPolicy before the DaemonSet so agent pods never start
 	// with their liveness listener open cluster-wide (#153).
 	if err := r.ensureAgentNetworkPolicy(ctx, &check); err != nil {
-		return r.failProvisioning(ctx, log, before, &check, "NetworkPolicyProvisioningFailed", err)
+		return fail("NetworkPolicyProvisioningFailed", err)
 	}
 
 	ds, err := r.ensureDaemonSet(ctx, &check, saName)
 	if err != nil {
-		return r.failProvisioning(ctx, log, before, &check, "DaemonSetProvisioningFailed", err)
+		return fail("DaemonSetProvisioningFailed", err)
 	}
 	check.Status.DesiredNodes = ds.Status.DesiredNumberScheduled
 	r.setAgentReady(&check, ds)
@@ -323,7 +350,10 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "The current agent fleet could not be read, so report permissions and coverage are unknown: "+err.Error())
 		return r.failProvisioning(ctx, log, before, &check, "RBACProvisioningFailed", err)
 	}
-	if err := ensureScopedReportRBAC(ctx, r.Client, r.Scheme, &check, agentLabels(&check), saName, reportNames); err != nil {
+	if err := ensureScopedReportRBAC(ctx, r.apiReader(), r.Client, r.Scheme, &check, agentLabels(&check), saName, reportNames); err != nil {
+		if isNameCollision(err) {
+			return r.failNameCollision(ctx, log, before, &check, err)
+		}
 		r.invalidateAgentConditions(&check, "RBACProvisioningFailed", "Per-node report permissions could not be provisioned for this generation: "+err.Error())
 		return r.failProvisioning(ctx, log, before, &check, "RBACProvisioningFailed", err)
 	}
@@ -365,7 +395,11 @@ func (r *NodeCertificateCheckReconciler) Reconcile(ctx context.Context, req ctrl
 	}
 
 	r.setReadyFromState(&check, ds, expected, reported, reports)
-	return r.finish(ctx, log, before, &check, interval)
+	result, err = r.finish(ctx, log, before, &check, interval)
+	if err == nil && undrained != nil {
+		return ctrl.Result{}, undrained
+	}
+	return result, err
 }
 
 func observeNodeCertificateReports(namespace, check string, reports []nodecert.NodeReport, expected map[string]struct{}) {
@@ -441,6 +475,33 @@ func (r *NodeCertificateCheckReconciler) revokeNodeCertAgent(ctx context.Context
 		errs = append(errs, fmt.Errorf("delete node-agent DaemonSet: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+// failNameCollision handles a name the node-agent needs being held by an
+// object this check does not control (#395). That object is not touched. What
+// the check itself controls is withdrawn: its DaemonSet is deleted and its
+// report access cleared. The condition names each object and what to do about
+// it.
+//
+// A collision is not returned as an error. Nothing tells the operator when the
+// other object goes, so the check is looked at again on a fixed, short period
+// instead of an error backoff that grows with every attempt.
+func (r *NodeCertificateCheckReconciler) failNameCollision(ctx context.Context, log logr.Logger, before *fathomv1.NodeCertificateCheckStatus, check *fathomv1.NodeCertificateCheck, cause error) (ctrl.Result, error) {
+	revokeErr := r.revokeNodeCertAgent(ctx, check)
+	if failed := withoutCollisions(revokeErr); failed != nil {
+		// The failure first: it is the one to act on, and a long message is cut at
+		// the end.
+		joined := errors.Join(fmt.Errorf("withdraw node-agent after a name collision: %w", failed), cause)
+		r.invalidateAgentConditions(check, "AgentRevocationFailed", "A name collision stopped provisioning and the check's own agent could not be fully withdrawn; its state and coverage are unknown: "+joined.Error())
+		return r.failProvisioning(ctx, log, before, check, "AgentRevocationFailed", joined)
+	}
+	collisions := collisionsIn(errors.Join(cause, revokeErr))
+	logNameCollision(log, before.Conditions, collisions)
+	r.invalidateAgentConditions(check, conditionReasonNameCollision, collisions.Error())
+	// failProvisioning records and persists the condition; the error it hands
+	// back is for backoff, which a collision does not use.
+	_, _ = r.failProvisioning(ctx, log, before, check, conditionReasonNameCollision, collisions)
+	return ctrl.Result{RequeueAfter: nodeAgentCollisionRecheck}, nil
 }
 
 func (r *NodeCertificateCheckReconciler) roleName() string {
@@ -628,26 +689,15 @@ func reportAuthenticityPolicySpec() admissionregistrationv1.ValidatingAdmissionP
 	}
 }
 
-// ensureAgentRBAC provisions the per-check ServiceAccount and drains any
-// owner-referenced legacy binding to the shared ClusterRole. The namespaced
-// report-access Role and RoleBinding grant the current permissions after pod
-// discovery. It returns the ServiceAccount name.
+// ensureAgentRBAC provisions the agent's ServiceAccount and report-access
+// names (see provisionNodeAgentRBAC) and returns the ServiceAccount name.
 func (r *NodeCertificateCheckReconciler) ensureAgentRBAC(ctx context.Context, check *fathomv1.NodeCertificateCheck) (string, error) {
 	name := agentResourceName(check)
-	labels := agentLabels(check)
-
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: check.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, sa, func() error {
-		sa.Labels = mergeLabels(sa.Labels, labels)
-		return controllerutil.SetControllerReference(check, sa, r.Scheme)
-	}); err != nil {
-		return "", err
+	err := provisionNodeAgentRBAC(ctx, r.apiReader(), r.Client, r.Scheme, check, name, agentLabels(check), r.roleName())
+	if _, fatal := splitUndrainedBinding(err); fatal != nil {
+		return "", fatal
 	}
-
-	if err := clearSharedAgentBindingAccess(ctx, r.apiReader(), r.Client, check, name, r.roleName()); err != nil {
-		return "", err
-	}
-	return name, nil
+	return name, err
 }
 
 // ensureAgentNetworkPolicy converges the per-check NetworkPolicy that isolates
@@ -673,8 +723,8 @@ func (r *NodeCertificateCheckReconciler) ensureAgentNetworkPolicy(ctx context.Co
 	apiServerPort := intstr.FromInt32(443)
 	apiServerEndpointPort := intstr.FromInt32(6443)
 
-	np := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: agentResourceName(check), Namespace: check.Namespace}}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+	key := client.ObjectKey{Namespace: check.Namespace, Name: agentResourceName(check)}
+	_, err := ensureOwned(ctx, r.apiReader(), r.Client, r.Scheme, check, key, func(np *networkingv1.NetworkPolicy, _ bool) error {
 		np.Labels = mergeLabels(np.Labels, agentLabels(check))
 		np.Spec = networkingv1.NetworkPolicySpec{
 			// Same selector as the DaemonSet: only agent pods are isolated,
@@ -699,7 +749,7 @@ func (r *NodeCertificateCheckReconciler) ensureAgentNetworkPolicy(ctx context.Co
 				},
 			}},
 		}
-		return controllerutil.SetControllerReference(check, np, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -711,10 +761,10 @@ func (r *NodeCertificateCheckReconciler) ensureDaemonSet(ctx context.Context, ch
 	desired := r.desiredDaemonSet(check, saName)
 	desiredHash := nodeAgentSpecHash(desired)
 
-	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: check.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, ds, func() error {
+	key := types.NamespacedName{Namespace: check.Namespace, Name: name}
+	ds, err := ensureOwned(ctx, r.apiReader(), r.Client, r.Scheme, check, key, func(ds *appsv1.DaemonSet, creating bool) error {
 		ds.Labels = mergeLabels(ds.Labels, desired.Labels)
-		if ds.CreationTimestamp.IsZero() {
+		if creating {
 			// Selector is immutable: set it only on create.
 			ds.Spec.Selector = desired.Spec.Selector
 		}
@@ -735,12 +785,13 @@ func (r *NodeCertificateCheckReconciler) ensureDaemonSet(ctx context.Context, ch
 				ds.Annotations[nodeAgentSpecHashAnnotation] = desiredHash
 			}
 		}
-		return controllerutil.SetControllerReference(check, ds, r.Scheme)
-	}); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	// Refresh to read DaemonSet Status (CreateOrUpdate leaves it stale on create).
-	if err := r.Get(ctx, types.NamespacedName{Namespace: check.Namespace, Name: name}, ds); err != nil {
+	// Refresh to read DaemonSet Status (a create leaves it stale).
+	if err := r.Get(ctx, key, ds); err != nil {
 		return nil, err
 	}
 	return ds, nil
@@ -816,7 +867,7 @@ func (r *NodeCertificateCheckReconciler) desiredDaemonSet(check *fathomv1.NodeCe
 		Name: "NODE_NAME",
 		// APIVersion is set explicitly to the value the API server
 		// defaults it to, so the desired template round-trips and
-		// CreateOrUpdate converges to a no-op (no churn).
+		// an unchanged DaemonSet is not written again (no churn).
 		ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{APIVersion: "v1", FieldPath: "spec.nodeName"}},
 	}}
 	// The on-demand run token rides on the pod template: the annotation is part
@@ -1010,7 +1061,7 @@ func (r *NodeCertificateCheckReconciler) rollup(ctx context.Context, log logr.Lo
 		check.Status.LastResult,
 		string(aggregate),
 	)
-	persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, report)
+	persistedReport, created, err := createOrReuseHealthReport(ctx, r.Client, r.Recorder, check, report)
 	if err != nil {
 		return err
 	}
@@ -1233,7 +1284,7 @@ func (r *NodeCertificateCheckReconciler) setCoverage(check *fathomv1.NodeCertifi
 				coverageGapSummary(expected, reported, ds.Status.DesiredNumberScheduled))
 		}
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, condition)
+	setCondition(&check.Status.Conditions, condition)
 }
 
 // coverageGapSummary describes the coverage gap, naming at most
@@ -1263,7 +1314,7 @@ func (r *NodeCertificateCheckReconciler) setAgentReady(check *fathomv1.NodeCerti
 		reason = "RolledOut"
 		message = "Node-agent DaemonSet is ready on all selected nodes."
 	}
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionAgentReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,
@@ -1318,7 +1369,7 @@ func (r *NodeCertificateCheckReconciler) failProvisioning(ctx context.Context, l
 // advertised as current. The last completed verdict and report remain frozen.
 func (r *NodeCertificateCheckReconciler) invalidateAgentConditions(check *fathomv1.NodeCertificateCheck, reason, message string) {
 	for _, conditionType := range []string{nodeCertConditionAgentReady, nodeCertConditionCoverage} {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+		setCondition(&check.Status.Conditions, metav1.Condition{
 			Type: conditionType, Status: metav1.ConditionFalse, ObservedGeneration: check.Generation,
 			Reason: reason, Message: message,
 		})
@@ -1356,7 +1407,7 @@ const reasonAuthenticityUnavailable = "EnforcementUnavailable"
 func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.NodeCertificateCheck, rejections []reportRejection, authenticityEnforced bool) {
 	forged := forgeryRejections(rejections)
 	if len(forged) == 0 {
-		apiMeta.SetStatusCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, authenticityEnforced))
+		setCondition(&check.Status.Conditions, reportsAuthenticCondition(nodeCertConditionAuthentic, check.Generation, authenticityEnforced))
 		return
 	}
 
@@ -1373,7 +1424,7 @@ func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.Nod
 	message := fmt.Sprintf("Rejected %d node report(s) that failed authenticity bindings: %s%s.",
 		len(forged), strings.Join(details, ", "), suffix)
 
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionAuthentic,
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: check.Generation,
@@ -1381,12 +1432,12 @@ func (r *NodeCertificateCheckReconciler) setReportsAuthentic(check *fathomv1.Nod
 		Message:            message,
 	})
 	if r.Recorder != nil {
-		r.Recorder.Eventf(check, nil, corev1.EventTypeWarning, eventReasonForgedReport, eventActionEvaluate, "%s", message)
+		recordWarning(r.Recorder, check, eventReasonForgedReport, eventActionEvaluate, "%s", message)
 	}
 }
 
 func (r *NodeCertificateCheckReconciler) setReady(check *fathomv1.NodeCertificateCheck, status metav1.ConditionStatus, reason, message string) {
-	apiMeta.SetStatusCondition(&check.Status.Conditions, metav1.Condition{
+	setCondition(&check.Status.Conditions, metav1.Condition{
 		Type:               nodeCertConditionReady,
 		Status:             status,
 		ObservedGeneration: check.Generation,

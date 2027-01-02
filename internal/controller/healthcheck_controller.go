@@ -15,7 +15,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -346,7 +345,7 @@ type HealthCheckReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthchecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthchecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthchecks/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks,verbs=get;list;watch
@@ -414,7 +413,7 @@ func (r *HealthCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}()
 	hc.Status.ObservedGeneration = hc.Generation
 
-	apiMeta.SetStatusCondition(&hc.Status.Conditions, metav1.Condition{
+	setCondition(&hc.Status.Conditions, metav1.Condition{
 		Type:               healthCheckConditionAccepted,
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: hc.Generation,
@@ -490,7 +489,7 @@ func (r *HealthCheckReconciler) mirrorTarget(ctx context.Context, hc *fathomv1.H
 
 	applyHealthCheckTargetSnapshot(hc, snapshot)
 
-	apiMeta.SetStatusCondition(&hc.Status.Conditions, metav1.Condition{
+	setCondition(&hc.Status.Conditions, metav1.Condition{
 		Type:               healthCheckConditionReady,
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: hc.Generation,
@@ -501,7 +500,7 @@ func (r *HealthCheckReconciler) mirrorTarget(ctx context.Context, hc *fathomv1.H
 }
 
 func setHealthCheckTargetFailure(hc *fathomv1.HealthCheck, reason, message string) {
-	apiMeta.SetStatusCondition(&hc.Status.Conditions, metav1.Condition{
+	setCondition(&hc.Status.Conditions, metav1.Condition{
 		Type:               healthCheckConditionReady,
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: hc.Generation,

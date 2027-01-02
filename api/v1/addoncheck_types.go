@@ -354,6 +354,7 @@ type AddonCheckStatus struct {
 	// recent run (from the addon workload's app.kubernetes.io/version label, else
 	// its container image tag). Empty when the adapter does not detect versions or
 	// the version was undetectable — the run then proceeds best-effort (SKA-527).
+	// At most 256 bytes; a longer one ends in "... (shortened)".
 	// +optional
 	DetectedVersion string `json:"detectedVersion,omitempty"`
 

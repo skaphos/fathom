@@ -20,6 +20,7 @@ for and the key entrypoints to start reading from. For the design rationale see
 | `internal/cli/` | The `fathomctl` command tree, client factory, kind table, and verdict normalisation. |
 | `internal/controller/` | The six reconcilers. |
 | `internal/adapter/` | Adapter registry and built-in adapters. |
+| `internal/capability/` | The list of capabilities, which the roles are generated from. |
 | `internal/probe/` | Probe-pod manifest builder and launcher. |
 | `pkg/adapter/` | The public, in-process adapter contract. |
 | `config/` | kustomize bases/overlays, RBAC, CRDs, OLM, samples. |
@@ -123,7 +124,9 @@ ownership and watch wiring. Each implements `Reconcile` and `SetupWithManager`.
 | `suite_test.go` | — | envtest bootstrap for the Ginkgo controller tests. |
 
 `+kubebuilder:rbac` markers on the reconcilers are the source of the operator's
-RBAC; regenerate with `task manifests` when they change.
+RBAC; regenerate with `task manifests` when they change. A marker with
+`roleName=manager-<capability>` goes to the role of that capability, and one
+without goes to the core role.
 
 ## `pkg/adapter/` — the adapter contract
 
@@ -146,10 +149,11 @@ The public, importable contract (see
 - `certmanager/`, `coredns/`, `nodelocaldns/`, `kubestatemetrics/`, and
   declarative definitions for `external-secrets`, `cilium`, `external-dns`,
   `metrics-server`, `envoy-gateway`, `istio`, `keda`, `vpa`, `descheduler`,
-  `kured`, `argocd`, `azure-workload-identity`, and `velero` — built-in adapters. Each
-  exposes or is wrapped by `New()` and implements the contract; families are
-  listed in [architecture.md](architecture.md#built-in-adapters). The CoreDNS
-  and node-local-dns (`dns_resolution`) and kube-state-metrics
+  `kured`, `argocd`, `azure-workload-identity`, `velero`, and
+  `prometheus-operator` — built-in adapters. Each exposes or is wrapped by
+  `New()` and implements the contract; families are listed in
+  [architecture.md](architecture.md#built-in-adapters). The CoreDNS and
+  node-local-dns (`dns_resolution`) and kube-state-metrics
   (`metrics_endpoint`) adapters are the ones that launch probe pods; each owns
   a `resolveProbeImage`.
 - `crdutil/` — shared helper for adapters that verify an add-on's CRDs are
@@ -193,7 +197,8 @@ kustomize is the source of truth for all deployable YAML.
 | Subdir | Contents |
 | --- | --- |
 | `config/crd/bases/` | Generated CRDs (`task manifests`). |
-| `config/rbac/` | Generated ClusterRole + bindings from `+kubebuilder:rbac` markers. |
+| `config/rbac/` | The core: `role.yaml` is generated from the `+kubebuilder:rbac` markers; the rest is written by hand. |
+| `config/rbac/capabilities/` | Generated: one directory of roles and bindings per capability, from the markers and the adapters' `RBACRules()`. |
 | `config/manager/` | Operator Deployment base. |
 | `config/default/` | Top-level kustomization composing the others. |
 | `config/components/` | Opt-in overlays (e.g. Prometheus ServiceMonitor). |

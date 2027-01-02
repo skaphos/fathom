@@ -6,7 +6,7 @@ SPDX-License-Identifier: MIT
 
 An `AddonCheck` validates one platform add-on. It picks a built-in **adapter**
 with `spec.addonType` and enables one or more **check families** under
-`spec.policy`. This guide is the working reference for the seventeen built-in
+`spec.policy`. This guide is the working reference for the eighteen built-in
 adapters, their families, and the threshold knobs you'll actually set.
 
 New to the model? Start with [Concepts](concepts.md) and
@@ -21,7 +21,7 @@ metadata:
   name: <name>
   namespace: <where you keep your checks, e.g. fathom-system>
 spec:
-  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity | velero>
+  addonType: <cert-manager | coredns | node-local-dns | external-secrets | cilium | external-dns | metrics-server | kube-state-metrics | envoy-gateway | istio | keda | vpa | descheduler | kured | argocd | azure-workload-identity | velero | prometheus-operator>
   interval: 5m          # periodic adapter run cadence; defaults to 5m
   timeout: 30s          # per-run bound; defaults to 30s
   historyLimit: 10      # HealthReports kept per check (min 1)
@@ -81,7 +81,8 @@ Semantics, evaluated per family per run:
   observe resources is never averaged away.
 - Only the family and overall rollups change: every per-resource check entry
   still appears in the `HealthReport` unchanged, so the broken resource stays
-  findable.
+  findable. Only a
+  [very large report](monitoring.md#reports-of-very-large-checks) leaves some out.
 
 Each ratio-evaluated family adds one synthetic entry to the report explaining
 its verdict (`details.rollup: "ratio"`, with `population`, `unhealthy`,
@@ -146,6 +147,7 @@ runs.
 | [`argocd`](#argocd) | `system_health`, `sync_health` | Argo CD control-plane workloads and CRDs, and every Application's sync/health state |
 | [`azure-workload-identity`](#azure-workload-identity) | `system_health`, `webhook_wiring`, `projection_sanity` | Azure Workload Identity webhook Deployment, its mutating-admission wiring, and whether opted-in pods actually carry the injected federated-token projection |
 | [`velero`](#velero) | `system_health`, `storage_health`, `backup_health` | Velero server and CRDs, backup storage availability, and whether every Schedule keeps producing usable backups |
+| [`prometheus-operator`](#prometheus-operator) | `system_health`, `crd_health`, `instance_health` | The Prometheus Operator, its optional admission webhook, its CRDs, and the state of every Prometheus, Alertmanager, PrometheusAgent, and ThanosRuler |
 
 ### cert-manager
 
@@ -176,9 +178,24 @@ spec:
 
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
-| `system_health` | Core cert-manager Deployments and their pods, required cert-manager CRDs, and (optionally) the webhook Service plus the admission webhook configuration. | `controllerName`, `webhookName`, `cainjectorName`, `webhookServiceName`, `webhookConfigName`, `restartWarnCount`, `webhookProbe` (`"true"` to also probe the webhook) |
+| `system_health` | Core cert-manager Deployments and their pods, required cert-manager CRDs, and (optionally) the webhook Service plus the admission webhook configuration. | `controllerName`, `webhookName`, `cainjectorName`, `webhookServiceName`, `webhookConfigName`, `restartWarnCount`, `webhookProbe` (`"true"` to also probe the webhook; see below) |
 | `issuer_health` | `Issuer` and `ClusterIssuer` readiness. | `kinds` (comma-separated, e.g. `"Issuer,ClusterIssuer"`) |
 | `certificate_health` | `Certificate` readiness, renewal timing, expiry, issuer references, and secret linkage. | `warnDays` (Warn window), `failDays` (Fail window) |
+
+`webhookProbe: "true"` also creates an `Issuer` and a `Certificate` with a
+server-side dry run, which exercises cert-manager's admission webhook without
+storing anything. A failed dry run is one of two results:
+
+| Result | Meaning | Causes |
+| --- | --- | --- |
+| `Fail` | cert-manager is unhealthy. | The API server cannot call cert-manager's webhook (no endpoints, refused connection, TLS error, timeout), the webhook rejects the valid probe object, or the cert-manager CRDs or install namespace are missing. A webhook that hangs counts only if its own timeout (30 seconds by default) expires before `spec.timeout`. |
+| `Error` | The probe could not run, so it says nothing about cert-manager. | RBAC or quota refuses the create, another admission webhook or policy rejects the probe object, the API server is throttling or failing, or `spec.timeout` expires first, as it does on a hanging webhook unless it is set above 30 seconds. |
+
+When a webhook or admission policy refuses the probe object, the summary says so
+but leaves out its message.
+
+Some of these were `Error` in 0.7.0; see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
 
 ### CoreDNS
 
@@ -444,8 +461,10 @@ spec:
         - istio-system
       thresholds:
         restartWarnCount: "3"
-        # A revisioned control plane renames the Deployment (istiod-<rev>):
+        # A revisioned control plane renames all three; override them together:
         # deploymentName: "istiod-1-30"
+        # injectorWebhookName: "istio-sidecar-injector-1-30"
+        # validatorWebhookName: "istio-validator-1-30-istio-system"
     ztunnel_health:
       enabled: true
       namespaces:
@@ -460,7 +479,7 @@ spec:
 
 | Family | Checks | Key thresholds |
 | --- | --- | --- |
-| `system_health` | The `istiod` Deployment and its pods, plus istiod's admission wiring: the `istio-sidecar-injector` `MutatingWebhookConfiguration` and the `istio-validator-istio-system` `ValidatingWebhookConfiguration` must exist, carry a populated `caBundle`, and point at the `istiod` Service in the family's namespace. | `deploymentName`, `injectorWebhookName`, `validatorWebhookName`, `restartWarnCount` |
+| `system_health` | The `istiod` Deployment and its pods, plus istiod's admission wiring: the `istio-sidecar-injector` `MutatingWebhookConfiguration` and the `istio-validator-istio-system` `ValidatingWebhookConfiguration` must exist, carry a populated `caBundle`, and point at the `istiod` Service in the family's namespace. | `deploymentName`, `injectorWebhookName`, `validatorWebhookName`, `webhookServiceName`, `restartWarnCount` |
 | `ztunnel_health` | The `ztunnel` DaemonSet (ambient L4 node proxy) and its pods. **Optional**: a sidecar-mode mesh reports `Skipped` with the absent marker. | `daemonSetName`, `restartWarnCount` |
 | `istio_cni_health` | The `istio-cni-node` DaemonSet and its pods. **Optional**: required for ambient, opt-in for sidecar mode. | `daemonSetName`, `restartWarnCount` |
 | `crd_health` | The core `networking.istio.io` (`v1`/`v1beta1`/`v1alpha3`) and `security.istio.io` (`v1`/`v1beta1`) CRDs are established. | — |
@@ -473,10 +492,17 @@ revisioned or relocated control plane is reachable entirely through policy —
 `namespaces` redirects the workload and the expected backing service, and
 `deploymentName` / `injectorWebhookName` / `validatorWebhookName` override
 the renamed objects (`istiod-<rev>`, `istio-sidecar-injector-<rev>`,
-`istio-validator-<rev>-<ns>`). Version detection follows the same overrides:
-it resolves through the `system_health` workload check rather than a fixed
-address, so a revisioned or relocated control plane still reports its
-detected version. Not covered (yet):
+`istio-validator-<rev>-<ns>`). Override all three together: with only
+`deploymentName` set, the check still reads the default revision's webhooks.
+Istio gives the Service the same name as the Deployment, so a webhook whose name
+you override is expected to point at `deploymentName`. Set `webhookServiceName`
+if your install names the Service differently; it applies to both webhooks.
+Version detection follows the same overrides: it resolves through the
+`system_health` workload check rather than a fixed address, so a revisioned or
+relocated control plane still reports its detected version. Some results differ
+from 0.7.0; see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
+Not covered (yet):
 `mesh_status` — proxy-sync / config-distribution anomalies are observable
 only through istiod's XDS and metrics endpoints, not the Kubernetes API,
 and `PeerAuthentication` carries no status conditions to score.
@@ -511,6 +537,10 @@ spec:
 | `system_health` | The `keda-operator`, `keda-operator-metrics-apiserver`, and `keda-admission-webhooks` Deployments and their pods, plus the `keda-admission` ValidatingWebhookConfiguration is present and its `caBundle` is populated. | `restartWarnCount`, `webhookConfigurationName` |
 | `crd_health` | The `ScaledObject`, `ScaledJob`, `TriggerAuthentication`, and `ClusterTriggerAuthentication` CRDs are Established and serve a supported version. | — |
 | `scaling_health` | Every `ScaledObject` (cluster-wide) reports `Ready=True`; a `Ready=False` object is a `Fail` (it is not autoscaling its workload), and a `Paused=True` object is surfaced as a `Warn`. | — |
+
+An `Unknown` `Paused` condition passes: KEDA up to 2.17 reports it on objects
+that were never paused. For what changed since 0.7.0, see
+[RELEASE.md → Add-on result changes in 1.0.0](../../RELEASE.md#add-on-result-changes-in-100).
 
 KEDA is **Optional**: on a cluster that does not run KEDA every target is
 `Skipped` with the `absent` detail rather than a `Fail`, and an empty cluster
@@ -797,11 +827,138 @@ then reads only the backups of the schedules it picks.
   can hide another's failures.
 - **Report size:** a run writes one result per CRD (13), per storage location, and
   per schedule, and one for the Deployment and each of its pods. Backups are read
-  but never listed. A schedule's result takes about 330 to 530 bytes, and nothing
-  caps their number, so about 2,000 failing schedules fill 1 MiB. Well before that,
-  split the check with `labelSelector`.
+  but never listed. A schedule's result takes about 330 to 530 bytes, so beyond
+  about 1,000 failing schedules the report
+  [no longer holds every result](monitoring.md#reports-of-very-large-checks). Split
+  the check with `labelSelector` to see them all.
 - **Scope:** the check is read-only and has no access to Secrets. It does not check
   that the node-agent DaemonSet is fully ready, or look at `Restore` results.
+
+### prometheus-operator
+
+```yaml
+spec:
+  addonType: prometheus-operator
+  policy:
+    system_health:
+      enabled: true
+      namespaces:
+        - monitoring
+      thresholds:
+        # Names for a kube-prometheus-stack release called "kube-prometheus-stack".
+        deploymentName: "kube-prometheus-stack-operator"
+        webhookConfigurationName: "kube-prometheus-stack-admission"
+        restartWarnCount: "3"
+    crd_health:
+      enabled: true
+    instance_health:
+      enabled: true
+```
+
+| Family | Checks | Key thresholds |
+| --- | --- | --- |
+| `system_health` | The operator Deployment (`prometheus-operator` in `monitoring` by default) and its pods. When present: the standalone webhook Deployment and its pods, and a populated `caBundle` in the validating and mutating webhook configurations. | `deploymentName`, `webhookDeploymentName`, `webhookConfigurationName`, `restartWarnCount` |
+| `crd_health` | The `monitoring.coreos.com` CRDs are Established. A missing one is `Skipped`, and one that does not serve the version the operator uses is a `Warn`; either is a `Fail` when an installed kind needs it (see below). | — |
+| `instance_health` | Every `Prometheus`, `Alertmanager`, `PrometheusAgent`, and `ThanosRuler` (all namespaces unless `namespaces` narrows the scan) reports `Reconciled=True` and `Available=True`. | — |
+
+**Set the names for your install.** The default Deployment name fits the upstream
+bundle and kube-prometheus; the bundle installs into `default`, so set
+`namespaces` for it. kube-prometheus-stack builds its names from the Helm
+release. A release called `prometheus`, for example, gets
+`prometheus-kube-prometheus-operator` and `prometheus-kube-prometheus-admission`.
+A wrong `deploymentName` is a `Fail`.
+
+**The webhook is optional**, so a wrong webhook name is only `Skipped`: Fathom
+cannot tell it from a webhook that is not installed. Check the report after you
+set one.
+
+- `webhookConfigurationName` (default `kube-prometheus-stack-admission`) is used
+  for both the validating and the mutating configuration, which
+  kube-prometheus-stack names alike. The upstream examples use three names:
+  `prometheus-operator-rulesvalidation`, `prometheus-operator-rulesmutation`, and
+  `prometheus-operator-alertmanager-config-validation`. One check covers one of
+  them; add another `AddonCheck` with only `system_health` enabled for each of
+  the others.
+- `webhookDeploymentName` (default `prometheus-operator-admission-webhook`, the
+  upstream name) is for a webhook that runs apart from the operator. With
+  `admissionWebhooks.deployment.enabled`, kube-prometheus-stack names it after
+  the operator Deployment plus `-webhook`.
+
+**CRDs follow the operator.** It starts one controller for each workload kind that
+is installed, so an install with only Alertmanager, or only agents, is not a
+`Fail`. A controller that starts also needs the kinds it reads, and the operator
+cannot run without them:
+
+| Installed CRD | A `Fail` when missing or not serving the needed version |
+| --- | --- |
+| `Prometheus` | `ServiceMonitor`, `PodMonitor`, `Probe`, `PrometheusRule` (`v1`) |
+| `PrometheusAgent` | `ServiceMonitor`, `PodMonitor`, `Probe` (`v1`) |
+| `Alertmanager` | `AlertmanagerConfig` (`v1alpha1`) |
+| `ThanosRuler` | `PrometheusRule` (`v1`) |
+
+Any other missing CRD is `Skipped`, including a workload kind you use but lost,
+because Fathom cannot tell that from a kind you never installed. Look for the
+`Skipped` CRD entry in the report, or for a rise in `status.absent`. The count is
+rarely zero: a normal kube-prometheus-stack install already has 1, for the
+standalone webhook Deployment it does not use.
+
+How `instance_health` scores a condition:
+
+| Condition | Result |
+| --- | --- |
+| `True` for the current generation | `Pass` |
+| `True`, but for an older generation (`details.staleness: StaleObservedGeneration`) | `Warn`: the operator has not evaluated the latest spec |
+| `Reconciled=False` | `Fail`: the last reconciliation returned an error |
+| `Available=False` | `Fail`: in at least one shard no pod is ready, or its StatefulSet is missing or being deleted |
+| `Available=Degraded` | `Warn`: some pods are not ready, as in any rolling update or node drain of a replicated instance |
+| Either is `Unknown` | `Warn`: normal after an operator restart, until the first sync |
+| The condition is missing | `Warn`: the operator has not processed the object, does not watch its namespace, or is too old to report it (before 0.65 for some kinds) |
+
+The observed status is in the report entry's `details.status`. A kind with no
+objects, or whose API is not installed, is `Skipped`.
+
+**Single-replica instances report `Fail` while their pod is replaced**, until the
+new pod is ready, because nothing is serving in that time.
+
+To tolerate a few broken instances in a large fleet, set
+[`failRatio`](#ratio-rollups-tolerating-isolated-failures) on `instance_health`.
+Each instance counts twice, once per condition, so one unavailable instance out
+of ten is 1 of 20 checks, or 5%.
+
+Limits to know about:
+
+- **Report size:** each instance adds two results, about 700 bytes together, so
+  beyond about 700 instances the report
+  [no longer holds every result](monitoring.md#reports-of-very-large-checks). The
+  worst are kept, and the verdict and `failRatio` still cover all of them. To see
+  every result, split the scan across several `AddonCheck`s with `namespaces` on
+  `instance_health`.
+- **Paused resources are not flagged.** The operator reports `Reconciled=True`
+  for a resource with `spec.paused: true` but does not apply its spec changes.
+  `Available` still reflects the running pods.
+- **`PrometheusAgent` in DaemonSet mode** (an upstream feature gate) reports
+  `Available=False` in operator v0.96.0, because the operator only looks for
+  StatefulSets. Put a label of your choice on those agents and exclude it:
+
+  ```yaml
+  instance_health:
+    enabled: true
+    labelSelector:
+      matchExpressions:
+        - key: example.com/daemonset-agent
+          operator: DoesNotExist
+  ```
+
+  The selector filters all four kinds, not only agents.
+- **No detected version.** kube-prometheus-stack labels the Deployment with the
+  chart version, so Fathom leaves `status.detectedVersion` empty rather than
+  report the wrong number.
+
+This adapter reads only the Kubernetes API. It does not query Prometheus, and it
+cannot read the Secrets these resources refer to. It is separate from the
+[`kube-state-metrics`](#kube-state-metrics) adapter and from the chart's
+`ServiceMonitor` and `PrometheusRule` options, which expose
+[Fathom's own metrics](monitoring.md).
 
 ## Probe image
 

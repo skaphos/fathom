@@ -12,7 +12,7 @@ No CRD change and nothing stored. The selection is manager configuration.
 |---|---|
 | `ID` | `dns-check`, `active-probes`, `node-certificate-check`, `node-health-check`, `addon-<adapter>`. Every other name is derived from it ([rule and table](contracts/configuration.md#names)). Renaming one is a breaking configuration change |
 | `Kind` or `Adapter` | the check kind or adapter it runs, if any. A test ties adapters to `BuiltInAdapters()` |
-| `DefaultOn` | true for all 20. A later capability may ship as false. Generated into the chart's data, and decides what `config/default` contains |
+| `DefaultOn` | true for all 22. A later capability may ship as false. Generated into the chart's data, and decides what `config/default` contains |
 
 **Selection**: `Unlisted` (`default` unless set, or `disabled`) and a state per capability
 (`enabled`, `disabled`, unset). A listed state wins. Otherwise `Unlisted: disabled` means off,
@@ -35,8 +35,8 @@ return the check is due at once.
 
 | File | Content |
 |---|---|
-| `config/rbac/role.yaml` | the core: `manager-role` and the ServiceAccount Role. Same path as today, less content |
-| `config/rbac/capabilities/<id>/` | one capability's roles, bindings and reader account; replaces the rest of `role.yaml` and `config/rbac/addons/`. Its `kustomization.yaml` lists those on by default, for `config/default` |
+| `config/rbac/role.yaml` | the core: `manager-role`. Same path as today, less content |
+| `config/rbac/capabilities/<id>/` | one capability's roles, bindings and reader account; replaces the rest of `role.yaml` and `config/rbac/addons/`. Its `kustomization.yaml` lists those on by default. `config/rbac` includes it, so an overlay on that directory alone stays complete |
 | `config/components/capabilities/<id>/` | that directory plus its environment variable. None for `active-probes`; four adapters have a second, `<id>-active` |
 | chart `files/capability-rbac.yaml` | rules and default by capability; replaces `manager-rules.yaml` and `addon-rbac.yaml` |
 | `docs/reference/capabilities.md` | the reference table |

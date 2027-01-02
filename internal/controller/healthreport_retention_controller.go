@@ -379,7 +379,7 @@ func (r *HealthReportRetentionReconciler) Reconcile(ctx context.Context, req ctr
 			// An Event may reference an object that no longer exists (Pod events
 			// do); regarding the last pruned report keeps it in the namespace,
 			// which a cluster-scoped subject could not (research R11).
-			r.Recorder.Eventf(p.last, nil, corev1.EventTypeNormal, eventReasonReportsPruned, eventActionRetain,
+			recordEvent(r.Recorder, p.last, corev1.EventTypeNormal, eventReasonReportsPruned, eventActionRetain,
 				"pruned %d HealthReports (window: %d, cap: %d)", total, countOf(p.pruned, pruneReasonWindow), countOf(p.pruned, pruneReasonCap))
 		}
 	}

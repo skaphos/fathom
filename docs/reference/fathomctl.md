@@ -115,17 +115,22 @@ fathomctl reports <kind>/<name> [--limit N] [--since <duration>] [--report <name
 Lists a check's HealthReport history newest-first with `NAME`, `OBSERVED`
 (age), `RESULT`, a derived `SUMMARY`, and `CHANGE`: `first`, `unchanged`,
 `<old>→<new>` when the verdict changed, or `<n> check(s) changed` when the
-verdict held but per-check results moved. The change column is computed over
-the full history, so the oldest row shown still compares to the report before
-it.
+verdict held but per-check results moved. If a report
+[does not hold every result](../guides/monitoring.md#reports-of-very-large-checks),
+it is `at least <n> check(s) changed`, or `unknown, results omitted` when the stored
+results show no difference. `unknown, results shortened` means the same where all
+results are stored, but a text that identifies one was too long to keep. The change
+column is computed over the full history, so the oldest row shown still compares to
+the report before it.
 
 Reports are written when a verdict changes, not on every interval; a gap is
 not a missed run. `--limit` defaults to 10; `--since` keeps reports observed
 within that window. `--report <name>` prints one report in full: source,
-result, observation time, adapter, and every check with its target and
-summary. The named report must belong to the addressed check; a report of
-another check in the same namespace is refused rather than printed under the
-wrong banner.
+result, observation time, adapter, and every stored check with its target and
+summary. An `Incomplete` line says how many results are missing, by outcome, or how
+many had their text shortened. The named report must belong to the addressed check;
+a report of another check in the same namespace is refused rather than printed under
+the wrong banner.
 
 Only executable checks write reports. `reports healthcheck/<name>` follows
 `spec.checkRef` to the source and says so on stderr; `reports
@@ -209,6 +214,15 @@ per node before the token can complete; see
 [Forcing a scan](../guides/node-certificate-checks.md#forcing-a-scan) and
 give `--wait` an explicit `--timeout` if the conservative default does not
 cover the cluster's rollout conditions.
+
+An `AddonCheck` backed by a runtime `AddonDefinition` runs from a queue: one
+check per definition at a time, and up to four definitions at once. The operator
+gives each check at most 30 seconds, including reading it and publishing the
+result, whatever its `spec.timeout` says. The default timeout therefore allows
+30 seconds for every selected check in the definition with the most of them,
+and more when you select over four definitions. It covers queueing behind the
+other checks you selected. It does not cover other work already in the
+operator's queue, or retries; use `--timeout` if you need more.
 
 ### Output
 
@@ -701,7 +715,7 @@ SelfSubjectAccessReview for every permission below and refuses with
 
 | Verb | Checked permissions |
 | --- | --- |
-| `install`, `upgrade` | `create`, `update`, `get` on `customresourcedefinitions`; `create` on `clusterroles` and `clusterrolebindings`; in the release namespace, `create` on `roles`, `rolebindings`, `serviceaccounts`, `configmaps` and `services`, `create` and `update` on `deployments` and `secrets`, `get` and `list` on `secrets`, and `patch` on every chart object kind (server-side apply); with `--create-namespace`, `create` on `namespaces`. `upgrade --dry-run` checks none of these. |
+| `install`, `upgrade` | `create`, `update`, `get` on `customresourcedefinitions`; `create` on `clusterroles` and `clusterrolebindings`; in the release namespace, `create` on `roles`, `rolebindings`, `serviceaccounts`, `configmaps` and `services`, `create` and `update` on `deployments` and `secrets`, `get` and `list` on `secrets`, and `patch` on every chart object kind (server-side apply); with `--create-namespace`, `create` on `namespaces`. `upgrade` also checks `get` and `delete` on each object that the last deployed revision has and the new chart does not, and with `--rollback-on-failure` on each object the upgrade adds; the refusal names them. `upgrade --dry-run` checks none of these. |
 | `uninstall` | in the release namespace, `delete` on `deployments`, `secrets`, `services` and `leases`; cluster-wide, `delete` on `clusterroles`, `clusterrolebindings`, `daemonsets`, `pods`, `serviceaccounts`, `configmaps`, `roles`, `rolebindings`, `networkpolicies`, `validatingadmissionpolicies` and `validatingadmissionpolicybindings`; with `--purge-crds`, `delete` on `customresourcedefinitions` and every Fathom kind; with `--delete-namespace`, `delete` on the namespace. A rerun after the release is already gone checks only the cluster-wide and `--purge-crds` permissions, since no release namespace remains |
 
 `install` and `upgrade`, including `--dry-run`, also read the API server's
@@ -709,10 +723,8 @@ version (`get` on the non-resource URL `/version`) and stop with an error if
 they cannot. Kubernetes grants that to everyone by default, through the
 `system:public-info-viewer` ClusterRole.
 
-The list covers every kind each verb writes or deletes. It does not check
-Kubernetes' RBAC escalation rules: creating the chart's ClusterRoles also
-requires holding the permissions they grant (or `escalate`/`bind`), which a
-cluster-admin-level identity has.
+The list covers every kind each verb writes or deletes. The check cannot predict a
+refusal under Kubernetes' rule that a caller may only grant permissions it holds.
 
 `status` is read-only and needs exactly:
 

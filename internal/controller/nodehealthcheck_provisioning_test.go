@@ -580,7 +580,7 @@ func TestNodeHealthAuthenticityFailureRevokesExistingAgent(t *testing.T) {
 
 func TestNodeHealthAgentRBACValidatesExistingRoleBinding(t *testing.T) {
 	t.Parallel()
-	t.Run("rejects an unrelated binding without mutation", func(t *testing.T) {
+	t.Run("leaves an unrelated binding alone and stops at the DaemonSet it does not control", func(t *testing.T) {
 		t.Parallel()
 		scheme := newProvisioningScheme(t)
 		check := &fathomv1.NodeHealthCheck{
@@ -596,9 +596,17 @@ func TestNodeHealthAgentRBACValidatesExistingRoleBinding(t *testing.T) {
 		foreignDaemonSet := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: check.Namespace}}
 		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(check, binding, foreignDaemonSet).WithStatusSubresource(&fathomv1.NodeHealthCheck{}).Build()
 		r := &NodeHealthCheckReconciler{Client: cl, APIReader: cl, Scheme: scheme, NodeAgentImage: "img:test"}
-		_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(check)})
-		if err == nil || !strings.Contains(err.Error(), "not controlled") {
-			t.Fatalf("Reconcile error = %v, want ownership conflict", err)
+		result, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(check)})
+		if err != nil || result.RequeueAfter != nodeAgentCollisionRecheck {
+			t.Fatalf("Reconcile = %+v, %v; want a requeue after %s for the DaemonSet collision", result, err, nodeAgentCollisionRecheck)
+		}
+		persisted := &fathomv1.NodeHealthCheck{}
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(check), persisted); err != nil {
+			t.Fatal(err)
+		}
+		ready := apiMeta.FindStatusCondition(persisted.Status.Conditions, nodeHealthConditionReady)
+		if ready == nil || ready.Reason != conditionReasonNameCollision || !strings.Contains(ready.Message, "DaemonSet default/"+name) || strings.Contains(ready.Message, "RoleBinding") {
+			t.Fatalf("Ready = %+v, want NameCollision naming only the DaemonSet", ready)
 		}
 		got := &rbacv1.RoleBinding{}
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(binding), got); err != nil {
@@ -608,7 +616,7 @@ func TestNodeHealthAgentRBACValidatesExistingRoleBinding(t *testing.T) {
 			t.Fatalf("conflicting RoleBinding was adopted or mutated: %+v", got)
 		}
 		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(foreignDaemonSet), &appsv1.DaemonSet{}); err != nil {
-			t.Fatalf("foreign same-name DaemonSet was deleted after RoleBinding ownership conflict: %v", err)
+			t.Fatalf("same-name DaemonSet the check does not control was deleted: %v", err)
 		}
 	})
 

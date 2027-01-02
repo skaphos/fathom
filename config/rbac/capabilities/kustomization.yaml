@@ -1,0 +1,29 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- active-probes
+- addon-argocd
+- addon-azure-workload-identity
+- addon-cert-manager
+- addon-cilium
+- addon-coredns
+- addon-descheduler
+- addon-envoy-gateway
+- addon-external-dns
+- addon-external-secrets
+- addon-istio
+- addon-keda
+- addon-kube-state-metrics
+- addon-kured
+- addon-metrics-server
+- addon-node-local-dns
+- addon-prometheus-operator
+- addon-velero
+- addon-vpa
+- dns-check
+- node-certificate-check
+- node-health-check
+configurations:
+- kustomizeconfig.yaml

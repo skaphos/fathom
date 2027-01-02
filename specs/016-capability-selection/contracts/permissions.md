@@ -19,15 +19,14 @@ Verbs: `c` create, `d` delete, `g` get, `l` list, `p` patch, `u` update, `w` wat
 
 | Resource | Verbs | Used by |
 |---|---|---|
-| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `g p u` | their controllers. Also needed while a kind is off: `HealthCheck` and retention read and watch all four check kinds, and the reporter writes their `/status`. Only `update` on `/status` is known to be used; T064 decides the other two |
-| `addondefinitions`, `addondefinitionbindings` | `g l w`; `/status` `g p u` | runtime addon loading |
+| `addonchecks`, `dnschecks`, `nodecertificatechecks`, `nodehealthchecks`, `healthchecks`, `clusterhealths` | `g l w`; `/status` `u` | their controllers. Also needed while a kind is off: `HealthCheck` and retention read and watch all four check kinds, and the reporter writes their `/status`. T064 removed `get` and `patch` on `/status`: nothing requests them |
+| `addondefinitions`, `addondefinitionbindings` | `g l w`; `/status` `u` | runtime addon loading |
 | `healthreports` | `c d g l p w` | checks, history, retention |
 | `namespaces` | `g` | retention |
 | `events` (`events.k8s.io`) | `c p` | every controller that records events; each declares it itself |
-| `events` (core group), all namespaces | `c p` | no request seen; T064 decides |
-| `serviceaccounts`, operator namespace | `g l w` | finding reader accounts; runtime addon loading. Declared cluster-wide until PR 2 |
+| `serviceaccounts` | `g l w` | finding reader accounts; runtime addon loading. All namespaces, because the cache reads them everywhere. T035 limits the cache when no node check is on, and then a Role in the operator namespace is enough |
 | `leases`, operator namespace | `c g u` | leader election |
-| `events`, operator namespace | `c p` | leader election |
+| `events`, operator namespace | `c p` | leader election. T064 removed the cluster-wide grant: nothing requests it |
 | `tokenreviews`, `subjectaccessreviews` | `c` | metrics endpoint |
 
 ## Operator, per capability
@@ -80,8 +79,8 @@ active probes are off; only the dry run stops.
 
 Splitting a rule moves only the verbs above. All other verbs stay on the passive side, so
 the split changes no account's total. CoreDNS has one rule for pods and Services today: its
-pod `get` moves, and its pod `list` and Service reads stay passive. #440 trims verbs that no
-adapter uses; this table assumes it has landed.
+pod `get` moves, and its pod `list` and Service reads stay passive. #440 trimmed the verbs that
+no adapter uses before the split.
 
 ## Who can run pods
 
@@ -131,7 +130,7 @@ is the whole name of the policy and its binding, and the Lease is named by `lead
   | `addon-<name>-active`, `manager-active-probes-<name>` | **both** `active-probes` and that adapter are on |
   | leader-election Role | `leaderElect` is on |
   | metrics review role | secure metrics are served |
-  | `manager-role`, the core's ServiceAccount Role | always. This includes the runtime loading grants, whatever its switch and the adapters are set to |
+  | `manager-role` | always. This includes the runtime loading grants, whatever its switch and the adapters are set to |
 - One impersonation Role per adapter, `addon-impersonator-<name>`, always with exactly
   one `resourceNames` entry.
 - For `active-probes`, each of the four adapters gets a ClusterRole

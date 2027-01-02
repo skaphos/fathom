@@ -229,6 +229,7 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 	tracer := otel.Tracer(controller.TracerScope)
 	addonCheck := &controller.AddonCheckReconciler{
 		Client:       mgr.GetClient(),
+		APIReader:    mgr.GetAPIReader(),
 		Scheme:       mgr.GetScheme(),
 		Adapters:     adapterRegistry,
 		ProbeImage:   opts.ProbeImage,
@@ -364,7 +365,7 @@ func adapterName(a adapter.Adapter) string {
 // its read-only guard (internal/adapter/rbacgen), so a newly added adapter cannot
 // ship without a generated per-addon role (SKA-58).
 func BuiltInAdapters() []adapter.Adapter {
-	return []adapter.Adapter{certmanager.New(), coredns.New(), kubestatemetrics.New(), nodelocaldns.New(), declarative.NewExternalSecretsEngine(), declarative.NewCiliumEngine(), declarative.NewExternalDNSEngine(), declarative.NewMetricsServerEngine(), declarative.NewEnvoyGatewayEngine(), declarative.NewIstioEngine(), declarative.NewKedaEngine(), declarative.NewVpaEngine(), declarative.NewDeschedulerEngine(), declarative.NewKuredEngine(), declarative.NewArgoCDEngine(), declarative.NewAzureWorkloadIdentityEngine(), declarative.NewVeleroEngine()}
+	return []adapter.Adapter{certmanager.New(), coredns.New(), kubestatemetrics.New(), nodelocaldns.New(), declarative.NewExternalSecretsEngine(), declarative.NewCiliumEngine(), declarative.NewExternalDNSEngine(), declarative.NewMetricsServerEngine(), declarative.NewEnvoyGatewayEngine(), declarative.NewIstioEngine(), declarative.NewKedaEngine(), declarative.NewVpaEngine(), declarative.NewDeschedulerEngine(), declarative.NewKuredEngine(), declarative.NewArgoCDEngine(), declarative.NewAzureWorkloadIdentityEngine(), declarative.NewVeleroEngine(), declarative.NewPrometheusOperatorEngine()}
 }
 
 // managerFactory builds a manager from a rest.Config and ctrl.Options. It is a

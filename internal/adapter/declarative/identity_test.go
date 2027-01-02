@@ -32,7 +32,7 @@ func (unavailableClient) List(context.Context, client.ObjectList, ...client.List
 }
 
 // fathomctl tells results on one target apart by a detail naming what was
-// checked (checkKeyDetails in internal/cli/reports.go). If some outcomes left it
+// checked (healthreport.IdentityDetails). If some outcomes left it
 // out, one changed result would be counted as two. So each evaluator that sets
 // such a detail is walked through its outcomes here, and every result must carry
 // it with the same value.
@@ -47,8 +47,18 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 	namedOptional.Absence = Optional
 	namedBadVersion := named
 	namedBadVersion.APIVersion = "a/b/c"
+	unknownPasses := widgetCheck()
+	unknownPasses.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomePass}
 	listBadVersion := widgetCheck()
 	listBadVersion.APIVersion = "a/b/c"
+	graded := widgetCheck()
+	graded.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomeWarn}
+	graded.WarnOnStaleGeneration = true
+	stale := widget("default", "w", "", "")
+	stale.SetGeneration(2)
+	stale.Object["status"] = map[string]any{"conditions": []any{
+		map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(1)},
+	}}
 
 	fieldBadVersion := gaugeCheck()
 	fieldBadVersion.APIVersion = "a/b/c"
@@ -82,6 +92,7 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 	}
 	unavailable := func(c client.Client) client.Client { return unavailableClient{c} }
 	notServed := func(c client.Client) client.Client { return noMatchListClient{c} }
+	removed := func(c client.Client) client.Client { return removedAPIClient{c} }
 
 	for _, evaluator := range []struct {
 		name, detail, value string
@@ -99,8 +110,12 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 		{"ConditionCheck list", "conditionType", "Ready", []scenario{
 			{name: "pass", check: widgetCheck(), objs: []clientObject{widget("default", "w", "Ready", "True")}, want: adapter.OutcomePass},
 			{name: "mismatch", check: widgetCheck(), objs: []clientObject{widget("default", "w", "Ready", "False")}, want: adapter.OutcomeFail},
+			{name: "status with its own outcome", check: graded, objs: []clientObject{widget("default", "w", "Ready", "Unknown")}, want: adapter.OutcomeWarn},
+			{name: "stale generation", check: graded, objs: []clientObject{stale}, want: adapter.OutcomeWarn},
 			{name: "no objects", check: widgetCheck(), want: adapter.OutcomeSkipped},
+			{name: "status outcome", check: unknownPasses, objs: []clientObject{widget("default", "w", "Ready", "Unknown")}, want: adapter.OutcomePass},
 			{name: "API not served", check: widgetCheck(), wrap: notServed, want: adapter.OutcomeFail},
+			{name: "API removed", check: widgetCheck(), wrap: removed, want: adapter.OutcomeFail},
 			{name: "list error", check: widgetCheck(), wrap: unavailable, want: adapter.OutcomeError},
 			{name: "invalid selector", check: widgetCheck(), policy: badSelector, want: adapter.OutcomeError},
 			{name: "invalid apiVersion", check: listBadVersion, want: adapter.OutcomeError},
@@ -111,6 +126,7 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 			{name: "unset", check: gaugeCheck(), objs: []clientObject{gauge("default", "g", "")}, want: adapter.OutcomeWarn},
 			{name: "no objects", check: gaugeCheck(), want: adapter.OutcomeSkipped},
 			{name: "API not served", check: gaugeCheck(), wrap: notServed, want: adapter.OutcomeFail},
+			{name: "API removed", check: gaugeCheck(), wrap: removed, want: adapter.OutcomeFail},
 			{name: "list error", check: gaugeCheck(), wrap: unavailable, want: adapter.OutcomeError},
 			{name: "invalid selector", check: gaugeCheck(), policy: badSelector, want: adapter.OutcomeError},
 			{name: "invalid apiVersion", check: fieldBadVersion, want: adapter.OutcomeError},
@@ -172,6 +188,67 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 				if !seen[o] {
 					t.Errorf("no scenario reached %s; walked %v", o, slices.Sorted(maps.Keys(seen)))
 				}
+			}
+		})
+	}
+}
+
+// TestConditionTypes_EveryOutcomeIsIdentified does the same for a check of
+// several conditions. An object gets one result per type, each naming its own. A
+// result about the list as a whole is one check of both, so it names them
+// together, the same way on every outcome.
+func TestConditionTypes_EveryOutcomeIsIdentified(t *testing.T) {
+	both := widgetCheck()
+	both.ConditionType, both.ConditionTypes = "", []string{"Ready", "Synced"}
+	both.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomeWarn}
+	badVersion := both
+	badVersion.APIVersion = "a/b/c"
+	badSelector := adapter.FamilyPolicy{LabelSelector: &metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "k", Operator: "Nonsense"}},
+	}}
+	object := func(conditions map[string]string) []clientObject {
+		return []clientObject{conditionCR("example.io/v1", "Widget", "default", "w", conditions)}
+	}
+	perObject, list := []string{"Ready", "Synced"}, []string{"Ready,Synced"}
+
+	for _, tc := range []struct {
+		name   string
+		check  ConditionCheck
+		policy adapter.FamilyPolicy
+		objs   []clientObject
+		wrap   func(client.Client) client.Client
+		want   []adapter.Outcome
+		types  []string
+	}{
+		{name: "pass and fail", check: both, objs: object(map[string]string{"Ready": "True", "Synced": "False"}),
+			want: []adapter.Outcome{adapter.OutcomePass, adapter.OutcomeFail}, types: perObject},
+		{name: "own outcome and absent", check: both, objs: object(map[string]string{"Ready": "Unknown"}),
+			want: []adapter.Outcome{adapter.OutcomeWarn, adapter.OutcomeFail}, types: perObject},
+		{name: "no objects", check: both, want: []adapter.Outcome{adapter.OutcomeSkipped}, types: list},
+		{name: "API not served", check: both, want: []adapter.Outcome{adapter.OutcomeFail}, types: list,
+			wrap: func(c client.Client) client.Client { return noMatchListClient{c} }},
+		{name: "list error", check: both, want: []adapter.Outcome{adapter.OutcomeError}, types: list,
+			wrap: func(c client.Client) client.Client { return unavailableClient{c} }},
+		{name: "invalid selector", check: both, policy: badSelector, want: []adapter.Outcome{adapter.OutcomeError}, types: list},
+		{name: "invalid apiVersion", check: badVersion, want: []adapter.Outcome{adapter.OutcomeError}, types: list},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newFakeClient(t, tc.objs...)
+			if tc.wrap != nil {
+				c = tc.wrap(c)
+			}
+			checks, err := tc.check.Evaluate(EvalContext{Ctx: context.Background(), Client: c, Family: "f", Policy: tc.policy})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var outcomes []adapter.Outcome
+			var types []string
+			for _, check := range checks {
+				outcomes = append(outcomes, check.Outcome)
+				types = append(types, check.Details["conditionType"])
+			}
+			if !slices.Equal(outcomes, tc.want) || !slices.Equal(types, tc.types) {
+				t.Errorf("got %v for condition types %q, want %v for %q", outcomes, types, tc.want, tc.types)
 			}
 		})
 	}

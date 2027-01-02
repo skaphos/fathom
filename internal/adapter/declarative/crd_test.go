@@ -6,7 +6,12 @@ SPDX-License-Identifier: MIT
 package declarative
 
 import (
+	"context"
 	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -54,6 +59,46 @@ func TestCRD_AbsenceResolution(t *testing.T) {
 			assertHasOutcome(t, checks, "CustomResourceDefinition", "widgets.example.com", tc.want, "not found")
 			// Every absence path, Fail or Skipped, carries the absent marker.
 			assertHasDetail(t, checks, "CustomResourceDefinition", "widgets.example.com", adapter.DetailAbsent, "true")
+		})
+	}
+}
+
+// TestCRD_RequiredWith covers the conditional posture, including a companion
+// CRD that cannot be read: that must not pass as an optional absence.
+func TestCRD_RequiredWith(t *testing.T) {
+	check := CRDCheck{
+		Names: []string{"foos.example.io"}, SupportedVersions: []string{"v1"},
+		Absence: Optional, RequiredWith: []string{"bars.example.io", "bazes.example.io"},
+	}
+	unreadable := interceptor.NewClient(newFakeClient(t).(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if key.Name == "bars.example.io" {
+				return apierrors.NewServiceUnavailable("down")
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	for name, tc := range map[string]struct {
+		client      client.Client
+		want        adapter.Outcome
+		wantSummary string
+	}{
+		"no companion":         {newFakeClient(t), adapter.OutcomeSkipped, "CRD not found"},
+		"second companion":     {newFakeClient(t, establishedCRD("bazes.example.io", "v1", true, true)), adapter.OutcomeFail, "bazes.example.io is installed and needs it"},
+		"unreadable companion": {unreadable, adapter.OutcomeError, "failed to read bars.example.io"},
+		"unsupported version, no companion": {newFakeClient(t, establishedCRD("foos.example.io", "v2", true, true)),
+			adapter.OutcomeWarn, "CRD serves no recognized version"},
+		"unsupported version, companion": {newFakeClient(t, establishedCRD("foos.example.io", "v2", true, true), establishedCRD("bars.example.io", "v1", true, true)),
+			adapter.OutcomeFail, "CRD serves no recognized version, but bars.example.io is installed and needs it"},
+		"supported version, companion": {newFakeClient(t, establishedCRD("foos.example.io", "v1", true, true), establishedCRD("bars.example.io", "v1", true, true)),
+			adapter.OutcomePass, "CRD established"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			checks, err := check.Evaluate(EvalContext{Ctx: context.Background(), Client: tc.client, Family: "crd_health"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertHasOutcome(t, checks, "CustomResourceDefinition", "foos.example.io", tc.want, tc.wantSummary)
 		})
 	}
 }

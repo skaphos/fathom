@@ -14,7 +14,7 @@ the Go e2e suite under `test/e2e/` will eventually drive automatically.
 | File | Purpose |
 | ---- | ------- |
 | `kind-cluster.yaml` | Single-node kind cluster, `kindest/node` pinned by digest to `v1.37.0` (matches `ENVTEST_K8S_VERSION` 1.37 in `Taskfile.yml`; kind only publishes specific patch tags per release, so use a real one). |
-| `helmfile.yaml` | The tiered addon stack (see below): Cilium (the cluster CNI) + cert-manager + external-secrets always; external-dns, metrics-server, Envoy Gateway, istio (sidecar mode: base + istiod), Argo CD, NodeLocal DNSCache, and the azure-workload-identity webhook, kube-state-metrics, and Velero as per-addon opt-ins — via their official charts, except NodeLocal DNSCache, which uses the community deliveryhero chart (upstream ships raw manifests only). CoreDNS is preinstalled by kind and is not managed here. |
+| `helmfile.yaml` | The tiered addon stack (see below): Cilium (the cluster CNI) + cert-manager + external-secrets always; external-dns, metrics-server, Envoy Gateway, istio (sidecar mode: base + istiod), Argo CD, NodeLocal DNSCache, and the azure-workload-identity webhook, kube-state-metrics, Velero, and the Prometheus Operator (via kube-prometheus-stack) as per-addon opt-ins — via their official charts, except NodeLocal DNSCache, which uses the community deliveryhero chart (upstream ships raw manifests only). CoreDNS is preinstalled by kind and is not managed here. |
 | `nodecertificatecheck.yaml` | `NodeCertificateCheck` fixture scanning the kind node's world-readable kubeadm certificates. Core tier. |
 | `nodehealthcheck.yaml`, `nodehealthcheck-fail.yaml` | `NodeHealthCheck` fixture exercising every check type against the kind node (host-network + root agent, containerd socket), and the variant with an unsatisfiable headroom threshold the spec swaps in to force a deliberate Fail. Core tier. |
 
@@ -33,8 +33,8 @@ would make every adapter PR pay the full-stack cost.
   (Manager, RBAC impersonation, NodeCertificateCheck, refresh-on-change).
 - **Opt-in addons** (helmfile label `addon: <name>`, no `tier: core`):
   external-dns, metrics-server, envoy-gateway, istio, argocd,
-  node-local-dns, azure-workload-identity, kube-state-metrics, velero. Each installs
-  only when selected,
+  node-local-dns, azure-workload-identity, kube-state-metrics, velero,
+  prometheus-operator. Each installs only when selected,
   layered on the core tier. The azure-workload-identity webhook needs no
   Azure cloud access: the chart only wants a tenant ID string, so it runs
   self-contained in kind. Velero needs no cloud account either: it backs up to
@@ -149,6 +149,7 @@ The AddonCheck samples used by this stack live in `config/samples/`:
 - `fathom_v1_addoncheck_node_local_dns.yaml` — exercises node-local-dns `system_health` (DaemonSet + per-node coverage) + `dns_resolution` through the cache's `169.254.20.10` listen address (the helmfile pins the chart's `config.localDns` to the upstream convention).
 - `fathom_v1_addoncheck_azure_workload_identity.yaml` — exercises azure-workload-identity `system_health` + `webhook_wiring` (mutating configuration wired, backing service endpoints ready), plus the `projection_sanity` empty-cluster Skipped contract (no pod in the stack opts in via `azure.workload.identity/use=true`).
 - `fathom_v1_addoncheck_velero.yaml` — exercises velero `system_health` + `storage_health` + `backup_health` against a real scheduled backup written to the in-cluster S3Mock, plus a paused Schedule that must be a `Warn`.
+- `fathom_v1_addoncheck_prometheus_operator.yaml` — exercises prometheus-operator `system_health` (the operator Deployment and both admission webhook configurations, through the chart's renamed objects) + `crd_health` + `instance_health` on a live Prometheus and Alertmanager (the spec also creates an Alertmanager that cannot be scheduled and expects a Fail), plus the empty-list Skipped contract for PrometheusAgent and ThanosRuler.
 
 ## Prerequisites
 

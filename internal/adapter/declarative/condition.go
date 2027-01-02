@@ -7,11 +7,12 @@ package declarative
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -32,8 +33,9 @@ import (
 // Details["skipReason"]="NoMatchingObjects". Named mode: a NotFound name ->
 // the effective Absence posture (Required default -> Fail) with the absent
 // marker. Either mode: a missing condition -> AbsentCondition (default Fail);
-// a status mismatch -> Mismatch (default Fail). Transport and invalid-selector
-// errors -> OutcomeError.
+// a status other than ExpectedStatus -> its StatusOutcomes entry, else Mismatch
+// (default Fail); a passing status for an older generation -> Warn with
+// WarnOnStaleGeneration. Transport and invalid-selector errors -> OutcomeError.
 func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error) {
 	started := time.Now()
 	absent := cc.AbsentCondition
@@ -72,6 +74,7 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		return []adapter.CheckResult{result(ec.Family, kindRef, adapter.OutcomeError,
 			fmt.Sprintf("invalid apiVersion %q: %v", cc.APIVersion, err), cc.listDetails(), started)}, nil
 	}
+	perCondition := cc.perCondition()
 	// Resolve the served version so the list succeeds on clusters that serve only
 	// a legacy version (e.g. external-secrets.io/v1beta1); falls back to gv.Version.
 	listGVK := schema.GroupVersionKind{Group: gv.Group, Version: cc.resolveVersion(ec, gv.Version), Kind: cc.ListKind}
@@ -88,8 +91,10 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 		err := ec.walkPages(list, func(raw client.ObjectList) error {
 			page := raw.(*unstructured.UnstructuredList)
 			for i := range page.Items {
-				if err := ec.appendResults(&out, cc.scoreObject(ec, &page.Items[i], absent, mismatch, time.Now())); err != nil {
-					return err
+				for _, one := range perCondition {
+					if err := ec.appendResults(&out, one.scoreObject(ec, &page.Items[i], absent, mismatch, time.Now())); err != nil {
+						return err
+					}
 				}
 			}
 			return nil
@@ -111,8 +116,21 @@ func (cc ConditionCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, error)
 	return out, nil
 }
 
+// perCondition returns one single-condition check per scored condition type.
+func (cc ConditionCheck) perCondition() []ConditionCheck {
+	if len(cc.ConditionTypes) == 0 {
+		return []ConditionCheck{cc}
+	}
+	out := make([]ConditionCheck, len(cc.ConditionTypes))
+	for i, conditionType := range cc.ConditionTypes {
+		out[i] = cc
+		out[i].ConditionType, out[i].ConditionTypes = conditionType, nil
+	}
+	return out
+}
+
 func resourceAbsent(err error) bool {
-	return apimeta.IsNoMatchError(err)
+	return crdutil.APINotServed(err)
 }
 
 func (cc ConditionCheck) absentListResult(ec EvalContext, ref adapter.TargetRef, started time.Time) adapter.CheckResult {
@@ -181,8 +199,11 @@ func (cc ConditionCheck) resolveVersion(ec EvalContext, fallback string) string 
 // listDetails returns the Details carried by list-level results (invalid
 // input, list failure, no-matching-objects): the conditionType, so two
 // ConditionChecks over the same kind (e.g. Gateway Accepted vs Programmed)
-// stay distinguishable in a HealthReport. Nil when ConditionType is empty.
+// stay distinguishable in a HealthReport. Nil when no condition type is set.
 func (cc ConditionCheck) listDetails() map[string]string {
+	if len(cc.ConditionTypes) > 0 {
+		return map[string]string{"conditionType": strings.Join(cc.ConditionTypes, ",")}
+	}
 	if cc.ConditionType == "" {
 		return nil
 	}
@@ -225,27 +246,46 @@ func (cc ConditionCheck) scoreObject(ec EvalContext, obj *unstructured.Unstructu
 	}
 	details := map[string]string{"conditionType": cc.ConditionType}
 
-	status, found := conditionStatus(obj, cc.ConditionType)
+	condition, found := findCondition(obj, cc.ConditionType)
 	if !found {
 		return result(ec.Family, ref, absent,
 			fmt.Sprintf("%s condition %s is absent", cc.Kind, cc.ConditionType), details, started)
 	}
+	status, _, _ := unstructured.NestedString(condition, "status")
 	details["status"] = status
 	if status != cc.ExpectedStatus {
-		details["expectedStatus"] = cc.ExpectedStatus
-		return result(ec.Family, ref, mismatch,
-			fmt.Sprintf("%s condition %s is %q, want %q", cc.Kind, cc.ConditionType, status, cc.ExpectedStatus), details, started)
+		if o, ok := cc.StatusOutcomes[status]; ok {
+			mismatch = o
+		}
+		if mismatch != adapter.OutcomePass {
+			details["expectedStatus"] = cc.ExpectedStatus
+			return result(ec.Family, ref, mismatch,
+				fmt.Sprintf("%s condition %s is %q, want %q", cc.Kind, cc.ConditionType, status, cc.ExpectedStatus), details, started)
+		}
+	}
+	if cc.WarnOnStaleGeneration {
+		observed, set, _ := unstructured.NestedInt64(condition, "observedGeneration")
+		if generation := obj.GetGeneration(); set && observed < generation {
+			details[adapter.DetailStaleness] = adapter.StaleObservedGeneration
+			if reason, _, _ := unstructured.NestedString(condition, "reason"); reason != "" {
+				details["reason"] = reason
+			}
+			details["observedGeneration"] = strconv.FormatInt(observed, 10)
+			details["generation"] = strconv.FormatInt(generation, 10)
+			return result(ec.Family, ref, adapter.OutcomeWarn,
+				fmt.Sprintf("%s condition %s was reported for generation %d, but the object is at %d", cc.Kind, cc.ConditionType, observed, generation), details, started)
+		}
 	}
 	return result(ec.Family, ref, adapter.OutcomePass,
-		fmt.Sprintf("%s condition %s is %s", cc.Kind, cc.ConditionType, cc.ExpectedStatus), details, started)
+		fmt.Sprintf("%s condition %s is %s", cc.Kind, cc.ConditionType, status), details, started)
 }
 
-// conditionStatus reads status.conditions[type==condType].status from an
+// findCondition returns the status.conditions entry of type condType from an
 // unstructured object. The second return is false when the condition is absent.
-func conditionStatus(obj *unstructured.Unstructured, condType string) (string, bool) {
+func findCondition(obj *unstructured.Unstructured, condType string) (map[string]any, bool) {
 	conditions, found, err := unstructured.NestedSlice(obj.Object, "status", "conditions")
 	if err != nil || !found {
-		return "", false
+		return nil, false
 	}
 	for _, raw := range conditions {
 		cond, ok := raw.(map[string]interface{})
@@ -256,8 +296,7 @@ func conditionStatus(obj *unstructured.Unstructured, condType string) (string, b
 		if ctype != condType {
 			continue
 		}
-		status, _, _ := unstructured.NestedString(cond, "status")
-		return status, true
+		return cond, true
 	}
-	return "", false
+	return nil, false
 }

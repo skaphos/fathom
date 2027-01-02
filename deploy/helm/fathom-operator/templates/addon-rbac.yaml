@@ -1,84 +1,50 @@
 {{- if .Values.rbac.create -}}
+{{- /*
+Per-adapter least-privilege RBAC. The operator impersonates each adapter's
+ServiceAccount at run time (SKA-58), so an adapter reads only what it declares.
+An adapter with active probes has a second role for them, and the operator one to
+clean up the pods they may leave; both also need the active-probes capability.
+*/ -}}
 {{- $root := . -}}
-{{- $data := .Files.Get "files/addon-rbac.yaml" | fromYaml -}}
-{{/*
-Per-addon least-privilege RBAC, DERIVED from the adapters' declared RBAC via
-`task gen:addon-rbac` (files/addon-rbac.yaml). The operator impersonates each
-addon's ServiceAccount at run time (SKA-58), so an adapter reads only what it
-declares. Never hand-edit files/addon-rbac.yaml — the Go adapters are the source
-of truth; kustomize (config/rbac/addons/) is the parallel deploy path.
-*/}}
-{{- range $data.addons }}
+{{- $operator := include "fathom-operator.serviceAccountName" . -}}
+{{- $data := include "fathom-operator.capabilityRBAC" . | fromYaml -}}
+{{- $activeProbes := false -}}
+{{- range $data.capabilities }}
+{{- if eq .id "active-probes" }}
+{{- $activeProbes = .defaultOn }}
+{{- end }}
+{{- end }}
+{{- range $capability := $data.capabilities }}
+{{- if and .defaultOn .adapter }}
+{{- $adapter := .adapter.name }}
+{{- $reader := printf "%s-%s" (include "fathom-operator.fullname" $root) .id }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
+  name: {{ $reader }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "fathom-operator.labels" $root | nindent 4 }}
-    fathom.skaphos.io/addon: {{ .name }}
+    {{- include "fathom-operator.capabilityLabels" (dict "capability" .id "addon" $adapter) | nindent 4 }}
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
-  labels:
-    {{- include "fathom-operator.labels" $root | nindent 4 }}
-    fathom.skaphos.io/addon: {{ .name }}
-rules:
-  {{- toYaml .rules | nindent 2 }}
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "ClusterRole" "name" .id "account" $reader "rules" .adapter.readerRules "capability" .id "addon" $adapter) }}
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
-  labels:
-    {{- include "fathom-operator.labels" $root | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
-    namespace: {{ $root.Release.Namespace }}
+{{- /* Impersonating a ServiceAccount is a namespaced check, so a Role scoped to
+       this one name is the narrowest grant. The list is never empty, which would
+       mean every ServiceAccount. */}}
+{{- $impersonate := list (dict "apiGroups" (list "") "resources" (list "serviceaccounts") "verbs" (list "impersonate") "resourceNames" (list $reader)) }}
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "Role" "name" (printf "addon-impersonator-%s" $adapter) "account" $operator "rules" $impersonate "capability" .id "addon" $adapter) }}
+{{- if $activeProbes }}
+{{- with .adapter.activeRules }}
 ---
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "ClusterRole" "name" (printf "%s-active" $capability.id) "account" $reader "rules" . "capability" "active-probes" "addon" $adapter) }}
 {{- end }}
-{{/*
-Operator impersonation grant: a namespaced Role granting the operator SA only
-`impersonate` on the per-addon ServiceAccounts above (SA impersonation is a
-namespaced authorization check), scoped by resourceNames. The operator holds no
-addon read permissions of its own.
-*/}}
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: {{ include "fathom-operator.fullname" . }}-addon-impersonator
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "fathom-operator.labels" . | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: ["serviceaccounts"]
-    verbs: ["impersonate"]
-    resourceNames:
-      {{- range $data.addons }}
-      - {{ include "fathom-operator.fullname" $root }}-addon-{{ .name }}
-      {{- end }}
+{{- with .adapter.cleanupRules }}
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: {{ include "fathom-operator.fullname" . }}-addon-impersonator
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "fathom-operator.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: {{ include "fathom-operator.fullname" . }}-addon-impersonator
-subjects:
-  - kind: ServiceAccount
-    name: {{ include "fathom-operator.serviceAccountName" . }}
-    namespace: {{ .Release.Namespace }}
+{{ include "fathom-operator.boundRole" (dict "root" $root "kind" "ClusterRole" "name" (printf "manager-active-probes-%s" $adapter) "account" $operator "rules" . "capability" "active-probes" "addon" $adapter) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

@@ -11,8 +11,31 @@ SPDX-License-Identifier: MIT
 package crdutil
 
 import (
+	"errors"
+
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 )
+
+// APINotServed reports whether err means the API server does not serve the
+// requested resource API. The adapters share one REST mapper, which keeps a
+// removed API cached, so a request can still be sent and come back as a 404
+// instead of failing with a no-match error. Such a 404 names no object; one that
+// does (a missing namespace, say) is about that object, not the API. The limit is
+// an aggregated API whose backend answers a list with its own 404: that looks the
+// same and is read as not served.
+func APINotServed(err error) bool {
+	if apimeta.IsNoMatchError(err) {
+		return true
+	}
+	var status apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details == nil || details.Name == ""
+}
 
 // Established reports whether the CRD carries the Established condition
 // with status True. A CRD is "established" once the apiserver has

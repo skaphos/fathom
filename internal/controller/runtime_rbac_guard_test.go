@@ -137,20 +137,51 @@ func TestRuntimeLeaseAccessStaysInNamespacedElectionRole(t *testing.T) {
 	}
 }
 
-func TestHelmManagerRulesMatchGeneratedClusterRole(t *testing.T) {
-	const path = "../../deploy/helm/fathom-operator/files/manager-rules.yaml"
+// TestHelmOperatorRulesMatchGeneratedRoles compares the chart's data with the
+// generated kustomize roles, role by role.
+func TestHelmOperatorRulesMatchGeneratedRoles(t *testing.T) {
+	const path = "../../deploy/helm/fathom-operator/files/capability-rbac.yaml"
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	var chart struct {
-		Rules []rbacv1.PolicyRule `json:"rules"`
+	type rules struct {
+		ClusterRules   []rbacv1.PolicyRule `json:"clusterRules"`
+		NamespaceRules []rbacv1.PolicyRule `json:"namespaceRules"`
 	}
-	if err := yaml.UnmarshalStrict(append([]byte("rules:\n"), raw...), &chart); err != nil {
+	var chart struct {
+		Core         rules `json:"core"`
+		Capabilities []struct {
+			ID       string `json:"id"`
+			Operator rules  `json:"operator"`
+			Adapter  struct {
+				Name         string              `json:"name"`
+				CleanupRules []rbacv1.PolicyRule `json:"cleanupRules"`
+			} `json:"adapter"`
+		} `json:"capabilities"`
+	}
+	if err := yaml.Unmarshal(raw, &chart); err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
-	if !reflect.DeepEqual(chart.Rules, loadOperatorClusterRole(t).Rules) {
-		t.Errorf("%s differs from generated operator ClusterRole; run task helm:sync", path)
+	got := map[string][]rbacv1.PolicyRule{}
+	add := func(name, scope string, rules []rbacv1.PolicyRule) {
+		if len(rules) > 0 {
+			got[name+"/"+scope] = rules
+		}
+	}
+	add("manager-role", clusterScope, chart.Core.ClusterRules)
+	add("manager-role", namespaceScope, chart.Core.NamespaceRules)
+	for _, c := range chart.Capabilities {
+		add("manager-"+c.ID, clusterScope, c.Operator.ClusterRules)
+		add("manager-"+c.ID, namespaceScope, c.Operator.NamespaceRules)
+		add(activeProbesPrefix+c.Adapter.Name, clusterScope, c.Adapter.CleanupRules)
+	}
+	want := map[string][]rbacv1.PolicyRule{}
+	for _, role := range operatorRoles(t) {
+		want[role.name+"/"+role.scope] = role.rules
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s differs from the generated roles; run `task gen:addon-rbac`\nchart: %v\nroles: %v", path, got, want)
 	}
 }
 
@@ -162,8 +193,8 @@ func TestRuntimeDefinitionsAreReadable(t *testing.T) {
 	want := map[string][]string{
 		"addondefinitions":               {"get", "list", "watch"},
 		"addondefinitionbindings":        {"get", "list", "watch"},
-		"addondefinitions/status":        {"get", "patch", "update"},
-		"addondefinitionbindings/status": {"get", "patch", "update"},
+		"addondefinitions/status":        {"update"},
+		"addondefinitionbindings/status": {"update"},
 	}
 	granted := map[string]map[string]bool{}
 	for _, rule := range role.Rules {

@@ -76,6 +76,11 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				// "serves no recognized version" — a silent definition bug.
 				return nil, fmt.Errorf("declarative: adapter %q family %q CRDCheck %v has no SupportedVersions", def.AddonType, f.Name, c.Names)
 			}
+			if len(c.RequiredWith) > 0 && c.Absence != Optional {
+				// Without the Optional base the CRD is Required anyway, and the
+				// condition would be silently ignored.
+				return nil, fmt.Errorf("declarative: adapter %q family %q CRDCheck %v sets RequiredWith without Absence Optional", def.AddonType, f.Name, c.Names)
+			}
 		}
 		for _, m := range append(append([]ConditionCheck{}, f.ManagedResources...), f.APIServices...) {
 			for _, n := range m.Names {
@@ -83,6 +88,21 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 					// An empty name would Get "" at run time and surface as a
 					// per-run Error — catch the definition bug at construction.
 					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck with an empty name", def.AddonType, f.Name, m.Kind)
+				}
+			}
+			if len(m.ConditionTypes) > 0 && (m.ConditionType != "" || len(m.Names) > 0) {
+				// ConditionType would be silently ignored, and named mode scores
+				// only ConditionType.
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck that combines ConditionTypes with ConditionType or Names", def.AddonType, f.Name, m.Kind)
+			}
+			for status, outcome := range m.StatusOutcomes {
+				if status == m.ExpectedStatus {
+					// The expected status always passes, so this entry would be
+					// silently ignored.
+					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck whose StatusOutcomes lists the expected status %q", def.AddonType, f.Name, m.Kind, status)
+				}
+				if outcome == "" {
+					return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ConditionCheck with an empty outcome for status %q", def.AddonType, f.Name, m.Kind, status)
 				}
 			}
 		}
@@ -115,6 +135,9 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				// Endpoint readiness is defined relative to the expected backing
 				// service; without one there is nothing to list.
 				return nil, fmt.Errorf("declarative: adapter %q family %q WebhookCheck %q sets VerifyEndpoints without ExpectedService", def.AddonType, f.Name, w.Name)
+			}
+			if (w.ExpectedServiceThresholdKey != "" || w.WorkloadNameThresholdKey != "") && w.ExpectedService == "" {
+				return nil, fmt.Errorf("declarative: adapter %q family %q WebhookCheck %q overrides ExpectedService without setting it", def.AddonType, f.Name, w.Name)
 			}
 		}
 		for _, c := range f.CronJobs {

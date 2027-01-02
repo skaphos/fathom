@@ -21,7 +21,7 @@ for the generated, field-level CRD reference see
 
 | Guide | Read it to… |
 | --- | --- |
-| [Add-on checks](addon-checks.md) | Configure `AddonCheck`s for the seventeen built-in adapters — families, thresholds, roll-up, troubleshooting. |
+| [Add-on checks](addon-checks.md) | Configure `AddonCheck`s for the eighteen built-in adapters — families, thresholds, roll-up, troubleshooting. |
 | [DNS checks](dns-checks.md) | Verify positive and required-absence DNS expectations from cluster, node, or explicit resolvers and include the verdict in `ClusterHealth`. |
 | [Node certificate checks](node-certificate-checks.md) | Scan on-disk X.509 certificates on every node and catch expiry before it causes an outage. |
 | [Node health checks](node-health-checks.md) | Filesystem headroom, node conditions, kubelet and container-runtime liveness on every node, with an explicit privilege posture per check type. |

@@ -10,7 +10,7 @@ SPDX-License-Identifier: MIT
 
 ## Summary
 
-Give Fathom 20 switches and a rule for unlisted ones. Name a role per capability in the existing markers,
+Give Fathom 22 switches and a rule for unlisted ones. Name a role per capability in the existing markers,
 tag adapter rules with their capability, and render only the roles that are selected. Helm
 computes flags and roles from one setting; kustomize adds components to a minimal base. The
 manager starts what is selected, and a reporter explains checks that cannot run. The
@@ -39,7 +39,7 @@ the objects CI then installs on the oldest version
 
 **Constraints**: default permissions and `v1` unchanged; generated files only from tasks
 
-**Scale/Scope**: 20 capabilities, one new package, one generator extended, four adapters
+**Scale/Scope**: 22 capabilities, one new package, one generator extended, four adapters
 touched, two metrics, four pull requests
 
 ## Constitution Check
@@ -103,8 +103,8 @@ feature.
 | The guide's deletions leave a second install's objects alone | kind | 4 |
 | Active probes off: no API call from the active part | adapter tests | 3 |
 | A fake capability that ships off: absent from `config/default`, the bundle input and default chart output; on only when listed | generator, render and option tests | 2, 3, 4 |
-| The OLM bundle input sets no capability flag, so a Subscription's variables decide; the manager honors all 21 of them | render and option tests | 3, 4 |
-| All forms of all 20 names follow the stated rule | option, schema and component tests | 3, 4 |
+| The OLM bundle input sets no capability flag, so a Subscription's variables decide; the manager honors all 22 of them | render and option tests | 3, 4 |
+| All forms of all 22 names follow the stated rule | option, schema and component tests | 3, 4 |
 | The restricted overlay from `operator-rbac.md` grants no node-check write cluster-wide | render test | 2 |
 
 ## Risks

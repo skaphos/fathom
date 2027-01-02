@@ -20,7 +20,7 @@ Task-oriented guides for installing and using Fathom live in
 | --- | --- |
 | [Getting started](guides/getting-started.md) | Install the operator and go from an empty cluster to one cluster-wide verdict in ~15 minutes. |
 | [Concepts](guides/concepts.md) | The platform-team mental model: the resource kinds, what drives work vs. aggregates, and result severity. |
-| [Add-on checks](guides/addon-checks.md) | Configure `AddonCheck`s for the seventeen built-in adapters — families, thresholds, roll-up, troubleshooting. |
+| [Add-on checks](guides/addon-checks.md) | Configure `AddonCheck`s for the eighteen built-in adapters — families, thresholds, roll-up, troubleshooting. |
 | [Node certificate checks](guides/node-certificate-checks.md) | Scan on-disk X.509 certificates on every node and catch expiry before an outage. *(Newer kind — included in recent builds; not in older ones.)* |
 | [Node health checks](guides/node-health-checks.md) | Filesystem headroom, node conditions, kubelet and container-runtime liveness on every node, with an explicit privilege posture per check type. *(Ships from v0.6.0.)* |
 | [Monitoring & alerting](guides/monitoring.md) | Consume results via `kubectl`, Prometheus metrics, and tracing; wire alerts and gates. |
@@ -38,8 +38,9 @@ Task-oriented guides for installing and using Fathom live in
 | [reference/fathomctl.md](reference/fathomctl.md) | The `fathomctl` CLI: global flags, kind aliases, exit codes, `run` propagation and bulk confirmation, the lifecycle verbs (`install`, `upgrade`, `uninstall`, `status`) with their refusals and permissions, and the RBAC roles for CLI users. |
 | [reference/api.md](reference/api.md) | Generated CRD API reference for the stable `fathom.skaphos.io/v1` check kinds and the `v1alpha1` runtime definition kinds. |
 | [reference/status-conditions.md](reference/status-conditions.md) | Operational status and condition reference: result fields, reasons, freshness, and troubleshooting actions. |
+| [reference/capabilities.md](reference/capabilities.md) | Generated list of what each capability is, and every permission it needs. |
 | [reference/rbac.md](reference/rbac.md) | Generated per-adapter RBAC matrix and least-privilege impersonation model. |
-| [reference/operator-rbac.md](reference/operator-rbac.md) | Per-rule justification of the operator's own ClusterRole, the namespace-scoping analysis, the trust boundary, and the auxiliary/runtime-created roles. |
+| [reference/operator-rbac.md](reference/operator-rbac.md) | Per-rule justification of the operator's own roles, an overlay for restricted installs, the namespace-scoping analysis, the trust boundary, and the auxiliary/runtime-created roles. |
 | [reference/network-policies.md](reference/network-policies.md) | NetworkPolicy posture for the operator, the node-agent DaemonSet (runtime-managed policy), and probe pods; the `metrics: enabled` label contract. |
 | [reference/api-versioning.md](reference/api-versioning.md) | CRD API versioning policy — the maturity ladder (alpha/beta/GA), compatible vs. breaking schema changes, storage/served versions, and deprecation windows. Mirror of the org standard. |
 

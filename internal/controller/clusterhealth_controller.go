@@ -14,7 +14,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -62,7 +61,7 @@ type ClusterHealthReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=clusterhealths,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=clusterhealths/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=clusterhealths/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthchecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -114,7 +113,7 @@ func (r *ClusterHealthReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}()
 	ch.Status.ObservedGeneration = ch.Generation
 
-	apiMeta.SetStatusCondition(&ch.Status.Conditions, metav1.Condition{
+	setCondition(&ch.Status.Conditions, metav1.Condition{
 		Type:               clusterHealthConditionAccepted,
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: ch.Generation,
@@ -125,7 +124,7 @@ func (r *ClusterHealthReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	selector, err := selectorFromSpec(ch.Spec.Selector)
 	if err != nil {
 		clearClusterHealthAggregateStatus(&ch)
-		apiMeta.SetStatusCondition(&ch.Status.Conditions, metav1.Condition{
+		setCondition(&ch.Status.Conditions, metav1.Condition{
 			Type:               clusterHealthConditionReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: ch.Generation,
@@ -136,7 +135,7 @@ func (r *ClusterHealthReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	} else {
 		if hcs, listErr := r.listSelectedHealthChecks(ctx, &ch, selector); listErr != nil {
 			clearClusterHealthAggregateStatus(&ch)
-			apiMeta.SetStatusCondition(&ch.Status.Conditions, metav1.Condition{
+			setCondition(&ch.Status.Conditions, metav1.Condition{
 				Type:               clusterHealthConditionReady,
 				Status:             metav1.ConditionFalse,
 				ObservedGeneration: ch.Generation,
@@ -233,7 +232,7 @@ func (r *ClusterHealthReconciler) aggregate(ch *fathomv1.ClusterHealth, hcs []fa
 		ch.Status.Result = fathomv1.HealthReportResultUnknown
 		ch.Status.Children = nil
 		ch.Status.ObservedAt = nil
-		apiMeta.SetStatusCondition(&ch.Status.Conditions, metav1.Condition{
+		setCondition(&ch.Status.Conditions, metav1.Condition{
 			Type:               clusterHealthConditionReady,
 			Status:             metav1.ConditionFalse,
 			ObservedGeneration: ch.Generation,
@@ -334,7 +333,7 @@ func (r *ClusterHealthReconciler) aggregate(ch *fathomv1.ClusterHealth, hcs []fa
 	// consumer can tell "50 children, all shown" from "500 children, 50 shown".
 	truncateChildren(ch)
 
-	apiMeta.SetStatusCondition(&ch.Status.Conditions, metav1.Condition{
+	setCondition(&ch.Status.Conditions, metav1.Condition{
 		Type:               clusterHealthConditionReady,
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: ch.Generation,

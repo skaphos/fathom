@@ -33,14 +33,16 @@ import "github.com/skaphos/fathom/pkg/adapter"
 //
 // Names assume the default revision in istio-system (istioctl / helm install
 // without --revision): a revisioned or relocated control plane renames its
-// Deployment and webhook configurations (istiod-<rev>,
-// istio-sidecar-injector-<rev>, istio-validator-<rev>-<ns>). Point one
+// Deployment, Service, and webhook configurations (istiod-<rev> for the first
+// two, istio-sidecar-injector-<rev>, istio-validator-<rev>-<ns>). Point one
 // AddonCheck per revision at the renamed objects via the deploymentName,
 // injectorWebhookName, and validatorWebhookName thresholds; the expected
-// backing-service namespace follows the family's policy namespace. Version
-// detection follows the rename too: VersionSource references the system_health
-// workload check, so it resolves through the same deploymentName threshold and
-// policy namespace (#172). The base chart's
+// backing service of a renamed webhook configuration follows deploymentName, or
+// webhookServiceName where an install names the two differently, and its
+// namespace follows the family's policy namespace. Version detection follows
+// the rename too: VersionSource references the system_health workload check, so
+// it resolves through the same deploymentName threshold and policy namespace
+// (#172). The base chart's
 // istiod-default-validator is deliberately not checked: it exists only as a
 // default-revision alias for the same istiod service the chart-owned
 // validator already covers, so checking both would double-report one signal.
@@ -54,7 +56,7 @@ import "github.com/skaphos/fathom/pkg/adapter"
 // it (the cert-manager passive+active split).
 var IstioDefinition = AddonDefinition{
 	AddonType:      "istio",
-	AdapterVersion: "0.1.0",
+	AdapterVersion: "0.2.0",
 	// Detect the installed istio version off the istiod Deployment (its
 	// app.kubernetes.io/version label, else the istio/pilot image tag).
 	// Detection-only: SupportedVersions is left empty so istio never Warns on
@@ -101,6 +103,10 @@ var IstioDefinition = AddonDefinition{
 					ExpectedService:  "istiod",
 					ServiceNamespace: "istio-system",
 					Absence:          Required,
+
+					// The chart names the Service and the Deployment identically.
+					ExpectedServiceThresholdKey: "webhookServiceName",
+					WorkloadNameThresholdKey:    "deploymentName",
 				},
 				{
 					Kind:             KindValidatingWebhookConfiguration,
@@ -109,6 +115,10 @@ var IstioDefinition = AddonDefinition{
 					ExpectedService:  "istiod",
 					ServiceNamespace: "istio-system",
 					Absence:          Required,
+
+					// The chart names the Service and the Deployment identically.
+					ExpectedServiceThresholdKey: "webhookServiceName",
+					WorkloadNameThresholdKey:    "deploymentName",
 				},
 			},
 		},

@@ -38,7 +38,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/yaml"
 
+	fathomv1 "github.com/skaphos/fathom/api/v1"
 	"github.com/skaphos/fathom/internal/adapter/impersonation"
+	"github.com/skaphos/fathom/internal/capability"
 	"github.com/skaphos/fathom/internal/probe"
 )
 
@@ -53,7 +55,8 @@ import (
 //   - each controller alone, holding only the +kubebuilder:rbac markers of its
 //     own source files. A permission that only another controller declares is
 //     refused, which the merged role hides (#422);
-//   - the whole operator, holding the roles in config/rbac.
+//   - the whole operator, holding the roles in config/rbac: all of them, and all
+//     but those of one capability, with that capability's controller not running.
 //
 // A run fails on any 403. It also fails when a grant was neither requested nor
 // excused, so a scenario that stops reaching the code is noticed.
@@ -65,6 +68,9 @@ const (
 	tenantNamespace = "permissions-tenant"
 	operatorAccount = "controller-manager"
 	managerRoleName = "manager-role"
+	// These two are written by hand, unlike the manager's roles.
+	leaderElectionRole = "leader-election-role"
+	metricsRole        = "metrics-auth-role"
 
 	// caseWait bounds one wait of a run, so a failure ends in seconds.
 	caseWait = 20 * time.Second
@@ -102,19 +108,19 @@ func permissionCases() []permissionCase {
 		{
 			name: "addoncheck", components: []string{"AddonCheck"},
 			files:     []string{"controller/addoncheck_controller.go"},
-			excused:   excuses(unusedStatusVerbs("addonchecks"), coreEvents, repeatedEvents),
+			excused:   repeatedEvents,
 			scenarios: []permissionScenario{addonCheckScenario()},
 		},
 		{
 			name: "healthcheck", components: []string{"HealthCheck"},
 			files:     []string{"controller/healthcheck_controller.go"},
-			excused:   excuses(unusedStatusVerbs("healthchecks"), repeatedEvents),
+			excused:   repeatedEvents,
 			scenarios: []permissionScenario{healthCheckScenario()},
 		},
 		{
 			name: "clusterhealth", components: []string{"ClusterHealth"},
 			files:     []string{"controller/clusterhealth_controller.go"},
-			excused:   excuses(unusedStatusVerbs("clusterhealths"), repeatedEvents),
+			excused:   repeatedEvents,
 			scenarios: []permissionScenario{clusterHealthScenario()},
 		},
 		{
@@ -131,14 +137,12 @@ func permissionCases() []permissionCase {
 		{
 			name: "addondefinition", components: []string{"AddonDefinition"},
 			files:     []string{"controller/addondefinition_controller.go"},
-			excused:   unusedStatusVerbs("addondefinitions"),
 			runtime:   true,
 			scenarios: []permissionScenario{definitionScenario(definitionSteps{publish: true})},
 		},
 		{
 			name: "addondefinitionbinding", components: []string{"AddonDefinitionBinding"},
 			files:     []string{"controller/addondefinitionbinding_controller.go"},
-			excused:   unusedStatusVerbs("addondefinitionbindings"),
 			runtime:   true,
 			scenarios: []permissionScenario{definitionScenario(definitionSteps{bind: true})},
 		},
@@ -148,26 +152,26 @@ func permissionCases() []permissionCase {
 			// controllers' markers do not stand in for these.
 			name: "runtime-addoncheck", components: []string{"AddonCheck"},
 			files:   []string{"controller/addoncheck_controller.go", "controller/addoncheck_runtime.go"},
-			excused: excuses(unusedStatusVerbs("addonchecks"), coreEvents, repeatedEvents),
+			excused: repeatedEvents,
 			runtime: true, publish: true,
 			scenarios: []permissionScenario{addonCheckScenario(), definitionScenario(definitionSteps{evaluate: true})},
 		},
 		{
 			name: "dnscheck", components: []string{"DNSCheck"},
 			files:     []string{"controller/dnscheck_controller.go"},
-			excused:   excuses(unusedStatusVerbs("dnschecks"), ownerFinalizers("dnschecks"), repeatedEvents),
+			excused:   excuses(ownerFinalizers("dnschecks"), repeatedEvents),
 			scenarios: []permissionScenario{dnsCheckScenario(permissionNamespace), dnsCheckScenario(tenantNamespace)},
 		},
 		{
 			name: "nodecertificatecheck", components: []string{"NodeCertificateCheck"},
 			files:     []string{"controller/nodecertificatecheck_controller.go"},
-			excused:   excuses(unusedStatusVerbs("nodecertificatechecks"), ownerFinalizers("nodecertificatechecks"), repeatedEvents, agentReports),
+			excused:   excuses(ownerFinalizers("nodecertificatechecks"), repeatedEvents, agentReports),
 			scenarios: []permissionScenario{nodeCertificateScenario(permissionNamespace), nodeCertificateScenario(tenantNamespace)},
 		},
 		{
 			name: "nodehealthcheck", components: []string{"NodeHealthCheck"},
 			files:     []string{"controller/nodehealthcheck_controller.go"},
-			excused:   excuses(unusedStatusVerbs("nodehealthchecks"), ownerFinalizers("nodehealthchecks"), repeatedEvents, agentReports),
+			excused:   excuses(ownerFinalizers("nodehealthchecks"), repeatedEvents, agentReports),
 			scenarios: []permissionScenario{nodeHealthScenario(permissionNamespace), nodeHealthScenario(tenantNamespace)},
 		},
 	}
@@ -179,7 +183,7 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 	for _, tc := range permissionCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			grants := markerGrants(t, tc.files...)
-			run := env.newRun(t, tc.name, grants)
+			run := env.newRun(t, tc.name, &grants, unusedAlone(tc.runtime)...)
 			run.files, run.publish = tc.files, tc.publish
 			run.start(run.options(), tc.components, tc.runtime, tc.scenarios)
 			run.requireComplete(grants, tc.excused)
@@ -205,7 +209,7 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		},
 		{
 			name: "no-impersonation", component: "AddonCheck", file: "controller/addoncheck_controller.go",
-			withheldRole: "addon-impersonator",
+			withheldRole: "addon-impersonator-coredns",
 			scenario:     addonCheckScenario(), wantRefused: "get deployments.apps refused by impersonation ",
 		},
 		{
@@ -217,9 +221,9 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		t.Run("control/"+control.name, func(t *testing.T) {
 			grants := markerGrants(t, control.file)
 			if control.withheld != nil {
-				maps.DeleteFunc(grants, func(g grant, _ bool) bool { return control.withheld(g) })
+				maps.DeleteFunc(grants.cluster, func(g grant, _ bool) bool { return control.withheld(g) })
 			}
-			run := env.newRun(t, control.name, grants, control.withheldRole)
+			run := env.newRun(t, control.name, &grants, append(unusedAlone(false), control.withheldRole)...)
 			run.files = []string{control.file}
 			// Driving would fail the test at the refusal this looks for.
 			control.scenario.drive = nil
@@ -237,53 +241,128 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		})
 	}
 
-	// The whole-operator run uses the leader-election lock that runtime loading
-	// installs, which records no events. This run uses controller-runtime's own,
-	// as an install without runtime loading does. Its markers hold no core events,
-	// so the leader-election Role must cover them.
-	t.Run("leader-election", func(t *testing.T) {
-		const file = "controller/clusterhealth_controller.go"
-		run := env.newRun(t, "leader-election", markerGrants(t, file))
-		run.files = []string{file}
+	checks := func() []permissionScenario {
+		return []permissionScenario{
+			everyAdapterScenario(), healthCheckScenario(), clusterHealthScenario(), retentionScenario(), sweeperScenario(),
+		}
+	}
+	dns := []permissionScenario{dnsCheckScenario(permissionNamespace), dnsCheckScenario(tenantNamespace)}
+	nodeCertificates := []permissionScenario{nodeCertificateScenario(permissionNamespace), nodeCertificateScenario(tenantNamespace)}
+	nodeHealth := []permissionScenario{nodeHealthScenario(permissionNamespace), nodeHealthScenario(tenantNamespace)}
+	// The manager roles are the union of the cases' markers, and so are the
+	// excuses.
+	excused := map[string]string{}
+	for _, tc := range permissionCases() {
+		maps.Copy(excused, tc.excused)
+	}
+
+	// Without runtime loading, the default, the operator uses controller-runtime's
+	// leader-election lock, which records core events. The lock that runtime
+	// loading installs records none, so only this run shows that the
+	// leader-election Role covers them. No manager role does.
+	t.Run("default-options", func(t *testing.T) {
+		run := env.newRun(t, "default-options", nil)
 		opts := run.options()
 		opts.LeaderElect = true
-		run.start(opts, []string{"ClusterHealth"}, false, []permissionScenario{clusterHealthScenario()})
+		run.start(opts, nil, false, slices.Concat(checks(), dns, nodeCertificates, nodeHealth))
 		run.requireRequested(
 			run.auditStart,
-			auditRequest{grant: grant{"create", "coordination.k8s.io", "leases"}, namespace: permissionNamespace},
+			auditRequest{grant: grant{"create", "coordination.k8s.io", "leases"}, namespace: permissionNamespace, name: run.name},
 			auditRequest{grant: grant{"update", "coordination.k8s.io", "leases"}, namespace: permissionNamespace, name: run.name},
-			auditRequest{grant: grant{"create", "", "events"}, namespace: permissionNamespace},
+			auditRequest{grant: grant{"create", "", "events"}, namespace: permissionNamespace, name: run.name + ".*"},
 		)
 		run.stop()
 		run.requireNoneRefused()
 	})
 
+	// The chart leaves the leader-election Role out with leaderElect=false. Nothing
+	// then writes core events, and nothing else may need that Role.
+	t.Run("without-leader-election", func(t *testing.T) {
+		run := env.newRun(t, "no-leader", nil, leaderElectionRole)
+		run.start(run.options(), nil, false, slices.Concat(checks(), dns[:1], nodeCertificates[:1], nodeHealth[:1]))
+		run.requireRequested(run.auditStart, auditRequest{grant: grant{"create", "events.k8s.io", "events"}, namespace: permissionNamespace})
+		run.stop()
+		run.requireNoneRefused()
+		for g := range run.audit().requested {
+			if g.group == "coordination.k8s.io" || g.group == "" && g.resource == "events" {
+				t.Errorf("the operator requested %s without leader election", g)
+			}
+		}
+	})
+
 	t.Run("shipped-roles", func(t *testing.T) {
-		grants := roleGrants(loadManagerRole(t).Rules)
 		run := env.newRun(t, "shipped", nil)
 		run.wait = wholeWait
 		opts := run.options()
 		opts.LeaderElect = true
 		opts.RuntimeLoading.Enabled = true
 		opts.Metrics.BindAddress = freeAddress(t)
-		scenarios := []permissionScenario{
-			everyAdapterScenario(), healthCheckScenario(), clusterHealthScenario(), retentionScenario(),
-			sweeperScenario(), definitionScenario(definitionSteps{publish: true, evaluate: true, bind: true}),
-			dnsCheckScenario(permissionNamespace), dnsCheckScenario(tenantNamespace),
-			nodeCertificateScenario(permissionNamespace), nodeCertificateScenario(tenantNamespace),
-			nodeHealthScenario(permissionNamespace), nodeHealthScenario(tenantNamespace),
-			metricsScenario(opts.Metrics.BindAddress),
-		}
 		// No components: Run builds its own controllers, as in production.
-		run.start(opts, nil, false, scenarios)
-		// The manager role is the union of the cases' markers, and so are the
-		// excuses.
-		excused := map[string]string{}
-		for _, tc := range permissionCases() {
-			maps.Copy(excused, tc.excused)
-		}
-		run.requireComplete(grants, excused)
+		run.start(opts, nil, false, slices.Concat(checks(), dns, nodeCertificates, nodeHealth, []permissionScenario{
+			definitionScenario(definitionSteps{publish: true, evaluate: true, bind: true}),
+			metricsScenario(opts.Metrics.BindAddress),
+		}))
+		run.requireComplete(run.granted, excused)
 	})
+
+	// Each capability's controller needs its own role, and no other controller
+	// may lean on it. These runs hold the roles of everything else.
+	for _, without := range []struct {
+		name string
+		// run is a short name: the operator shortens long object names, and the
+		// scenarios expect whole ones.
+		run string
+		// controllers do not run, and the operator does not hold their roles.
+		controllers map[string]string
+		scenarios   []permissionScenario
+	}{
+		{
+			name:        "dns-check",
+			run:         "no-dns",
+			controllers: map[string]string{"DNSCheck": capability.DNSCheck},
+			scenarios:   slices.Concat(nodeCertificates, nodeHealth),
+		},
+		{
+			name:        "node-certificate-check",
+			run:         "no-cert",
+			controllers: map[string]string{"NodeCertificateCheck": capability.NodeCertificateCheck},
+			scenarios:   slices.Concat(dns, nodeHealth),
+		},
+		{
+			name:        "node-health-check",
+			run:         "no-health",
+			controllers: map[string]string{"NodeHealthCheck": capability.NodeHealthCheck},
+			scenarios:   slices.Concat(dns, nodeCertificates),
+		},
+		{
+			name: "node-checks",
+			run:  "no-node",
+			controllers: map[string]string{
+				"NodeCertificateCheck": capability.NodeCertificateCheck, "NodeHealthCheck": capability.NodeHealthCheck,
+			},
+			scenarios: dns,
+		},
+	} {
+		t.Run("without/"+without.name, func(t *testing.T) {
+			components := append(wiredControllers(t), "Sweeper")
+			var withheld []string
+			excused := maps.Clone(excused)
+			for controller, id := range without.controllers {
+				if !slices.Contains(components, controller) {
+					t.Fatalf("no controller named %s", controller)
+				}
+				components = slices.DeleteFunc(components, func(c string) bool { return c == controller })
+				withheld = append(withheld, operatorRolePrefix+id)
+				status := grant{"update", fathomv1.GroupVersion.Group, strings.ToLower(controller) + "s/status"}
+				excused[status.String()] = "the core holds the status of every check kind; only this kind's controller writes it"
+			}
+			run := env.newRun(t, without.run, nil, withheld...)
+			run.start(run.options(), components, true, slices.Concat(checks(), without.scenarios, []permissionScenario{
+				definitionScenario(definitionSteps{publish: true, evaluate: true, bind: true}),
+			}))
+			run.requireComplete(run.granted, excused)
+		})
+	}
 }
 
 // TestPermissionCasesCoverEveryMarkerAndController keeps the list above honest:
@@ -299,7 +378,7 @@ func TestPermissionCasesCoverEveryMarkerAndController(t *testing.T) {
 			components[c] = true
 		}
 	}
-	declared := map[grant]bool{}
+	declared := map[string]permissions{}
 	for _, dir := range []string{"internal", "pkg", "cmd", "api"} {
 		root := filepath.Join("..", "..", dir)
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -314,16 +393,26 @@ func TestPermissionCasesCoverEveryMarkerAndController(t *testing.T) {
 			if len(grants) > 0 && !covered[filepath.ToSlash(rel)] {
 				t.Errorf("%s declares permissions but no permission case runs on them", path)
 			}
-			maps.Copy(declared, grants)
+			for role, p := range grants {
+				if _, ok := declared[role]; !ok {
+					declared[role] = noPermissions()
+				}
+				declared[role].add(p)
+			}
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	shipped := roleGrants(loadManagerRole(t).Rules)
-	if !maps.Equal(declared, shipped) {
-		t.Errorf("markers and config/rbac/role.yaml differ; run `task manifests`\nmarkers: %v\nrole: %v", declared, shipped)
+	// The sweeper's role is written once for each adapter that launches probe pods.
+	const sweeping = operatorRolePrefix + capability.ActiveProbes
+	for _, adapter := range []string{"coredns", "node-local-dns", "kube-state-metrics"} {
+		declared[sweeping+"-"+adapter] = declared[sweeping]
+	}
+	delete(declared, sweeping)
+	if shipped := shippedOperatorRoles(t); !maps.EqualFunc(declared, shipped, permissions.equal) {
+		t.Errorf("markers and the manager roles in config/rbac differ; run `task manifests`\nmarkers: %v\nroles: %v", declared, shipped)
 	}
 
 	wired := wiredControllers(t)
@@ -465,13 +554,22 @@ rules:
 	return env
 }
 
-// installShippedRBAC applies everything config/rbac/kustomization.yaml ships,
-// moving its placeholder namespace to the operator namespace as kustomize does.
 func (e *permissionEnv) installShippedRBAC(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{permissionNamespace, tenantNamespace} {
 		e.create(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
+	e.shipped = shippedRBAC(t)
+	for _, obj := range e.shipped {
+		e.create(t, obj.DeepCopy())
+	}
+}
+
+// shippedRBAC reads everything config/default takes from config/rbac, moving its
+// placeholder namespace to the operator namespace as kustomize does.
+func shippedRBAC(t *testing.T) []*unstructured.Unstructured {
+	t.Helper()
+	var shipped []*unstructured.Unstructured
 	var walk func(dir string)
 	walk = func(dir string) {
 		raw, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
@@ -496,12 +594,13 @@ func (e *permissionEnv) installShippedRBAC(t *testing.T) {
 			}
 			for _, obj := range decodeObjects(t, raw) {
 				moveToOperatorNamespace(obj)
-				e.shipped = append(e.shipped, obj)
-				e.create(t, obj.DeepCopy())
+				shipped = append(shipped, obj)
 			}
 		}
 	}
-	walk(filepath.Join("..", "..", "config", "rbac"))
+	root := filepath.Join("..", "..", "config", "rbac")
+	walk(root)
+	return shipped
 }
 
 func moveToOperatorNamespace(obj *unstructured.Unstructured) {
@@ -554,8 +653,10 @@ type permissionRun struct {
 	name    string
 	account string
 	// files hold the markers the run was granted, for messages.
-	files  []string
-	grants map[grant]bool
+	files []string
+	// granted is what the operator's own generated roles, or the markers in
+	// their place, allow.
+	granted permissions
 	// publish lets an administrator publish runtime definitions, as the
 	// operator's own reconciler would.
 	publish bool
@@ -574,46 +675,95 @@ type permissionRun struct {
 	stopped  bool
 	// auditStart is where this run begins in the audit log.
 	auditStart int64
+	// logged are this account's requests in the log, which is read up to logEnd.
+	logged []loggedRequest
+	logEnd int64
 }
 
-// newRun creates the identity the operator runs as. With nil grants that is the
-// shipped ServiceAccount with the shipped bindings. Otherwise it is a new one
-// with the given grants in place of manager-role; the other roles bound to the
-// operator (leader election, impersonation, metrics) are written by hand or
-// generated from the adapters, not from markers, so it gets them unchanged,
-// apart from the ones named in withheld.
+// newRun creates the identity the operator runs as. With nil markers that is the
+// shipped ServiceAccount with the shipped bindings, or, when roles are withheld, a
+// new one with every other binding. With markers it is a new one with those grants
+// in place of every role that is generated from markers; the other roles bound to
+// the operator are written by hand or generated from the adapters, so it gets them
+// unchanged, apart from the ones named in withheld.
 //
 // The operator authenticates with its own token. An administrator impersonating
 // the account would not do: the reader clients replace the impersonated user, so
 // the administrator's permission would authorize the switch to a reader.
-func (e *permissionEnv) newRun(t *testing.T, name string, grants map[grant]bool, withheld ...string) *permissionRun {
+func (e *permissionEnv) newRun(t *testing.T, name string, markers *permissions, withheld ...string) *permissionRun {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	r := &permissionRun{T: t, env: e, name: "perm-" + name, account: operatorAccount, ctx: ctx, cancel: cancel, wait: caseWait, withheld: withheld, grants: grants, wirings: make(chan *runtimeWiring, 1)}
-	if grants != nil {
+	r := &permissionRun{T: t, env: e, name: "perm-" + name, account: operatorAccount, ctx: ctx, cancel: cancel, wait: caseWait, withheld: withheld, wirings: make(chan *runtimeWiring, 1)}
+	if markers != nil || len(withheld) > 0 {
 		r.account = r.name
 		e.create(t, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: r.account, Namespace: permissionNamespace}})
-		e.create(t, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: r.account}, Rules: grantRules(grants)})
-		e.create(t, &rbacv1.ClusterRoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: r.account},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: r.account},
-			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: r.account, Namespace: permissionNamespace}},
-		})
-		r.copyOtherBindings()
+	}
+	if markers != nil {
+		r.granted = *markers
+		r.grant(r.account, r.granted)
+		r.copyBindings(func(role string) bool { return !strings.HasPrefix(role, operatorRolePrefix) })
 	} else {
-		r.grants = roleGrants(loadManagerRole(t).Rules)
+		roles := shippedOperatorRoles(t)
+		for _, role := range withheld {
+			if role == leaderElectionRole {
+				continue // Written by hand, so it is not among these.
+			}
+			if _, ok := roles[role]; !ok {
+				t.Fatalf("there is no role %s to withhold", role)
+			}
+			delete(roles, role)
+		}
+		r.granted = sum(roles)
+		if len(withheld) > 0 {
+			r.copyBindings(func(string) bool { return true })
+		}
 	}
 	r.token = r.tokenFor(permissionNamespace, r.account, nil)
 	r.cfg = &rest.Config{
 		Host:            e.cfg.Host,
 		BearerToken:     r.token,
 		TLSClientConfig: rest.TLSClientConfig{CAData: e.cfg.CAData},
+		// As ctrl.GetConfig sets it: no limit on the client's side.
+		QPS: -1,
 	}
 	return r
 }
 
-func (r *permissionRun) copyOtherBindings() {
+// grant gives this run's account the permissions, in roles called name.
+func (r *permissionRun) grant(name string, p permissions) {
+	r.Helper()
+	subjects := []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: r.account, Namespace: permissionNamespace}}
+	cluster := metav1.ObjectMeta{Name: name}
+	r.env.create(r.T, &rbacv1.ClusterRole{ObjectMeta: cluster, Rules: grantRules(p.cluster)})
+	r.env.create(r.T, &rbacv1.ClusterRoleBinding{
+		ObjectMeta: cluster, Subjects: subjects,
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+	})
+	if len(p.operatorNamespace) == 0 {
+		return
+	}
+	namespaced := metav1.ObjectMeta{Name: name, Namespace: permissionNamespace}
+	r.env.create(r.T, &rbacv1.Role{ObjectMeta: namespaced, Rules: grantRules(p.operatorNamespace)})
+	r.env.create(r.T, &rbacv1.RoleBinding{
+		ObjectMeta: namespaced, Subjects: subjects,
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: name},
+	})
+}
+
+// unusedAlone names the handwritten roles that a controller running alone does
+// without, so that they cannot stand in for a marker it lacks. Runtime loading
+// needs leader election.
+func unusedAlone(withRuntime bool) []string {
+	if withRuntime {
+		return []string{metricsRole}
+	}
+	return []string{metricsRole, leaderElectionRole}
+}
+
+// copyBindings gives this run's account the operator's shipped roles that want
+// accepts, apart from the withheld ones.
+func (r *permissionRun) copyBindings(want func(role string) bool) {
 	r.Helper()
 	copied := 0
 	for _, obj := range r.env.shipped {
@@ -622,7 +772,7 @@ func (r *permissionRun) copyOtherBindings() {
 		}
 		subjects, _, _ := unstructured.NestedSlice(obj.Object, "subjects")
 		role, _, _ := unstructured.NestedString(obj.Object, "roleRef", "name")
-		if len(subjects) != 1 || subjects[0].(map[string]any)["name"] != operatorAccount || role == managerRoleName || slices.Contains(r.withheld, role) {
+		if len(subjects) != 1 || subjects[0].(map[string]any)["name"] != operatorAccount || !want(role) || slices.Contains(r.withheld, role) {
 			continue
 		}
 		binding := obj.DeepCopy()
@@ -635,7 +785,7 @@ func (r *permissionRun) copyOtherBindings() {
 		copied++
 	}
 	if copied == 0 {
-		r.Fatal("found no other operator bindings in config/rbac")
+		r.Fatal("found no operator bindings in config/rbac")
 	}
 }
 
@@ -753,22 +903,40 @@ func (r *permissionRun) start(opts Options, components []string, withRuntime boo
 // are created can be refused.
 func (r *permissionRun) waitForRoles() {
 	r.Helper()
-	checks := []authorizationv1.ResourceAttributes{
-		{Verb: "get", Group: "coordination.k8s.io", Resource: "leases", Namespace: permissionNamespace},
-		{Verb: "create", Group: "authentication.k8s.io", Resource: "tokenreviews"},
+	var checks []authorizationv1.ResourceAttributes
+	if !slices.Contains(r.withheld, metricsRole) {
+		checks = append(checks, authorizationv1.ResourceAttributes{Verb: "create", Group: "authentication.k8s.io", Resource: "tokenreviews"})
 	}
-	for g := range r.grants {
-		// One ClusterRole holds them all, so one stands for the rest.
-		resource, subresource, _ := strings.Cut(g.resource, "/")
+	if !slices.Contains(r.withheld, leaderElectionRole) {
 		checks = append(checks, authorizationv1.ResourceAttributes{
-			Verb: g.verb, Group: g.group, Resource: resource, Subresource: subresource,
+			Verb: "get", Group: "coordination.k8s.io", Resource: "leases", Namespace: permissionNamespace,
 		})
-		break
 	}
-	if !slices.Contains(r.withheld, "addon-impersonator") {
-		checks = append(checks, authorizationv1.ResourceAttributes{
-			Verb: "impersonate", Resource: "serviceaccounts", Name: "addon-coredns", Namespace: permissionNamespace,
-		})
+	add := func(grants map[grant]bool, namespace string) {
+		for g := range grants {
+			resource, subresource, _ := strings.Cut(g.resource, "/")
+			checks = append(checks, authorizationv1.ResourceAttributes{
+				Verb: g.verb, Group: g.group, Resource: resource, Subresource: subresource, Namespace: namespace,
+			})
+		}
+	}
+	add(r.granted.cluster, "")
+	add(r.granted.operatorNamespace, permissionNamespace)
+	impersonators := 0
+	for _, obj := range r.env.shipped {
+		reader, ok := strings.CutPrefix(obj.GetName(), "addon-impersonator-")
+		if !ok || obj.GetKind() != "Role" {
+			continue
+		}
+		impersonators++
+		if !slices.Contains(r.withheld, obj.GetName()) {
+			checks = append(checks, authorizationv1.ResourceAttributes{
+				Verb: "impersonate", Resource: "serviceaccounts", Name: "addon-" + reader, Namespace: permissionNamespace,
+			})
+		}
+	}
+	if want := len(BuiltInAdapters()); impersonators != want {
+		r.Fatalf("found %d impersonation Roles, want %d", impersonators, want)
 	}
 	for _, check := range checks {
 		r.waitAllowed(check)
@@ -872,7 +1040,7 @@ For a request made as a reader account, extend RBACRules in its adapter, then ru
 
 // requireComplete waits until every grant was requested, apart from the excused
 // ones, then stops the operator and requires that nothing was refused.
-func (r *permissionRun) requireComplete(grants map[grant]bool, excused map[string]string) {
+func (r *permissionRun) requireComplete(grants permissions, excused map[string]string) {
 	r.Helper()
 	missing := func() []string { return unexplained(grants, r.audit().requested, excused) }
 	for deadline := time.Now().Add(r.wait); len(missing()) > 0 && time.Now().Before(deadline); {

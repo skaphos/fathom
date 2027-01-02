@@ -26,14 +26,18 @@ Read at `2de0fda`; R1 was completed from PR 1's test. "Tested" means tried in a 
   already granted every one of them. That is also why nothing showed it before. The
   ServiceAccount read matters most: only the two node controllers declared it, so dropping
   their markers would have failed every `AddonCheck`. Reader accounts live in the operator
-  namespace, so the core needs only a Role there, with the cache limited to match when no
-  node check is on.
+  namespace, so the core will need only a Role there once the cache is limited to match when
+  no node check is on (T035). Until then it needs the read in every namespace: PR 2 tried the
+  Role alone, and every `AddonCheck` failed without a node check's role beside it.
 - **Misplaced**: ConfigMap `delete` sits in the leader-election Role and its chart copy,
   but serves node reports. The chart renders it only with `leaderElect`, so an install with
   node checks and no leader election lacks it. It moves to the node checks.
 - **Unused**: the node controllers declared pod `get` and only list; PR 1 removed it. Two more
   grants were requested by no scenario: cluster-wide `create` and `patch` on core-group
-  events, and `get` and `patch` on every `/status`. T064 decides both.
+  events, and `get` and `patch` on every `/status`. PR 2 added a run with runtime loading
+  off, where the leader-election lock does record core events, removed both grants, and saw
+  no refused request in any run. `TestNothingNeedsTheRemovedGrants` searches the code for any
+  call that could need them. They stay removed, and `RELEASE.md` says how to restore them.
 - **Mixed in adapters**: coredns, node-local-dns and kube-state-metrics `get` pods only
   through `probe.Launcher`, and kube-state-metrics reads its Service only in
   `metrics_endpoint`. Their passive rules grant these today. CoreDNS's Service read is
@@ -102,7 +106,12 @@ A Subscription can set environment variables; permissions come from the bundle (
 OLM's `subscription-config.md`). operator-sdk v1.42.3 collects the rules of every
 ClusterRole bound to the Deployment's ServiceAccount into one `clusterPermissions` entry,
 and Roles likewise (read: `applyClusterRoles`, `applyRoles`), so the split should give the
-same CSV permissions. PR 2 confirms it by building a bundle.
+same CSV permissions.
+
+PR 2 confirmed it: the bundle built from `fe1ece0` and the one built after the split give
+every ServiceAccount the same permissions, apart from the two grants T064 removed (R1).
+`TestDefaultInstallPermissions/olm` in `scripts/capability_rbac_test.go` keeps the comparison;
+CI installs operator-sdk for it.
 
 ## R6. No permission check at start
 

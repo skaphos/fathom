@@ -105,12 +105,12 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 	return []adapter.PolicyRule{
 		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get"},
 			Justification: "Get the CoreDNS Deployment (and the DNS autoscaler Deployment when policy names one) by name to score replica/rollout readiness. get only — a policy-overridable name still resolves to one named Get; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"},
-			Justification: "List the CoreDNS Pods by label selector for restart counts and readiness (list, because Pod names are dynamic), and Get the short-lived DNS probe Pod while polling it to completion. Read-only."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"},
+			Justification: "List the CoreDNS Pods by label selector for restart counts and readiness. list (not get) because Pod names are dynamic; read-only."},
 		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get"},
 			Justification: "Get the cluster DNS Service by name to confirm it has a cluster IP. get only — a single named Get; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete"},
-			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check to measure resolution from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe real in-cluster DNS. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete", "get"}, Capability: adapter.CapabilityActiveProbes,
+			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check to measure resolution from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod, and get polls it to completion; no in-process read can observe real in-cluster DNS. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
 		{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"list"},
 			Justification: "List the EndpointSlices labeled with the DNS Service name to confirm it has ready backends. list (not get) because slice names are dynamic; read-only."},
 	}
@@ -118,7 +118,7 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 
 // CoreDNS's cluster permissions live on this adapter's per-addon
 // ServiceAccount (RBACRules above), generated into
-// config/rbac/addons/addon-coredns.yaml. In-cluster, the adapter's
+// config/rbac/capabilities/addon-coredns/. In-cluster, the adapter's
 // client impersonates that ServiceAccount (SKA-58), so its probe-pod
 // create;delete is authorized by those rules. The operator ServiceAccount holds
 // its own pod create;delete for DNSCheck and the probe sweeper; this adapter

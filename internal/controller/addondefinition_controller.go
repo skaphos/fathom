@@ -106,7 +106,7 @@ type AddonDefinitionReconciler struct {
 // administrator grants authority out of band and this controller only observes
 // it. Bindings and their reader ServiceAccounts are watched and read.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 

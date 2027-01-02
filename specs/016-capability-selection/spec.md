@@ -19,15 +19,15 @@ documents why the default permissions are broad.
 
 ## What exists today
 
-The manager always starts every controller and registers all 16 built-in adapters.
+The manager always starts every controller and registers all 18 built-in adapters.
 The operator has one ClusterRole holding the sum of what they need, and may
-impersonate all 16 adapter reader accounts. Helm's `rbac.create` is all or nothing;
+impersonate all 18 adapter reader accounts. Helm's `rbac.create` is all or nothing;
 kustomize and OLM have no switch. Removing a grant by hand produces permission
 errors that do not say the capability was turned off on purpose.
 
 ## Capabilities
 
-There are 20. Each can be turned on or off on its own.
+There are 22. Each can be turned on or off on its own.
 
 | Capability | What it does | Writes it needs |
 |---|---|---|
@@ -35,7 +35,7 @@ There are 20. Each can be turned on or off on its own.
 | `active-probes` | Lets adapters do more than read: probe pods for coredns, node-local-dns and kube-state-metrics, and the cert-manager admission dry run | reader accounts create and delete pods, and create cert-manager `Certificate` and `Issuer`; the operator deletes leftover probe pods |
 | `node-certificate-check` | Runs node agents for `NodeCertificateCheck` | DaemonSets, ServiceAccounts, Roles, RoleBindings, NetworkPolicies, ConfigMaps, admission policies |
 | `node-health-check` | Runs node agents for `NodeHealthCheck` | the same set |
-| `addon-<name>`, 16 of them | Runs one built-in adapter as its own reader account | none of its own; impersonation of that one account |
+| `addon-<name>`, 18 of them | Runs one built-in adapter as its own reader account | none of its own; impersonation of that one account |
 
 **What turning things off is worth.** The operator token's power drops materially once
 it can no longer run pods, which #400 describes as equivalent to cluster-admin. Three
@@ -58,7 +58,7 @@ creates the access reviews that protect the metrics endpoint.
 
 **Later capabilities.** Spec 015 plans on-demand check runs as a capability that is
 off while it is alpha. A capability can therefore declare its own default. "On by
-default" describes the 20 above.
+default" describes the 22 above.
 
 Exact permissions: [contracts/permissions.md](contracts/permissions.md).
 
@@ -199,11 +199,11 @@ existing e2e suite.
 
 **Selection**
 
-- **FR-001**: Each of the 20 capabilities MUST be switchable independently; the core
+- **FR-001**: Each of the 22 capabilities MUST be switchable independently; the core
   MUST NOT be.
 - **FR-002**: A selection MUST be able to turn off everything it does not list,
   including later capabilities. Otherwise an unlisted capability uses its own default,
-  which is "on" for the 20 that exist today.
+  which is "on" for the 22 that exist today.
 - **FR-003**: The selection MUST use the normal configuration model and take effect at
   manager start.
 - **FR-004**: Unknown capabilities, invalid states and unusable combinations MUST be

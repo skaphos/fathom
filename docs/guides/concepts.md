@@ -49,7 +49,7 @@ rest are projection and history layers.
 
 | Kind | What you use it for | Drives work? |
 | --- | --- | --- |
-| **`AddonCheck`** | Declare a check against one add-on (cert-manager, CoreDNS, Cilium, Argo CD, and thirteen more). Selects an adapter via `spec.addonType`. | Yes — via its adapter |
+| **`AddonCheck`** | Declare a check against one add-on (cert-manager, CoreDNS, Cilium, Argo CD, and fourteen more). Selects an adapter via `spec.addonType`. | Yes — via its adapter |
 | **`NodeCertificateCheck`** *(newer kind — see note below)* | Declare an on-disk certificate-expiry scan across your nodes. | Yes — via the node-agent DaemonSet |
 | **`HealthCheck`** | Wrap one check and mirror its status into a uniform shape so it can be aggregated. | No |
 | **`ClusterHealth`** | Aggregate many `HealthCheck`s into one worst-case verdict. | No |
