@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skaphos/fathom/internal/probe"
 )
 
 func TestJoin(t *testing.T) {
@@ -865,4 +867,12 @@ func withFlagReset(t *testing.T, args []string) {
 	flag.CommandLine = flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flag.CommandLine.SetOutput(io.Discard)
 	os.Args = args
+}
+
+// Adapters report the default record type themselves when no probe ran, so the
+// two defaults must agree.
+func TestDefaultRecordTypeMatchesTheLauncher(t *testing.T) {
+	if recordHost != probe.DefaultRecordType {
+		t.Errorf("probe binary defaults to %q, the launcher package says %q", recordHost, probe.DefaultRecordType)
+	}
 }

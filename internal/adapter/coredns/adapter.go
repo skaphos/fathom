@@ -363,10 +363,12 @@ func (a Adapter) checkDNSResolution(ctx context.Context, req adapter.Request, po
 		// required" error per target from probe.Pod.
 		checks := make([]adapter.CheckResult, 0, len(targets))
 		for _, name := range targets {
-			checks = append(checks, skipped(
+			c := skipped(
 				adapter.TargetRef{Kind: "DNSName", Name: name},
 				"probe namespace is required; set the probeNamespace threshold or run the AddonCheck in a namespace",
-			))
+			)
+			c.Details = lookupDetails(name)
+			checks = append(checks, c)
 		}
 		return checks
 	}
@@ -379,6 +381,13 @@ func (a Adapter) checkDNSResolution(ctx context.Context, req adapter.Request, po
 		checks = append(checks, runDNSProbe(ctx, launcher, image, namespace, name, timeout))
 	}
 	return checks
+}
+
+// lookupDetails identifies one lookup. Every outcome carries them, including
+// those where no probe ran to report them, because report history tells checks
+// apart by them.
+func lookupDetails(target string) map[string]string {
+	return map[string]string{"target": target, "recordType": probe.DefaultRecordType}
 }
 
 // runDNSProbe launches a single probe pod for one target and returns its
@@ -397,10 +406,8 @@ func runDNSProbe(ctx context.Context, launcher dnsProbeLauncher, image, namespac
 	}
 	result, err := launcher.Run(ctx, probeReq)
 	duration := time.Since(started)
-	details := map[string]string{
-		"latencyMillis": strconv.FormatInt(duration.Milliseconds(), 10),
-		"target":        target,
-	}
+	details := lookupDetails(target)
+	details["latencyMillis"] = strconv.FormatInt(duration.Milliseconds(), 10)
 	if err != nil {
 		details["error"] = err.Error()
 		return check(targetRef, adapter.OutcomeError, "DNS probe pod execution failed", details, started)

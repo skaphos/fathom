@@ -108,6 +108,11 @@ type Request struct {
 	OwnerReferences []metav1.OwnerReference
 }
 
+// DefaultRecordType is the record type a dns-mode probe looks up, and reports in
+// its details, when Request.RecordType is empty. It mirrors the probe binary's
+// -record-type default.
+const DefaultRecordType = "Host"
+
 // DNSSource is the resolver vantage point a dns-mode probe queries from.
 type DNSSource string
 
