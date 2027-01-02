@@ -127,8 +127,9 @@ fi
 # Classify findings against the allowlist and render the report. Kept in
 # python3 because the crdify report is JSON and jq is not a repo dependency.
 # The allowlist parser understands exactly the format the file documents: a
-# flat list of flat key/value mappings.
-python3 - "$workdir" "$allowlist" "${compared[@]}" <<'PYEOF'
+# flat list of flat key/value mappings. Isolated mode (-I): only the standard
+# library is imported, whatever the working directory holds.
+python3 -I - "$workdir" "$allowlist" "${compared[@]}" <<'PYEOF'
 import json
 import os
 import re
