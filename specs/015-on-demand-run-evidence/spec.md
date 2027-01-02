@@ -10,7 +10,7 @@ SPDX-License-Identifier: MIT
 **Created**: 2027-01-01
 
 **Status**: Accepted on 2027-01-01 by Shawn Stratton. The pull request review then
-led to a change of D2 and D7, marked below, which awaits their confirmation.
+led to a change of D2 and D7, marked below, which they accepted the same day.
 
 **Input**: One specification for #423 (completion evidence for each on-demand
 run) and #426 (let automation request a run without rights to edit the check),

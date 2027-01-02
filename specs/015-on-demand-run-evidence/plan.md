@@ -8,8 +8,8 @@ SPDX-License-Identifier: MIT
 **Branch**: `docs/423-on-demand-run-spec` | **Date**: 2027-01-01 | **Spec**: [spec.md](spec.md)
 
 **Input**: Feature specification from `specs/015-on-demand-run-evidence/spec.md`,
-with decisions D1 to D7 accepted on 2027-01-01, and D2 and D7 changed after the
-pull request review. That change awaits confirmation.
+with decisions D1 to D7 accepted on 2027-01-01. D2 and D7 were changed after the
+pull request review, and the change was accepted the same day.
 
 ## Summary
 
