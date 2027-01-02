@@ -69,11 +69,15 @@ jobs:
     #   id-token:write      - mint the OIDC token for keyless cosign signing + attestations
     #   attestations:write  - record build provenance (actions/attest-build-provenance) and
     #                         SBOM attestations (actions/attest)
+    #   actions:read        - read the CI and e2e runs again before building (see the
+    #                         third step); the same reads, for the same reasons, as in
+    #                         the checks job
     permissions:
       contents: write
       packages: write
       id-token: write
       attestations: write
+      actions: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +90,16 @@ jobs:
         # It complements the tag ruleset (RELEASE.md, "Who can trigger a
         # release").
         run: ./scripts/check-release-commit.sh "${GITHUB_REF_NAME}" HEAD
+
+      - name: Check CI and e2e are still green on this commit
+        # Again, and before anything is built: "Re-run failed jobs" re-runs
+        # this job without the checks job once that one has passed, and a CI
+        # or e2e run can have been re-run and gone red in between. The checks
+        # job has done the waiting, so this gives up after five minutes.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CI_TIMEOUT: "300"
+        run: ./scripts/check-release-ci.sh HEAD
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

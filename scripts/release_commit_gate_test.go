@@ -256,8 +256,9 @@ func TestReleaseCommitFailsClosed(t *testing.T) {
 //
 // The shape it holds the workflow to: it runs for v* tag pushes only; a
 // read-only checks job runs both gates and nothing else; the release job needs
-// it and runs the commit gate again before anything else; every other job
-// needs the release job. Environment variables are set only where listed
+// it and runs both gates again before anything else, because a re-run of the
+// release job alone does not run the checks job again; every other job needs
+// the release job. Environment variables are set only where listed
 // here, because one such as BASH_ENV or PATH changes what a gate step runs.
 //
 // It reads the file strictly. A repeated key, a second YAML document or both
@@ -342,6 +343,22 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 		allowOnly(name+" job", job, allowed...)
 	}
 
+	// checkCIGate holds the third step of a job to the CI gate, with exactly
+	// the environment given. The script's settings only change how long it
+	// waits, and GITHUB_API_URL where it asks; none has a place here beyond
+	// what is listed.
+	checkCIGate := func(job string, steps []any, env map[string]any) {
+		gate, _ := steps[2].(map[string]any)
+		if gate["run"] != "./scripts/"+releaseCIGate+" HEAD" {
+			problems = append(problems, job+" job: third step is not the CI gate")
+		}
+		allowOnly(job+" CI gate step", gate, "name", "run", "env")
+		if !reflect.DeepEqual(gate["env"], env) {
+			problems = append(problems, job+" CI gate step env is not as pinned")
+		}
+	}
+	const token = "${{ github.token }}"
+
 	checks := jobs["checks"]
 	// The job that waits holds no write scope, and the job that can write
 	// does not start until it has passed.
@@ -352,22 +369,24 @@ func releaseWorkflowProblems(t *testing.T, raw string) []string {
 		problems = append(problems, "checks job is not the checkout and the two gates")
 	} else {
 		checkCommitGate("checks", steps)
-		gate, _ := steps[2].(map[string]any)
-		if gate["run"] != "./scripts/"+releaseCIGate+" HEAD" {
-			problems = append(problems, "checks job: third step is not the CI gate")
-		}
-		allowOnly("checks CI gate step", gate, "name", "run", "env")
-		// The script's other settings only change how long it waits; they
-		// still have no place here.
-		if !reflect.DeepEqual(gate["env"], map[string]any{"GH_TOKEN": "${{ github.token }}"}) {
-			problems = append(problems, "checks CI gate step env is not GH_TOKEN alone")
-		}
+		checkCIGate("checks", steps, map[string]any{"GH_TOKEN": token})
 	}
 
-	if steps, _ := jobs["release"]["steps"].([]any); len(steps) < 2 {
-		problems = append(problems, "release job lacks the checkout and the commit gate")
+	// The release job runs both gates again as its first steps. The checks
+	// job has done the waiting, so here the CI gate gives up after five
+	// minutes. The job's scopes are pinned: what it publishes and signs with,
+	// plus actions: read for that gate.
+	release := jobs["release"]
+	if !reflect.DeepEqual(release["permissions"], map[string]any{
+		"contents": "write", "packages": "write", "id-token": "write", "attestations": "write", "actions": "read",
+	}) {
+		problems = append(problems, "release job permissions are not as pinned")
+	}
+	if steps, _ := release["steps"].([]any); len(steps) < 3 {
+		problems = append(problems, "release job lacks the checkout and the two gates")
 	} else {
 		checkCommitGate("release", steps)
+		checkCIGate("release", steps, map[string]any{"GH_TOKEN": token, "RELEASE_CI_TIMEOUT": "300"})
 	}
 	return problems
 }
@@ -421,6 +440,7 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		public     = "\n  verify-public:\n"
 		commitGate = "      - name: Check the tag is a release commit on main\n"
 		ciGate     = "      - name: Wait for CI and the full e2e suite to pass on this commit\n"
+		recheck    = "      - name: Check CI and e2e are still green on this commit\n"
 		fetch      = "          fetch-depth: 0\n"
 		ciRun      = "        run: ./scripts/check-release-ci.sh HEAD\n"
 		token      = "          GH_TOKEN: ${{ github.token }}\n"
@@ -459,6 +479,15 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"release gate continue-on-error", "release", commitGate, commitGate + "        continue-on-error: true\n", "release commit gate step sets continue-on-error"},
 		{"release gate shell", "release", commitGate, commitGate + "        shell: bash {0} || true\n", "release commit gate step sets shell"},
 		{"release step before gate", "release", commitGate, "      - run: echo early\n" + commitGate, "release job: second step is not the commit gate"},
+		{"release step between gates", "release", recheck, "      - run: echo between\n" + recheck, "release job: third step is not the CI gate"},
+		{"release CI gate result ignored", "release", ciRun, "        run: ./scripts/check-release-ci.sh HEAD || true\n", "release job: third step is not the CI gate"},
+		{"release CI gate if", "release", recheck, recheck + "        if: github.run_attempt == 1\n", "release CI gate step sets if"},
+		{"release CI gate continue-on-error", "release", recheck, recheck + "        continue-on-error: true\n", "release CI gate step sets continue-on-error"},
+		{"release CI gate shell", "release", recheck, recheck + "        shell: bash {0} || true\n", "release CI gate step sets shell"},
+		{"release CI gate pointed elsewhere", "release", token, token + "          GITHUB_API_URL: https://example.test\n", "release CI gate step env is not as pinned"},
+		{"release CI gate timeout", "release", "          RELEASE_CI_TIMEOUT: \"300\"\n", "          RELEASE_CI_TIMEOUT: \"0\"\n", "release CI gate step env is not as pinned"},
+		{"release without actions: read", "release", "      actions: read\n", "", "release job permissions are not as pinned"},
+		{"release with another scope", "release", "      actions: read\n", "      actions: write\n", "release job permissions are not as pinned"},
 
 		{"dependent job if", "verify-public", public, public + "    if: always()\n", "verify-public job sets if"},
 		{"independent job", "verify-public", "    needs: release\n", "", "verify-public job does not need the release job"},
@@ -480,8 +509,8 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		{"CI gate if", "checks", ciGate, ciGate + "        if: false\n", "checks CI gate step sets if"},
 		{"CI gate continue-on-error", "checks", ciGate, ciGate + "        continue-on-error: true\n", "checks CI gate step sets continue-on-error"},
 		{"CI gate shell", "checks", ciGate, ciGate + "        shell: bash {0} || true\n", "checks CI gate step sets shell"},
-		{"CI gate setting", "checks", token, token + "          RELEASE_CI_TIMEOUT: 0\n", "checks CI gate step env is not GH_TOKEN alone"},
-		{"CI gate pointed elsewhere", "checks", token, token + "          GITHUB_API_URL: https://example.test\n", "checks CI gate step env is not GH_TOKEN alone"},
+		{"CI gate setting", "checks", token, token + "          RELEASE_CI_TIMEOUT: 0\n", "checks CI gate step env is not as pinned"},
+		{"CI gate pointed elsewhere", "checks", token, token + "          GITHUB_API_URL: https://example.test\n", "checks CI gate step env is not as pinned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edited := editJob(t, readReleaseWorkflow(t), tc.job, tc.old, tc.new)
@@ -491,16 +520,25 @@ func TestReleaseWorkflowCheckDetectsBypasses(t *testing.T) {
 		})
 	}
 
-	t.Run("CI gate removed", func(t *testing.T) {
-		workflow := readReleaseWorkflow(t)
-		start, end := strings.Index(workflow, ciGate), strings.Index(workflow, ciRun)
-		if start < 0 || end < start {
-			t.Fatal("release.yml does not contain the CI gate step")
-		}
-		edited := workflow[:start] + workflow[end+len(ciRun):]
-		const want = "checks job is not the checkout and the two gates"
-		if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, want) {
-			t.Errorf("problems = %q, want %q", problems, want)
-		}
-	})
+	// Each CI gate step, cut out whole: from its name to its run line.
+	for _, tc := range []struct{ name, step, want string }{
+		{"checks CI gate removed", ciGate, "checks job is not the checkout and the two gates"},
+		{"release CI gate removed", recheck, "release job: third step is not the CI gate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workflow := readReleaseWorkflow(t)
+			start := strings.Index(workflow, tc.step)
+			if start < 0 {
+				t.Fatalf("release.yml does not contain the step %q", tc.step)
+			}
+			end := strings.Index(workflow[start:], ciRun)
+			if end < 0 {
+				t.Fatalf("the step %q does not run the CI gate", tc.step)
+			}
+			edited := workflow[:start] + workflow[start+end+len(ciRun):]
+			if problems := releaseWorkflowProblems(t, edited); !slices.Contains(problems, tc.want) {
+				t.Errorf("problems = %q, want %q", problems, tc.want)
+			}
+		})
+	}
 }

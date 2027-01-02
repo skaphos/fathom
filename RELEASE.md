@@ -85,8 +85,11 @@ Tag creation triggers `.github/workflows/release.yml`, which:
    commit and stops unless both passed (see
    [CI and e2e must pass first](#ci-and-e2e-must-pass-first)). The `release`
    job, which does everything below, starts only when this job has passed.
-2. Runs `scripts/check-release-commit.sh` again on the `release` job's own
-   checkout, before anything is built, pushed or signed.
+2. Runs both scripts again on the `release` job's own checkout, before
+   anything is built, pushed or signed. They run again because re-running a
+   failed `release` job does not re-run a `checks` job that passed. Here
+   `scripts/check-release-ci.sh` gives up after five minutes: the `checks` job
+   has done the waiting.
 3. Builds and pushes the operator image (`fathom-operator:vX.Y.Z`) to GHCR as a
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
 4. Builds and pushes the probe image (`fathom-probe:vX.Y.Z`) to GHCR as a
@@ -667,6 +670,11 @@ Also remove any volume mounted only for that certificate. The
   rebuilds it and replaces any images it had already pushed. Do not use
   **Re-run all jobs** once the `release` job has published: it builds again and
   points the published tags at new digests.
+- A re-run of the `release` job checks CI and e2e again before it builds
+  anything. If either run was re-run in the meantime and is red, or has been
+  running for more than five minutes, the retry stops at the step "Check CI and
+  e2e are still green on this commit". Get that run green, then use **Re-run
+  failed jobs** again.
 - If the `checks` job failed, nothing was published. See
   [If CI or e2e did not pass](#if-ci-or-e2e-did-not-pass).
 - A re-run uses the workflow from the tagged commit, so a fix merged to `main`
@@ -684,7 +692,9 @@ Also remove any volume mounted only for that certificate. The
 ### If CI or e2e did not pass
 
 The `checks` job log names each run it judged, with a link. Nothing was
-published, so there is nothing to clean up. Leave the tag where it is.
+published, so there is nothing to clean up. Leave the tag where it is. On a
+retry of the `release` job, the same lines are in its third step, and whatever
+the failed first attempt pushed stays as it is until the retry gets through.
 
 - **A run failed on a flake, or was cancelled.** Open that run and re-run its
   failed or cancelled jobs. Then use **Re-run failed jobs** on the Release run.
