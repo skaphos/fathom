@@ -274,7 +274,7 @@ type RuntimeAttempt struct {
 
 // The authority and publication fences read the definition, its binding and the
 // dedicated reader directly, and list bindings to prove the reader is not
-// shared. The Lease read uses the namespaced leader-election Role.
+// shared.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get

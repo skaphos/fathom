@@ -110,7 +110,25 @@ func (e auditEvent) refusedBy() string {
 	}
 }
 
+// auditEnd is the current end of the audit log. An assertion that an action
+// causes a request starts there, so that the same request made earlier for
+// another reason does not count.
+func (r *permissionRun) auditEnd() int64 {
+	r.Helper()
+	info, err := os.Stat(r.env.auditPath)
+	if err != nil {
+		r.Fatal(err)
+	}
+	return info.Size()
+}
+
+// audit reads this run's part of the log.
 func (r *permissionRun) audit() auditSummary {
+	r.Helper()
+	return r.auditFrom(r.auditStart)
+}
+
+func (r *permissionRun) auditFrom(start int64) auditSummary {
 	r.Helper()
 	summary := auditSummary{requested: map[grant]bool{}}
 	file, err := os.Open(r.env.auditPath)
@@ -118,7 +136,7 @@ func (r *permissionRun) audit() auditSummary {
 		r.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := file.Seek(r.auditStart, io.SeekStart); err != nil {
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
 		r.Fatal(err)
 	}
 	raw, err := io.ReadAll(file)

@@ -38,7 +38,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/skaphos/fathom/internal/adapter/impersonation"
-	"github.com/skaphos/fathom/internal/controller"
 	"github.com/skaphos/fathom/internal/probe"
 )
 
@@ -249,6 +248,7 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		opts.LeaderElect = true
 		run.start(opts, []string{"ClusterHealth"}, false, []permissionScenario{clusterHealthScenario()})
 		run.requireRequested(
+			run.auditStart,
 			auditRequest{grant: grant{"create", "coordination.k8s.io", "leases"}, namespace: permissionNamespace},
 			auditRequest{grant: grant{"update", "coordination.k8s.io", "leases"}, namespace: permissionNamespace, name: run.name},
 			auditRequest{grant: grant{"create", "", "events"}, namespace: permissionNamespace},
@@ -548,9 +548,10 @@ type permissionRun struct {
 	files  []string
 	grants map[grant]bool
 	// publish lets an administrator publish runtime definitions, as the
-	// reconciler sent on publisher would.
-	publish   bool
-	publisher chan *controller.AddonDefinitionReconciler
+	// operator's own reconciler would.
+	publish bool
+	// wirings receives the runtime wiring once Run has built the controllers.
+	wirings chan *runtimeWiring
 	// withheld are the operator's roles this run does not hold.
 	withheld []string
 	// expected are refusals the documentation describes, each for one object.
@@ -580,7 +581,7 @@ func (e *permissionEnv) newRun(t *testing.T, name string, grants map[grant]bool,
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	r := &permissionRun{T: t, env: e, name: "perm-" + name, account: operatorAccount, ctx: ctx, cancel: cancel, wait: caseWait, withheld: withheld, grants: grants, publisher: make(chan *controller.AddonDefinitionReconciler, 1)}
+	r := &permissionRun{T: t, env: e, name: "perm-" + name, account: operatorAccount, ctx: ctx, cancel: cancel, wait: caseWait, withheld: withheld, grants: grants, wirings: make(chan *runtimeWiring, 1)}
 	if grants != nil {
 		r.account = r.name
 		e.create(t, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: r.account, Namespace: permissionNamespace}})
@@ -704,8 +705,8 @@ func (r *permissionRun) start(opts Options, components []string, withRuntime boo
 			for _, c := range all {
 				named[componentName(c)] = c
 			}
-			if r.publish {
-				r.publisher <- wiring.definitions
+			if wiring != nil {
+				r.wirings <- wiring
 			}
 			var kept []Setupper
 			for _, name := range components {
@@ -726,11 +727,7 @@ func (r *permissionRun) start(opts Options, components []string, withRuntime boo
 		}
 	}
 	r.waitForRoles()
-	info, err := os.Stat(r.env.auditPath)
-	if err != nil {
-		r.Fatal(err)
-	}
-	r.auditStart = info.Size()
+	r.auditStart = r.auditEnd()
 	r.done = make(chan error, 1)
 	go func() { r.done <- Run(r.ctx, r.cfg, opts, controllersFor) }()
 	r.Cleanup(r.stop)
@@ -881,12 +878,12 @@ func (r *permissionRun) requireComplete(grants map[grant]bool, excused map[strin
 	r.requireNoneRefused()
 }
 
-// requireRequested waits for requests a scenario must cause. requireComplete sees
-// only that a grant was used at all: in the whole-operator run another scenario
-// can use it, so these name the object.
-func (r *permissionRun) requireRequested(wants ...auditRequest) {
+// requireRequested waits for requests a scenario must cause after the log
+// position from. requireComplete sees only that a grant was used at all: in the
+// whole-operator run another scenario can use it, so these name the object.
+func (r *permissionRun) requireRequested(from int64, wants ...auditRequest) {
 	r.Helper()
 	for _, want := range wants {
-		r.eventually("the request "+want.String(), func() bool { return r.audit().has(want) })
+		r.eventually("the request "+want.String(), func() bool { return r.auditFrom(from).has(want) })
 	}
 }
