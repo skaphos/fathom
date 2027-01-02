@@ -6,10 +6,15 @@ SPDX-License-Identifier: MIT
 package crdutil_test
 
 import (
+	"fmt"
+	"net/http"
 	"testing"
 
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/skaphos/fathom/internal/adapter/crdutil"
 )
@@ -168,4 +173,28 @@ func crdWithServed(versions ...string) *apixv1.CustomResourceDefinition {
 		})
 	}
 	return out
+}
+
+func TestAPINotServed(t *testing.T) {
+	widgets := schema.GroupResource{Group: "example.io", Resource: "widgets"}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no match", &apimeta.NoKindMatchError{GroupKind: schema.GroupKind{Group: "example.io", Kind: "Widget"}}, true},
+		{"404 for a cached, removed API", apierrors.NewGenericServerResponse(http.StatusNotFound, "get", widgets, "", "404 page not found", 0, true), true},
+		{"wrapped 404", fmt.Errorf("list: %w", apierrors.NewGenericServerResponse(http.StatusNotFound, "get", widgets, "", "", 0, true)), true},
+		{"missing namespace", apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "gone"), false},
+		{"missing object", apierrors.NewNotFound(widgets, "one"), false},
+		{"forbidden", apierrors.NewForbidden(widgets, "", nil), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := crdutil.APINotServed(tc.err); got != tc.want {
+				t.Errorf("APINotServed(%v) = %t, want %t", tc.err, got, tc.want)
+			}
+		})
+	}
 }
