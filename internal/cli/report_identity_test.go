@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -159,6 +160,41 @@ func TestChangedCheckCount_Properties(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A detail that says what was found must not identify a check, or one changed
+// result would count as one check gone and another added.
+func TestChangedCheckCount_FindingsAreNotIdentity(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		kind         string
+		identity     map[string]string
+		finding      map[string]string
+		found, clear fathomv1.HealthReportResult
+	}{
+		"staleness": {"Prometheus", map[string]string{"conditionType": "Reconciled", "status": "True"},
+			map[string]string{"staleness": "StaleObservedGeneration", "reason": "NoSelectedResources", "observedGeneration": "1", "generation": "2"},
+			fathomv1.HealthReportResultWarn, resultPass},
+		"requiredBy": {"CustomResourceDefinition", map[string]string{"crd": "target"},
+			map[string]string{"absent": "true", "requiredBy": "prometheuses.monitoring.coreos.com"},
+			resultFail, resultPass},
+	} {
+		report := func(result fathomv1.HealthReportResult, found bool) *fathomv1.HealthReport {
+			details := maps.Clone(tc.identity)
+			if found {
+				maps.Copy(details, tc.finding)
+			}
+			return &fathomv1.HealthReport{Spec: fathomv1.HealthReportSpec{Checks: []fathomv1.HealthReportCheck{
+				storedCheck("f", tc.kind, "target", result, details),
+			}}}
+		}
+		if got := changedCheckCount(report(tc.found, true), report(tc.clear, false)); got != 1 {
+			t.Errorf("%s: one changed result counts %d", name, got)
+		}
+		if got := changedCheckCount(report(tc.found, true), report(tc.found, false)); got != 0 {
+			t.Errorf("%s: an unchanged result counts %d", name, got)
+		}
 	}
 }
 

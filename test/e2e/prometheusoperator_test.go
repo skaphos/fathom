@@ -107,7 +107,11 @@ var _ = Describe("prometheus-operator AddonCheck", Ordered, Label("prometheus-op
 		By("clearing any prior prometheus-operator AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", promOpSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
+		cmd = exec.Command("kubectl", "delete", "namespace", promOpBrokenNS, "--ignore-not-found=true", "--wait=true")
+		_, err = utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		// The operator creates the StatefulSets after helmfile returns. A run
 		// before their pods are ready would record a correct Fail that stands
@@ -123,7 +127,7 @@ var _ = Describe("prometheus-operator AddonCheck", Ordered, Label("prometheus-op
 
 		By("applying the prometheus-operator AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", promOpSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply prometheus-operator AddonCheck sample")
 	})
 
@@ -216,6 +220,12 @@ var _ = Describe("prometheus-operator AddonCheck", Ordered, Label("prometheus-op
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
 	})
 
+	It("should report no Error result and grade the operator Pods under its own role", func() {
+		eventuallyNoErrorResults(promOpSampleName, promOpSampleNS, func(g Gomega, report healthReport) {
+			expectPodResults(g, report, "system_health", promOpAddonNS, "prometheus-operator")
+		})
+	})
+
 	It("should report Fail for an Alertmanager whose pod cannot become ready", func() {
 		applyPromOpManifest(promOpBrokenManifest)
 		deadline := time.Now().Add(2 * time.Minute)
@@ -227,6 +237,7 @@ var _ = Describe("prometheus-operator AddonCheck", Ordered, Label("prometheus-op
 		verify := func(g Gomega) {
 			report, err := latestHealthReport(promOpBrokenName, promOpBrokenNS)
 			g.Expect(err).NotTo(HaveOccurred(), "failed to fetch latest HealthReport")
+			expectNoErrorResults(g, report)
 			available := findCheckByDetail(report, "instance_health", "Alertmanager", "broken", "conditionType", "Available")
 			g.Expect(available).NotTo(BeNil(), "Available check missing for the broken Alertmanager")
 			g.Expect(available.Result).To(Equal("Fail"), "summary %q", available.Summary)
