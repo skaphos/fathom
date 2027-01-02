@@ -64,6 +64,10 @@ type factory struct {
 	// The default issues SelfSubjectAccessReviews; the fake client cannot.
 	accessReview func(context.Context, client.Client, permission) (bool, error)
 
+	// serverVersion reads the API server's version for the lifecycle
+	// preflight; the default uses discovery.
+	serverVersion func(context.Context, *factory) (string, error)
+
 	// namespacedKinds lists the namespaced resource types for the
 	// --delete-namespace inventory; the default uses discovery.
 	namespacedKinds func(*factory) ([]schema.GroupVersionKind, error)
@@ -84,6 +88,7 @@ func newFactory() *factory {
 		pollInterval:          defaultPollInterval,
 		newReleaseClient:      newHelmReleaseClient,
 		accessReview:          selfAccessReview,
+		serverVersion:         discoverServerVersion,
 		namespacedKinds:       discoverNamespacedKinds,
 	}
 }

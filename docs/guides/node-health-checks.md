@@ -248,10 +248,11 @@ the shared report-authenticity `ValidatingAdmissionPolicy` binds each report to
 the writing agent's node identity, and the `ReportsAuthentic` condition (plus a
 Warning event) surfaces any report that failed its bindings.
 
-That policy requires the `ValidatingAdmissionPolicy` API (GA in Kubernetes
-1.30). If the API or policy binding cannot be used, reconciliation fails
-closed before provisioning agents, collecting reports, or rolling up a
-verdict: `Ready=False / AdmissionPolicyProvisioningFailed` and
+That policy requires the `ValidatingAdmissionPolicy` API, which every
+Kubernetes version Fathom supports has on by default. If the API or policy
+binding cannot be used, reconciliation fails closed before provisioning agents,
+collecting reports, or rolling up a verdict:
+`Ready=False / AdmissionPolicyProvisioningFailed` and
 `ReportsAuthentic=Unknown / EnforcementUnavailable`. The last complete
 `lastResult`, `lastRunTime`, `lastReportName`, and `nodeResults` remain frozen.
 The controller clears the existing agent's report Role rules and drains any

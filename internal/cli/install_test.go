@@ -146,6 +146,15 @@ func TestInstallRefusals(t *testing.T) {
 			mentions: []string{"create customresourcedefinitions"},
 		},
 		{
+			name: "Kubernetes below the chart's minimum",
+			objs: func(*testing.T) []client.Object { return []client.Object{namespaceObj("fathom-system")} },
+			setup: func(_ *testing.T, env *lifecycleEnv) {
+				env.f.serverVersion = func(context.Context, *factory) (string, error) { return "v1.34.13", nil }
+			},
+			reason:   reasonKubernetesUnsupported,
+			mentions: []string{"v1.34.13", ">=1.35.0-0", "nothing was changed"},
+		},
+		{
 			name: "two releases",
 			setup: func(_ *testing.T, env *lifecycleEnv) {
 				env.rc.seed(helmRelease{Name: "fathom", Namespace: "fathom-system", ChartVersion: "0.6.0"}, true)

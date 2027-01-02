@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"helm.sh/helm/v4/pkg/action"
 	chartcommon "helm.sh/helm/v4/pkg/chart/common"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 	"helm.sh/helm/v4/pkg/cli/values"
 	"helm.sh/helm/v4/pkg/getter"
 	"helm.sh/helm/v4/pkg/kube"
@@ -25,6 +28,7 @@ import (
 	"helm.sh/helm/v4/pkg/storage"
 	"helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/discovery"
 
 	helmchart "github.com/skaphos/fathom/deploy/helm"
 )
@@ -88,6 +92,48 @@ func newHelmReleaseClient(f *factory) (releaseClient, error) {
 // the k8s.io/* minor in go.mod, bumped in lockstep with ENVTEST_K8S_VERSION.
 const offlineKubeVersion = "v1.37.0"
 
+// helmAcceptsKubernetes reports whether Helm would create a release of a chart
+// with this kubeVersion on a cluster reporting serverVersion. Against a live
+// cluster Helm compares the reported version as it is. ParseKubeVersion, which
+// strips vendor suffixes, serves only its --kube-version flag: using it here
+// would admit versions Helm then refuses, after the CRDs were changed.
+func helmAcceptsKubernetes(kubeVersion, serverVersion string) bool {
+	return chartutil.IsCompatibleRange(kubeVersion, serverVersion)
+}
+
+// useKubeVersion makes Helm decide on the Kubernetes version the preflight
+// accepted. Helm reads the version itself only when a configuration has no
+// capabilities, so supply them: the given version, and the API versions
+// discovered the way Helm does it. An empty version leaves Helm to its own.
+func useKubeVersion(cfg *action.Configuration, serverVersion string) error {
+	if serverVersion == "" {
+		return nil
+	}
+	v, err := semver.NewVersion(serverVersion)
+	if err != nil {
+		return fmt.Errorf("parse the Kubernetes version %q: %w", serverVersion, err)
+	}
+	if cfg.Capabilities == nil {
+		dc, err := cfg.RESTClientGetter.ToDiscoveryClient()
+		if err != nil {
+			return fmt.Errorf("get the discovery client: %w", err)
+		}
+		dc.Invalidate()
+		// An API service whose backend is down must not block the release.
+		apiVersions, err := action.GetVersionSet(dc)
+		if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
+			return fmt.Errorf("discover API versions: %w", err)
+		}
+		cfg.Capabilities = &chartcommon.Capabilities{APIVersions: apiVersions, HelmVersion: chartcommon.DefaultCapabilities.HelmVersion}
+	}
+	cfg.Capabilities.KubeVersion = chartcommon.KubeVersion{
+		Version: serverVersion,
+		Major:   strconv.FormatUint(v.Major(), 10),
+		Minor:   strconv.FormatUint(v.Minor(), 10),
+	}
+	return nil
+}
+
 // offlineConfig is a Helm configuration that never contacts a cluster: an
 // in-memory release store and a kube client that only prints.
 func offlineConfig() *action.Configuration {
@@ -145,6 +191,9 @@ func (h *helmReleaseClient) Install(ctx context.Context, req releaseRequest) (*h
 	if err != nil {
 		return nil, err
 	}
+	if err := useKubeVersion(cfg, req.KubeVersion); err != nil {
+		return nil, err
+	}
 	in := action.NewInstall(cfg)
 	in.ReleaseName = req.Name
 	in.Namespace = req.Namespace
@@ -171,6 +220,9 @@ func (h *helmReleaseClient) Upgrade(ctx context.Context, req releaseRequest) (*h
 	}
 	cfg, err := h.newConfig(req.Namespace)
 	if err != nil {
+		return nil, err
+	}
+	if err := useKubeVersion(cfg, req.KubeVersion); err != nil {
 		return nil, err
 	}
 	up := action.NewUpgrade(cfg)
@@ -236,6 +288,9 @@ func (h *helmReleaseClient) Render(ctx context.Context, req releaseRequest) (str
 	cfg := h.renderConfig()
 	in := action.NewInstall(cfg)
 	in.DryRunStrategy = action.DryRunClient
+	if err := useKubeVersion(cfg, req.KubeVersion); err != nil {
+		return "", err
+	}
 	in.KubeVersion = &cfg.Capabilities.KubeVersion
 	in.ReleaseName = req.Name
 	in.Namespace = req.Namespace
