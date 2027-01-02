@@ -34,11 +34,12 @@ var _ = Describe("external-dns AddonCheck", Ordered, Label("external-dns"), func
 		By("clearing any prior external-dns AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", externalDNSSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the external-dns AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", externalDNSSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply external-dns AddonCheck sample")
 	})
 
@@ -107,5 +108,9 @@ var _ = Describe("external-dns AddonCheck", Ordered, Label("external-dns"), func
 				externalDNSSampleNS, externalDNSSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(externalDNSSampleName, externalDNSSampleNS)
 	})
 })

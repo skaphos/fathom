@@ -103,14 +103,16 @@ func (Adapter) Capabilities() adapter.Capabilities {
 // create;delete only because it is justified.
 func (Adapter) RBACRules() []adapter.PolicyRule {
 	return []adapter.PolicyRule{
-		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the CoreDNS Deployment to score replica/rollout readiness. list+watch because the deployment name is policy-overridable; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods", "services"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read CoreDNS Pods (restart counts, readiness) and the kube-dns Service (the probe's resolution target). list is required because Pod names are dynamic; read-only and limited to these two core kinds."},
+		{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get"},
+			Justification: "Get the CoreDNS Deployment (and the DNS autoscaler Deployment when policy names one) by name to score replica/rollout readiness. get only — a policy-overridable name still resolves to one named Get; read-only."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"},
+			Justification: "List the CoreDNS Pods by label selector for restart counts and readiness (list, because Pod names are dynamic), and Get the short-lived DNS probe Pod while polling it to completion. Read-only."},
+		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get"},
+			Justification: "Get the cluster DNS Service by name to confirm it has a cluster IP. get only — a single named Get; read-only."},
 		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete"},
 			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check to measure resolution from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe real in-cluster DNS. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
-		{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"get", "list", "watch"},
-			Justification: "Read the EndpointSlices behind the DNS Service to confirm it has ready backends. list is required to enumerate slices for the Service; read-only."},
+		{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"list"},
+			Justification: "List the EndpointSlices labeled with the DNS Service name to confirm it has ready backends. list (not get) because slice names are dynamic; read-only."},
 	}
 }
 

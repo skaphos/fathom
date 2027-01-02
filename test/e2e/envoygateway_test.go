@@ -38,11 +38,12 @@ var _ = Describe("envoy-gateway AddonCheck", Ordered, Label("envoy-gateway"), fu
 		By("clearing any prior envoy-gateway AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", envoyGatewaySamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the envoy-gateway AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", envoyGatewaySamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply envoy-gateway AddonCheck sample")
 	})
 
@@ -139,5 +140,9 @@ var _ = Describe("envoy-gateway AddonCheck", Ordered, Label("envoy-gateway"), fu
 				envoyGatewaySampleNS, envoyGatewaySampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(envoyGatewaySampleName, envoyGatewaySampleNS)
 	})
 })

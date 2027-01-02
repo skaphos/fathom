@@ -41,11 +41,12 @@ var _ = Describe("cilium AddonCheck", Ordered, Label(utils.CoreLabel, "cilium"),
 		By("clearing any prior cilium AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", ciliumSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the cilium AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", ciliumSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply cilium AddonCheck sample")
 	})
 
@@ -137,5 +138,12 @@ var _ = Describe("cilium AddonCheck", Ordered, Label(utils.CoreLabel, "cilium"),
 				ciliumSampleNS, ciliumSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should read every target, including Pods, under its own role", func() {
+		eventuallyNoErrorResults(ciliumSampleName, ciliumSampleNS, func(g Gomega, report healthReport) {
+			expectPodResults(g, report, "control_plane_health", ciliumAddonNS, "cilium-operator")
+			expectPodResults(g, report, "agent_health", ciliumAddonNS, "cilium-agent")
+		})
 	})
 })

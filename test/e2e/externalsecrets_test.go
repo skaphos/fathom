@@ -47,11 +47,12 @@ var _ = Describe("external-secrets AddonCheck", Ordered, Label(utils.CoreLabel, 
 		By("clearing any prior external-secrets AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", externalSecretsSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the external-secrets AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", externalSecretsSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply external-secrets AddonCheck sample")
 	})
 
@@ -143,5 +144,13 @@ var _ = Describe("external-secrets AddonCheck", Ordered, Label(utils.CoreLabel, 
 				externalSecretsSampleNS, externalSecretsSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should read every target, including Pods, under its own role", func() {
+		eventuallyNoErrorResults(externalSecretsSampleName, externalSecretsSampleNS, func(g Gomega, report healthReport) {
+			for _, component := range externalSecretsSystemHealthDeployments {
+				expectPodResults(g, report, "system_health", externalSecretsAddonNS, component)
+			}
+		})
 	})
 })
