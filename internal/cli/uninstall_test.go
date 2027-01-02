@@ -19,6 +19,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -283,4 +284,65 @@ func TestUninstallExportRequiresPurge(t *testing.T) {
 // namespacedKindsFor returns a fixed discovery result for inventory tests.
 func namespacedKindsFor(kinds ...schema.GroupVersionKind) func(*factory) ([]schema.GroupVersionKind, error) {
 	return func(*factory) ([]schema.GroupVersionKind, error) { return kinds, nil }
+}
+
+// Policies created through v1 stay stored when v1 is no longer served (disabled
+// by an administrator, or a downgraded cluster). They must be removed through
+// v1beta1 where that is served; where nothing is, uninstall still succeeds but
+// must say they may remain instead of claiming there are none.
+func TestUninstallAdmissionPoliciesNotServedAtV1(t *testing.T) {
+	kinds := []string{"ValidatingAdmissionPolicyBinding", "ValidatingAdmissionPolicy"}
+	for name, tc := range map[string]struct {
+		unserved  []string
+		installed bool
+		wantWarn  bool
+	}{
+		"v1beta1 served":                {unserved: []string{"v1"}, installed: true},
+		"no version served":             {unserved: []string{"v1", "v1beta1"}, installed: true, wantWarn: true},
+		"no version served, no release": {unserved: []string{"v1", "v1beta1"}, wantWarn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var env *lifecycleEnv
+			if tc.installed {
+				env = installedEnv(t)
+			} else {
+				env = newLifecycleEnv(t)
+			}
+			var policies []client.Object
+			for _, kind := range kinds {
+				for _, v := range tc.unserved {
+					env.getNoMatch[v+"/"+kind] = true
+				}
+				if tc.wantWarn {
+					continue
+				}
+				policy := &unstructured.Unstructured{}
+				policy.SetAPIVersion("admissionregistration.k8s.io/v1beta1")
+				policy.SetKind(kind)
+				policy.SetName(reportAuthenticityPolicy)
+				if err := env.c.Create(context.Background(), policy); err != nil {
+					t.Fatal(err)
+				}
+				policies = append(policies, policy)
+			}
+
+			_, errOut, err := execVerb(env.f, "uninstall")
+			if err != nil {
+				t.Fatalf("uninstall: %v", err)
+			}
+			for _, policy := range policies {
+				if exists(t, env.c, policy) {
+					t.Errorf("%s survived", describeObject(policy))
+				}
+			}
+			for _, kind := range kinds {
+				if warned := strings.Contains(errOut, kind+" "+reportAuthenticityPolicy); warned != tc.wantWarn {
+					t.Errorf("warning names %s = %v, want %v:\n%s", kind, warned, tc.wantWarn, errOut)
+				}
+			}
+			if tc.wantWarn && !strings.Contains(errOut, "may remain") {
+				t.Errorf("warning does not say the objects may remain:\n%s", errOut)
+			}
+		})
+	}
 }

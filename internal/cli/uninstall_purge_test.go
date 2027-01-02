@@ -263,3 +263,30 @@ func TestPurgeEnumeratesAtTheLiveServedVersion(t *testing.T) {
 		t.Errorf("the alpha AddonCheck was not deleted: %v", env.log.all()[before:])
 	}
 }
+
+// A `helm install` refused for the Kubernetes version leaves CRDs and no
+// release, and on the oldest servers only some of the CRDs. The documented
+// cleanup must show what it deletes, ask first, and then remove them.
+func TestUninstallPurgesCRDsLeftWithoutARelease(t *testing.T) {
+	env := newLifecycleEnv(t, liveCRDs(t, "", nil)[:4]...)
+	before := len(env.log.all())
+
+	_, _, err := execVerb(env.f, "uninstall", "--purge-crds")
+	if err == nil || !strings.Contains(err.Error(), "confirmation-required") || !strings.Contains(err.Error(), "AddonCheck ") {
+		t.Fatalf("err = %v, want confirmation-required with a count per kind", err)
+	}
+	if w := env.log.all()[before:]; len(w) != 0 {
+		t.Fatalf("unconfirmed purge changed the cluster: %v", w)
+	}
+
+	if _, _, err := execVerb(env.f, "uninstall", "--purge-crds", "--yes"); err != nil {
+		t.Fatalf("uninstall --purge-crds --yes: %v", err)
+	}
+	left := &apiextensionsv1.CustomResourceDefinitionList{}
+	if err := env.c.List(context.Background(), left); err != nil {
+		t.Fatal(err)
+	}
+	if len(left.Items) != 0 {
+		t.Errorf("%d CRDs left after the purge", len(left.Items))
+	}
+}

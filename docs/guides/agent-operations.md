@@ -124,9 +124,12 @@ matches its version:
 fathomctl --context "${KUBE_CONTEXT}" status
 ```
 
-If `fathomctl` is not in use, the equivalent Helm command and checks are:
+If `fathomctl` is not in use, the equivalent Helm command and checks are below.
+The server version must be 1.35 or later. Stop and report if it is not: on an
+older cluster Helm creates CRDs before it refuses.
 
 ```sh
+kubectl --context "${KUBE_CONTEXT}" version
 kubectl --context "${KUBE_CONTEXT}" auth can-i create customresourcedefinitions.apiextensions.k8s.io
 kubectl --context "${KUBE_CONTEXT}" auth can-i create clusterroles.rbac.authorization.k8s.io
 
@@ -169,6 +172,9 @@ refusal:
   only with their explicit approval.
 - `stop-skipped`: an intermediate release must be installed first. Run that
   release's `fathomctl upgrade`, then this one. Never bypassable.
+- `kubernetes-unsupported`: the cluster's Kubernetes is too old for this
+  release. Stop and report; the installed release was not changed and keeps
+  running. Do not fall back to Helm or `kubectl apply`.
 - `unsanctioned-incompatible`, `scope-change`, `below-floor`: stop and report
   the message and its `next:` line to the user.
 

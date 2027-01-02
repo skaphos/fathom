@@ -55,6 +55,7 @@ All workflows are wrapped in tasks; never invoke `controller-gen` / `kustomize`
 - `go -C tools tool task lint`: regenerates manifests + runs `golangci-lint run ./...`.
 - `go -C tools tool task vet`: `go vet ./...`.
 - `go -C tools tool task test`: unit tests with envtest, writes `coverage.out`. Excludes `./test/e2e`.
+- `go -C tools tool task test:min-k8s`: submits the CRDs, the chart's default objects and the objects the operator creates to an API server at the oldest supported Kubernetes (`ENVTEST_MIN_K8S_VERSION`).
 - `go -C tools tool task test-e2e`: spins up a Kind cluster (or reuses one), runs `./test/e2e`, tears it down. Requires `kind` and `docker` on `PATH`. The addon stack is tiered: `E2E_ADDONS=<addon>` installs just the core tier plus that addon and runs only its specs (see `test/e2e/fixtures/README.md`).
 - `go -C tools tool task staticcheck`: honnef.co/go/tools `staticcheck ./...`.
 - `go -C tools tool task vuln`: `govulncheck ./...`.
@@ -107,6 +108,12 @@ Fathom uses **cobra + viper** for runtime configuration. Precedence
   - `kindest/node` image in `test/e2e/fixtures/kind-cluster.yaml`
   - `kubernetesVersion` in `docs/.crd-ref-docs.yaml`
   See the comments in `kind-cluster.yaml` and `test/e2e/fixtures/README.md` for the explicit "bump in lockstep" policy. Mismatches can hide API compatibility issues.
+- The oldest supported Kubernetes version is `ENVTEST_MIN_K8S_VERSION` in `Taskfile.yml`, tested by `task test:min-k8s`. It is the `k8s.io/*` minor minus two, written `1.N.0` ([ADR 0011](docs/adr/0011-supported-kubernetes-versions.md)), so move it in the same change as the versions above; `scripts/kubernetes_floor_gate_test.go` fails until you do. Change these with it:
+  - `kubeVersion` in `deploy/helm/fathom-operator/Chart.yaml`
+  - `minKubeVersion` in `config/manifests/bases/fathom.clusterserviceversion.yaml`
+  - the versions in `README.md`, `docs/guides/getting-started.md` and `docs/guides/agent-operations.md`
+  - the upgrade note in `RELEASE.md` (Minimum Kubernetes version); a release that raises the minimum is never a patch release
+  - the versions in the Kubernetes version tests in `internal/cli`
 - Coverage gate: `scripts/check-coverage.sh` aggregates `coverage.out` per package against a configurable per-package minimum (`COVERAGE_MIN_DEFAULT`). The gate runs on Linux in CI. Ratchet thresholds upward as coverage improves; do not lower them to make a PR pass.
 
 ### Run e2e after major changes
