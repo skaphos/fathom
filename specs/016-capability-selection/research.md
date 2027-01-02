@@ -129,7 +129,7 @@ show the permission error the issue rules out.
 
 Each check owns its ServiceAccount, Role, RoleBinding, NetworkPolicy and DaemonSet, so
 deleting it removes them without the operator, before or after the switch. Report ConfigMaps
-are the exception: they are created without an owner and adopted later, which can be refused
+are the exception: they are created without an owner, and the operator cannot always add one
 (#430). The guide says how to remove them; fixing it belongs to #430. Of these, the
 operator itself may delete only the DaemonSet. The admission policy has no owner and the
 operator cannot delete it; a cluster-wide delete grant to support giving up grants would

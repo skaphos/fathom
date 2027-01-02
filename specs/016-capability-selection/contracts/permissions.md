@@ -56,8 +56,8 @@ kube-state-metrics is on. cert-manager starts no pods. `DNSCheck` deletes its ow
 declares that itself; its `list` is for the cleanup.
 
 ConfigMap `delete` is what clusters that enforce owner-reference permissions require before
-the operator may adopt a report. It follows the node checks, not `leaderElect`: today the
-chart drops it when leader election is off, and adoption in the operator namespace then fails.
+the operator may set the owner of a report. It follows the node checks, not `leaderElect`: today the
+chart drops it when leader election is off, and that then fails in the operator namespace.
 
 ## Reader accounts
 
@@ -113,10 +113,8 @@ Two core names differ in Helm today and stay: `manager-role` and `manager-rolebi
 `<fullname>-manager`, and the leader-election Role and its binding are both
 `<fullname>-leader-election`.
 
-Objects the operator creates at run time get no install prefix. The operator chooses their
-names: `fathom-node-report-authenticity` is the whole name of the policy and its binding, agent
-objects are named after their check (or a hash, when that is too long), and the Lease is named by
-`leader_election_id`.
+Objects the operator creates at run time get no install prefix. `fathom-node-report-authenticity`
+is the whole name of the policy and its binding, and the Lease is named by `leader_election_id`.
 
 ## Rendering rules
 
