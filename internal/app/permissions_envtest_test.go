@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -423,6 +424,10 @@ rules:
 	control := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
+		// Explicit, so USE_EXISTING_CLUSTER in the caller's environment cannot
+		// point this suite, which installs namespaces and cluster-wide RBAC, at
+		// a real cluster. envtest reads the variable only while this is nil.
+		UseExistingCluster: ptr.To(false),
 	}
 	if dir := firstEnvtestBinaryDir(); dir != "" {
 		control.BinaryAssetsDirectory = dir
