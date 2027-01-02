@@ -644,7 +644,7 @@ SelfSubjectAccessReview for every permission below and refuses with
 
 | Verb | Checked permissions |
 | --- | --- |
-| `install`, `upgrade` | `create`, `update`, `get` on `customresourcedefinitions`; `create` on `clusterroles` and `clusterrolebindings`; in the release namespace, `create` on `roles`, `rolebindings`, `serviceaccounts`, `configmaps` and `services`, `create` and `update` on `deployments` and `secrets`, `get` and `list` on `secrets`, and `patch` on every chart object kind (server-side apply); with `--create-namespace`, `create` on `namespaces`. `upgrade --dry-run` checks none of these. |
+| `install`, `upgrade` | `create`, `update`, `get` on `customresourcedefinitions`; `create` on `clusterroles` and `clusterrolebindings`; in the release namespace, `create` on `roles`, `rolebindings`, `serviceaccounts`, `configmaps` and `services`, `create` and `update` on `deployments` and `secrets`, `get` and `list` on `secrets`, and `patch` on every chart object kind (server-side apply); with `--create-namespace`, `create` on `namespaces`. `upgrade` also checks `get` and `delete` on each object that the last deployed revision has and the new chart does not, and with `--rollback-on-failure` on each object the upgrade adds; the refusal names them. `upgrade --dry-run` checks none of these. |
 | `uninstall` | in the release namespace, `delete` on `deployments`, `secrets`, `services` and `leases`; cluster-wide, `delete` on `clusterroles`, `clusterrolebindings`, `daemonsets`, `pods`, `serviceaccounts`, `configmaps`, `roles`, `rolebindings`, `networkpolicies`, `validatingadmissionpolicies` and `validatingadmissionpolicybindings`; with `--purge-crds`, `delete` on `customresourcedefinitions` and every Fathom kind; with `--delete-namespace`, `delete` on the namespace. A rerun after the release is already gone checks only the cluster-wide and `--purge-crds` permissions, since no release namespace remains |
 
 `install` and `upgrade`, including `--dry-run`, also read the API server's
@@ -652,10 +652,8 @@ version (`get` on the non-resource URL `/version`) and stop with an error if
 they cannot. Kubernetes grants that to everyone by default, through the
 `system:public-info-viewer` ClusterRole.
 
-The list covers every kind each verb writes or deletes. It does not check
-Kubernetes' RBAC escalation rules: creating the chart's ClusterRoles also
-requires holding the permissions they grant (or `escalate`/`bind`), which a
-cluster-admin-level identity has.
+The list covers every kind each verb writes or deletes. The check cannot predict a
+refusal under Kubernetes' rule that a caller may only grant permissions it holds.
 
 `status` is read-only and needs exactly:
 

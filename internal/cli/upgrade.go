@@ -401,12 +401,18 @@ func runUpgrade(ctx context.Context, cmd *cobra.Command, f *factory, opts *upgra
 		})
 	}
 
-	// Values: the release's own, overridden by the user's, with the CLI's
-	// images always on top (FR-007, FR-025).
-	vals := mergeValues(mergeValues(in.values, env.userValues), imageValues(version))
+	// Values: those of the revision Helm upgrades from, overridden by the user's,
+	// with the CLI's images always on top (FR-007, FR-025).
+	vals := mergeValues(mergeValues(in.base.Config, env.userValues), imageValues(version))
 	plan.Values = redactValues(vals)
-	if _, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true, KubeVersion: kubeVersion}); err != nil {
+	rendered, err := env.rc.Render(ctx, releaseRequest{Name: in.Release, Namespace: in.Namespace, Version: version, Values: vals, Upgrade: true, KubeVersion: kubeVersion})
+	if err != nil {
 		return err
+	}
+	if !opts.dryRun && len(plan.Refusals) == 0 {
+		if err := requireDeletes(ctx, f, env.c, in, rendered, opts.rollbackOnFailure); err != nil {
+			return err
+		}
 	}
 
 	out := cmd.OutOrStdout()

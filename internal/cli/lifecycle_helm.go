@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -174,12 +175,31 @@ func (h *helmReleaseClient) List(_ context.Context, namespaces []string) ([]helm
 			if err != nil {
 				return nil, err
 			}
-			if rel.Chart != nil && rel.Chart.Metadata != nil && rel.Chart.Metadata.Name == chartName {
-				out = append(out, toHelmRelease(rel))
+			if rel.Chart == nil || rel.Chart.Metadata == nil || rel.Chart.Metadata.Name != chartName {
+				continue
 			}
+			found := toHelmRelease(rel)
+			if found.Status != releaseDeployed {
+				if found.Deployed, err = lastDeployed(cfg, rel.Name); err != nil {
+					return nil, err
+				}
+			}
+			out = append(out, found)
 		}
 	}
 	return out, nil
+}
+
+// lastDeployed returns the release's last deployed revision, or nil.
+func lastDeployed(cfg *action.Configuration, name string) (*helmRelease, error) {
+	r, err := cfg.Releases.Deployed(name)
+	if errors.Is(err, driver.ErrNoDeployedReleases) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the deployed revision of %s: %w", name, err)
+	}
+	return releaseResult(r)
 }
 
 func (h *helmReleaseClient) Install(ctx context.Context, req releaseRequest) (*helmRelease, error) {
@@ -354,6 +374,7 @@ func toHelmRelease(rel *releasev1.Release) helmRelease {
 		Revision:  rel.Version,
 		Labels:    rel.Labels,
 		Config:    rel.Config,
+		Manifest:  rel.Manifest,
 	}
 	if rel.Info != nil {
 		out.Status = rel.Info.Status.String()

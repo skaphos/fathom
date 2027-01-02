@@ -6,9 +6,11 @@ SPDX-License-Identifier: MIT
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,8 +20,12 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	helmchart "github.com/skaphos/fathom/deploy/helm"
 )
@@ -122,9 +128,13 @@ type install struct {
 	ReadyReason   string            `json:"readyReason,omitempty"`
 
 	// values are the release's user-supplied values; deployment is the
-	// manager Deployment's name. Neither is part of the output contract.
+	// manager Deployment's name. None of these is part of the output contract.
 	values     map[string]any
 	deployment string
+	// manifest is what the latest revision rendered. base is the revision that
+	// Helm upgrades from.
+	manifest string
+	base     helmRelease
 }
 
 // pending reports a release left mid-change, which install and upgrade must
@@ -151,6 +161,20 @@ type helmRelease struct {
 	Labels       map[string]string
 	// Config is the user-supplied values the release was made with.
 	Config map[string]any
+	// Manifest is what the release rendered.
+	Manifest string
+	// Deployed is the last deployed revision, if this one is not deployed and
+	// there is one.
+	Deployed *helmRelease
+}
+
+// upgradesFrom is the revision whose values and manifest Helm starts an upgrade
+// from: the last deployed one, or the latest if none is deployed.
+func (r helmRelease) upgradesFrom() helmRelease {
+	if r.Deployed != nil {
+		return *r.Deployed
+	}
+	return r
 }
 
 // releaseRequest asks for one install, upgrade or render of the embedded
@@ -285,6 +309,8 @@ func helmInstall(r helmRelease, managers []*appsv1.Deployment) *install {
 		InstalledBy:   "helm",
 		Version:       r.AppVersion,
 		values:        r.Config,
+		manifest:      r.Manifest,
+		base:          r.upgradesFrom(),
 	}
 	if r.Labels[installedByLabel] == installedByCLI {
 		in.InstalledBy = installedByCLI
@@ -708,6 +734,98 @@ func discoverServerVersion(ctx context.Context, f *factory) (string, error) {
 		return "", err
 	}
 	return v.GitVersion, nil
+}
+
+// requireDeletes refuses an upgrade that could not delete what it has to. Helm
+// deletes each object that the release it upgrades from has and the new chart does
+// not render, and a rollback deletes what the upgrade added to the latest
+// revision. It reads an object first, and skips one it cannot read without a word.
+func requireDeletes(ctx context.Context, f *factory, c client.Client, in *install, rendered string, rollback bool) error {
+	target, err := manifestObjects(rendered, in.Namespace)
+	if err != nil {
+		return fmt.Errorf("read the new chart's manifest: %w", err)
+	}
+	from, err := manifestObjects(in.base.Manifest, in.Namespace)
+	if err != nil {
+		return fmt.Errorf("read the installed release's manifest: %w", err)
+	}
+	gone := from.without(target)
+	if rollback {
+		latest, err := manifestObjects(in.manifest, in.Namespace)
+		if err != nil {
+			return fmt.Errorf("read the installed release's latest manifest: %w", err)
+		}
+		gone = append(gone, target.without(latest)...)
+	}
+
+	var perms []permission
+	for _, o := range gone {
+		mapping, err := c.RESTMapper().RESTMapping(o.GroupKind, o.version)
+		if err != nil {
+			return fmt.Errorf("this upgrade deletes %s %s: %w", o.Kind, o.name, err)
+		}
+		p := permission{Group: mapping.Resource.Group, Resource: mapping.Resource.Resource, Name: o.name}
+		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
+			p.Namespace = o.namespace
+		}
+		for _, p.Verb = range []string{"get", "delete"} {
+			perms = append(perms, p)
+		}
+	}
+	err = preflightPermissions(ctx, f, c, perms)
+	var missing refusal
+	if errors.As(err, &missing) {
+		missing.Detail += "; Helm reads and then deletes these objects, because the new chart no longer has them"
+		if rollback {
+			missing.Detail += ", or would delete them with --rollback-on-failure, because the installed release does not have them"
+		}
+		return missing
+	}
+	return err
+}
+
+// manifestObject is an object in a release manifest. Helm takes two for the same
+// when everything but the version agrees.
+type manifestObject struct {
+	schema.GroupKind
+	namespace, name string
+
+	version string
+	// keep is set on an object that Helm never deletes.
+	keep bool
+}
+
+type manifestObjectList []manifestObject
+
+// manifestObjects lists the objects in a release manifest. One without a namespace
+// gets the release's, which means nothing for a cluster-scoped one.
+func manifestObjects(manifest, releaseNamespace string) (manifestObjectList, error) {
+	var out manifestObjectList
+	for _, document := range strings.Split("\n"+manifest, "\n---") {
+		var obj metav1.PartialObjectMetadata
+		if err := yaml.Unmarshal([]byte(document), &obj); err != nil {
+			return nil, err
+		}
+		if obj.Kind == "" {
+			continue
+		}
+		gvk := obj.GroupVersionKind()
+		out = append(out, manifestObject{
+			GroupKind: gvk.GroupKind(), version: gvk.Version,
+			namespace: cmp.Or(obj.Namespace, releaseNamespace), name: obj.Name,
+			keep: obj.Annotations["helm.sh/resource-policy"] == "keep",
+		})
+	}
+	return out, nil
+}
+
+// without returns the objects that others does not have and Helm would delete.
+func (l manifestObjectList) without(others manifestObjectList) manifestObjectList {
+	return slices.DeleteFunc(slices.Clone(l), func(o manifestObject) bool {
+		return o.keep || slices.ContainsFunc(others, func(other manifestObject) bool {
+			return other.GroupKind == o.GroupKind && other.namespace == o.namespace && other.name == o.name
+		})
+	})
 }
 
 // selfAccessReview asks the API server whether the caller may do p.
