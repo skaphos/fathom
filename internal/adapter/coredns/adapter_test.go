@@ -637,3 +637,42 @@ func dnsEndpointSliceNamed(serviceName string) *discoveryv1.EndpointSlice {
 		Endpoints:  []discoveryv1.Endpoint{{Conditions: discoveryv1.EndpointConditions{Ready: &ready}}},
 	}
 }
+
+// Report history tells lookups apart by these details, so every outcome of one
+// lookup must carry them, including those where no probe reported anything.
+func TestDNSResolution_EveryOutcomeIdentifiesTheLookup(t *testing.T) {
+	t.Parallel()
+	details := map[string]string{"target": "svc-a", "recordType": probe.DefaultRecordType}
+	for _, tc := range []struct {
+		name      string
+		launcher  *fakeLauncher
+		namespace string
+		want      adapter.Outcome
+	}{
+		{"pass", &fakeLauncher{nextResult: probe.Result{Outcome: probe.OutcomePass, Details: details}}, "default", adapter.OutcomePass},
+		{"fail", &fakeLauncher{nextResult: probe.Result{Outcome: probe.OutcomeFail, Details: details}}, "default", adapter.OutcomeFail},
+		{"probe error without details", &fakeLauncher{nextResult: probe.Result{Outcome: probe.OutcomeError}}, "default", adapter.OutcomeError},
+		{"probe never ran", &fakeLauncher{nextErr: errors.New("create probe pod: forbidden")}, "default", adapter.OutcomeError},
+		{"no probe namespace", &fakeLauncher{}, "", adapter.OutcomeSkipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result, err := adapterWithLauncher(tc.launcher).Run(context.Background(), adapter.Request{
+				Client: newFakeClient(t), Logger: logr.Discard(),
+				Target: adapter.TargetRef{Kind: "AddonCheck", Namespace: tc.namespace, Name: "dns"},
+				Policy: map[adapter.Family]adapter.FamilyPolicy{FamilyDNSResolution: {Enabled: true, Thresholds: map[string]string{thresholdTargets: "svc-a"}}},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(result.Checks) != 1 || result.Checks[0].Outcome != tc.want {
+				t.Fatalf("got %#v, want one %s", result.Checks, tc.want)
+			}
+			for key, want := range details {
+				if got := result.Checks[0].Details[key]; got != want {
+					t.Errorf("detail %s: got %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}

@@ -235,39 +235,6 @@ func reportChange(newer, older *fathomv1.HealthReport) string {
 	return fmt.Sprintf("%d check(s) changed", changed)
 }
 
-// checkKey identifies a check across two reports. Family and target are not
-// enough on their own: the node-scoped kinds emit several checks per node
-// (one per item, or per certificate), all sharing family and Node target, so
-// the discriminating details — type and path — are part of the key. Without
-// them the last item per node overwrote the rest and a changed DiskHeadroom
-// beside an unchanged final item read as "unchanged".
-func checkKey(c fathomv1.HealthReportCheck) string {
-	return c.Family + "|" + c.TargetRef.Kind + "/" + c.TargetRef.Namespace + "/" + c.TargetRef.Name +
-		"|" + c.Details["type"] + "|" + c.Details["path"]
-}
-
-func changedCheckCount(newer, older *fathomv1.HealthReport) int {
-	prev := make(map[string]fathomv1.HealthReportResult, len(older.Spec.Checks))
-	for _, c := range older.Spec.Checks {
-		prev[checkKey(c)] = c.Result
-	}
-	changed := 0
-	seen := make(map[string]bool, len(newer.Spec.Checks))
-	for _, c := range newer.Spec.Checks {
-		k := checkKey(c)
-		seen[k] = true
-		if r, ok := prev[k]; !ok || r != c.Result {
-			changed++
-		}
-	}
-	for k := range prev {
-		if !seen[k] {
-			changed++
-		}
-	}
-	return changed
-}
-
 // reportSummary derives a one-line summary: the report itself carries none,
 // so the first check that shares the report's verdict explains it.
 func reportSummary(r *fathomv1.HealthReport) string {
