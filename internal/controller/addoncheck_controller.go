@@ -141,22 +141,19 @@ type RuntimeWorkQueue interface {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // adapterClient lists the addon's reader ServiceAccount through the manager's
 // cache. The cache lists and watches; get completes the usual read grant for a
-// cached kind.
+// cached kind. Reader accounts live in the operator namespace, but the cache
+// covers every namespace, and so must this, until the cache is limited (#422).
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 // The reconcilers record Kubernetes Events (result transitions and
 // operational failures, skaphos/fathom#154) through the manager's
 // GetEventRecorder. It writes only to the events.k8s.io group, with no fallback
-// to the core group, and each reconciler declares that grant.
-//
-// The core-group grant below is declared only here, and no reconciler uses it.
-// Only controller-runtime's own leader-election lock writes core events, next to
-// its Lease in the operator namespace, where the leader-election Role grants it.
-// Removing it is a separate decision (#422).
-// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// to the core group, and each reconciler declares that grant. Only
+// controller-runtime's own leader-election lock writes core events, next to its
+// Lease in the operator namespace, where the leader-election Role grants it.
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile resolves the AddonCheck's adapter and, when the check is due (first

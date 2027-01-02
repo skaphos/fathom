@@ -6,6 +6,7 @@ SPDX-License-Identifier: MIT
 package scripts
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skaphos/fathom/internal/capability"
 	"github.com/skaphos/fathom/test/utils"
 )
 
@@ -83,7 +85,9 @@ func TestE2EShardPlannerClassifiesPaths(t *testing.T) {
 		{path: "internal/adapter/declarative/velero.go", want: "velero"},
 		{path: "test/e2e/velero_test.go", want: "velero"},
 		{path: "config/samples/fathom_v1_addoncheck_velero.yaml", want: "velero"},
-		{path: "config/rbac/addons/addon-velero.yaml", want: "velero"},
+		{path: "config/rbac/capabilities/addon-velero/rbac.yaml", want: "velero"},
+		// The operator's own roles are shared surface.
+		{path: "config/rbac/capabilities/dns-check/role.yaml", want: "all"},
 		// Evaluators are shared surface even when one adapter uses them.
 		{path: "internal/adapter/declarative/scheduledrun.go", want: "all"},
 		// The Prometheus Operator adapter is not the kube-state-metrics adapter,
@@ -112,5 +116,46 @@ func TestE2EShardPlannerClassifiesPaths(t *testing.T) {
 				t.Errorf("shard for %s = %q, want %q", tc.path, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestE2EShardPlannerRoutesEveryAdapterRole: the generated roles of an adapter
+// go to the shard that tests it. Of an adapter without e2e specs they go to the
+// full matrix, like any path the planner does not know.
+func TestE2EShardPlannerRoutesEveryAdapterRole(t *testing.T) {
+	shards := map[string]string{"cert-manager": "core", "cilium": "core", "coredns": "core", "external-secrets": "core"}
+	for _, addon := range utils.OptInAddons() {
+		shards[addon] = addon
+	}
+	const dir = "config/rbac/capabilities/"
+	var args []string
+	want := map[string]string{}
+	for _, c := range capability.All() {
+		if c.Adapter == "" {
+			continue
+		}
+		for _, role := range []string{dir + c.ID + "/rbac.yaml", dir + capability.ActiveProbes + "/" + c.ID + "/rbac.yaml"} {
+			if _, err := os.Stat("../" + role); err != nil {
+				if strings.Contains(role, capability.ActiveProbes) {
+					continue
+				}
+				t.Fatal(err)
+			}
+			args = append(args, role)
+			want[role] = cmp.Or(shards[c.Adapter], "all")
+		}
+		delete(shards, c.Adapter)
+	}
+	if len(shards) > 0 {
+		t.Errorf("shards without a capability: %v", shards)
+	}
+	for _, role := range args {
+		out, err := exec.Command("bash", "e2e-shards.sh", "--classify", role).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(out)); got != want[role] {
+			t.Errorf("shard for %s = %q, want %q", role, got, want[role])
+		}
 	}
 }

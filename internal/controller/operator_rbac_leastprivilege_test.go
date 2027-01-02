@@ -50,7 +50,7 @@ func TestPrimaryCRDGrantsAreReadOnly(t *testing.T) {
 			seen[res] = true
 			for _, v := range rule.Verbs {
 				if !readOnly[v] {
-					t.Errorf("operator ClusterRole grants verb %q on %q; the reconcilers only read these kinds and write /status separately — the top-level grant must be get;list;watch only", v, res)
+					t.Errorf("the operator's roles grant verb %q on %q; the reconcilers only read these kinds and write /status separately — the top-level grant must be get;list;watch only", v, res)
 				}
 			}
 		}
@@ -58,7 +58,7 @@ func TestPrimaryCRDGrantsAreReadOnly(t *testing.T) {
 
 	for kind := range primary {
 		if !seen[kind] {
-			t.Errorf("operator ClusterRole has no top-level rule for %q; the reconcilers need to read it, or the role.yaml layout changed and this guard must follow", kind)
+			t.Errorf("the operator's roles have no top-level rule for %q; the reconcilers need to read it, or the role.yaml layout changed and this guard must follow", kind)
 		}
 	}
 }
@@ -82,14 +82,13 @@ func TestFinalizersGrantsMatchOwnerKinds(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("operator ClusterRole /finalizers grants = %v, want %v: grant update only on kinds set as a blocking controller owner", got, want)
+		t.Errorf("the operator's /finalizers grants = %v, want %v: grant update only on kinds set as a blocking controller owner", got, want)
 	}
 }
 
 // TestLeaderElectionRoleGrantsExactVerbs pins the leader-election Role (#397).
-// The Lease verbs are the ones client-go's LeaseLock calls. ConfigMap delete is
-// for report adoption, not for the election, and no other ConfigMap verb
-// belongs here. The chart's copy is compared with this file in scripts.
+// The Lease verbs are the ones client-go's LeaseLock calls. The chart's copy is
+// compared with this file in scripts.
 func TestLeaderElectionRoleGrantsExactVerbs(t *testing.T) {
 	const path = "../../config/rbac/leader_election_role.yaml"
 	raw, err := os.ReadFile(filepath.Clean(path))
@@ -103,11 +102,36 @@ func TestLeaderElectionRoleGrantsExactVerbs(t *testing.T) {
 
 	want := map[string][]string{
 		"coordination.k8s.io / leases": {"create", "get", "update"},
-		"core / configmaps":            {"delete"},
 		"core / events":                {"create", "patch"},
 	}
 	if got := verbsByResource(role.Rules); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s grants %v, want exactly %v", path, got, want)
+	}
+}
+
+// TestNamespacedRolesGrantExactVerbs pins what the operator's generated Roles add
+// in its own namespace: for each node check the
+// ConfigMap delete that adopting a report needs (#397). Cluster-wide, that delete
+// would reach every ConfigMap.
+func TestNamespacedRolesGrantExactVerbs(t *testing.T) {
+	adoption := map[string][]string{"core / configmaps": {"delete"}}
+	want := map[string]map[string][]string{
+		"manager-node-certificate-check": adoption,
+		"manager-node-health-check":      adoption,
+	}
+	got := map[string]map[string][]string{}
+	for _, role := range operatorRoles(t) {
+		if role.scope == namespaceScope {
+			got[role.name] = verbsByResource(role.rules)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the operator's namespaced roles grant %v, want %v", got, want)
+	}
+	for _, rule := range loadOperatorClusterRole(t).Rules {
+		if contains(rule.Resources, "configmaps") && contains(rule.Verbs, "delete") {
+			t.Error("the operator may delete ConfigMaps in every namespace")
+		}
 	}
 }
 
@@ -139,7 +163,7 @@ func TestOperatorCannotManageClusterRoles(t *testing.T) {
 		if !grantsRBAC || !grantsClusterRoles {
 			continue
 		}
-		t.Errorf("operator ClusterRole grants %v on clusterroles; node-agent access must remain namespaced", rule.Verbs)
+		t.Errorf("the operator's roles grant %v on clusterroles; node-agent access must remain namespaced", rule.Verbs)
 	}
 }
 

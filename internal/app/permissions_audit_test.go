@@ -131,15 +131,53 @@ func (r *permissionRun) audit() auditSummary {
 	return r.auditFrom(r.auditStart)
 }
 
+// auditFrom summarizes this run's requests from a log position on.
 func (r *permissionRun) auditFrom(start int64) auditSummary {
 	r.Helper()
+	r.readAudit()
 	summary := auditSummary{requested: map[grant]bool{}}
-	lines, err := auditLines(r.env.auditPath, start)
+	for _, logged := range r.logged {
+		if logged.position < start {
+			continue
+		}
+		q := logged.auditRequest
+		if q.resource != "" {
+			summary.requests = append(summary.requests, q)
+			if q.as == "" {
+				summary.requested[q.grant] = true
+			}
+		}
+		if q.refusedBy != "" && !slices.ContainsFunc(r.expected, q.matches) && !slices.Contains(summary.refused, q.String()) {
+			summary.refused = append(summary.refused, q.String())
+		}
+	}
+	return summary
+}
+
+// loggedRequest is a request and where its event begins in the log.
+type loggedRequest struct {
+	auditRequest
+	position int64
+}
+
+// readAudit adds what the log gained since the last call to r.logged. Every wait
+// reads the log several times a second, and parsing all of it each time would take
+// most of a long run.
+func (r *permissionRun) readAudit() {
+	r.Helper()
+	lines, end, err := auditLines(r.env.auditPath, r.logEnd)
 	if err != nil {
 		r.Fatal(err)
 	}
+	position := end
+	for _, line := range lines {
+		position -= int64(len(line))
+	}
+	r.logEnd = end
 	operator := impersonation.SAUsername(permissionNamespace, r.account)
 	for _, line := range lines {
+		start := position
+		position += int64(len(line))
 		var event auditEvent
 		if err := json.Unmarshal(line, &event); err != nil {
 			r.Fatalf("parse audit event: %v", err)
@@ -160,53 +198,56 @@ func (r *permissionRun) auditFrom(start int64) auditSummary {
 				q.resource += "/" + ref.Subresource
 			}
 			q.namespace, q.name = ref.Namespace, ref.Name
-			summary.requests = append(summary.requests, q)
-			if q.as == "" {
-				summary.requested[q.grant] = true
-			}
 		}
-		if q.refusedBy != "" && !slices.ContainsFunc(r.expected, q.matches) && !slices.Contains(summary.refused, q.String()) {
-			summary.refused = append(summary.refused, q.String())
-		}
+		r.logged = append(r.logged, loggedRequest{auditRequest: q, position: start})
 	}
-	return summary
 }
 
 // auditLines returns the whole lines of the log at path that begin at or after
 // from. The API server appends while this reads, and a file can grow in the
 // middle of a write, so both ends may be inside a line. A line that from cuts was
 // begun earlier and is left out, and so is one that is not finished yet.
-func auditLines(path string, from int64) ([][]byte, error) {
+//
+// The position it returns is where the last of those lines ends, or from if there
+// is none. Reading on from there misses nothing.
+func auditLines(path string, from int64) ([][]byte, int64, error) {
 	file, err := os.Open(filepath.Clean(path))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if info.Size() < from {
-		return nil, fmt.Errorf("audit log %s has %d bytes, less than the earlier position %d: it was rotated or truncated", path, info.Size(), from)
+		return nil, 0, fmt.Errorf("audit log %s has %d bytes, less than the earlier position %d: it was rotated or truncated", path, info.Size(), from)
 	}
 	// Start one byte early: at a line boundary that byte is the newline before it.
-	if _, err := file.Seek(max(from-1, 0), io.SeekStart); err != nil {
-		return nil, err
+	position := max(from-1, 0)
+	if _, err := file.Seek(position, io.SeekStart); err != nil {
+		return nil, 0, err
 	}
 	raw, err := io.ReadAll(file)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if from > 0 {
-		_, raw, _ = bytes.Cut(raw, []byte("\n"))
+		var cut []byte
+		cut, raw, _ = bytes.Cut(raw, []byte("\n"))
+		position += int64(len(cut)) + 1
 	}
 	var lines [][]byte
 	for line := range bytes.Lines(raw) {
 		if bytes.HasSuffix(line, []byte("\n")) {
 			lines = append(lines, line)
+			position += int64(len(line))
 		}
 	}
-	return lines, nil
+	if len(lines) == 0 {
+		return nil, from, nil
+	}
+	return lines, position, nil
 }
 
 func TestAuditLines(t *testing.T) {
@@ -236,7 +277,7 @@ func TestAuditLines(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.written+tc.appended), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			lines, err := auditLines(path, int64(tc.from))
+			lines, end, err := auditLines(path, int64(tc.from))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,6 +288,22 @@ func TestAuditLines(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("auditLines = %q, want %q", got, tc.want)
 			}
+
+			// Reading on from the returned position yields the rest, once.
+			log := tc.written + tc.appended
+			complete := log[:strings.LastIndex(log, "\n")+1]
+			if len(got) > 0 && end != int64(len(complete)) || len(got) == 0 && end != int64(tc.from) {
+				t.Errorf("auditLines ended at %d of %q, having begun at %d", end, log, tc.from)
+			}
+			const last = `{"n":4}` + "\n"
+			if err := os.WriteFile(path, []byte(complete+last), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) > 0 {
+				if more, _, err := auditLines(path, end); err != nil || len(more) != 1 || string(more[0]) != last {
+					t.Errorf("the next read = %q, %v, want %q", more, err, last)
+				}
+			}
 		})
 	}
 
@@ -255,7 +312,7 @@ func TestAuditLines(t *testing.T) {
 		if err := os.WriteFile(path, []byte(first), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := auditLines(path, int64(len(first)+1)); err == nil {
+		if _, _, err := auditLines(path, int64(len(first)+1)); err == nil {
 			t.Error("auditLines accepted a log that shrank")
 		}
 	})

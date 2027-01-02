@@ -93,3 +93,64 @@ tag rules.
 {{- define "fathom-operator.nodeAgentImage" -}}
 {{- include "fathom-operator.imageRef" (dict "image" .Values.nodeAgent.image "appVersion" .Chart.AppVersion) -}}
 {{- end -}}
+
+{{/*
+Roles by capability, generated from the operator's markers and the adapters'
+declared rules. Never hand-edit the file: run `task gen:addon-rbac`.
+*/}}
+{{- define "fathom-operator.capabilityRBAC" -}}
+{{- required "files/capability-rbac.yaml is missing from the chart" (.Files.Get "files/capability-rbac.yaml") -}}
+{{- end -}}
+
+{{/*
+One role and its binding. Called with a dict:
+  root        the top-level context
+  kind        ClusterRole, or Role for one in the release namespace
+  name        what follows the chart's full name
+  account     the ServiceAccount to bind
+  rules       the role's rules
+  capability  the capability it exists for, if any
+  addon       the adapter it exists for, if any
+*/}}
+{{- define "fathom-operator.boundRole" -}}
+{{- $name := printf "%s-%s" (include "fathom-operator.fullname" .root) .name -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ .kind }}
+metadata:
+  {{- include "fathom-operator.boundRoleMeta" (merge (dict "fullName" $name) .) | nindent 2 }}
+rules:
+  {{- toYaml .rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ .kind }}Binding
+metadata:
+  {{- include "fathom-operator.boundRoleMeta" (merge (dict "fullName" $name) .) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ .kind }}
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .account }}
+    namespace: {{ .root.Release.Namespace }}
+{{- end -}}
+
+{{- define "fathom-operator.boundRoleMeta" -}}
+name: {{ .fullName }}
+{{- if eq .kind "Role" }}
+namespace: {{ .root.Release.Namespace }}
+{{- end }}
+labels:
+  {{- include "fathom-operator.labels" .root | nindent 2 }}
+  {{- if .capability }}
+  {{- include "fathom-operator.capabilityLabels" . | nindent 2 }}
+  {{- end }}
+{{- end -}}
+
+{{/* The labels that say what an object exists for, as kustomize sets them. */}}
+{{- define "fathom-operator.capabilityLabels" -}}
+fathom.skaphos.io/capability: {{ .capability }}
+{{- with .addon }}
+fathom.skaphos.io/addon: {{ . }}
+{{- end }}
+{{- end -}}

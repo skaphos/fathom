@@ -5,13 +5,14 @@ SPDX-License-Identifier: MIT
 
 // Package controller_test hosts the operator-RBAC documentation guard. It is a
 // plain file-contract test (no envtest, no controller internals): every rule in
-// the generated operator ClusterRole must carry a justification row in
+// the generated operator roles must carry a justification row in
 // docs/reference/operator-rbac.md, and every row must still correspond to a
 // live rule — the same lockstep doctrine the addon-RBAC generator enforces for
 // docs/reference/rbac.md (#153).
 package controller_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,10 +21,13 @@ import (
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	"sigs.k8s.io/yaml"
+
+	"github.com/skaphos/fathom/internal/capability"
 )
 
 const (
-	operatorRolePath  = "../../config/rbac/role.yaml"
+	rbacDir           = "../../config/rbac"
+	operatorRolePath  = rbacDir + "/role.yaml"
 	operatorRBACDoc   = "../../docs/reference/operator-rbac.md"
 	docTableBeginMark = "<!-- operator-clusterrole-table:begin -->"
 	docTableEndMark   = "<!-- operator-clusterrole-table:end -->"
@@ -33,66 +37,155 @@ const (
 	minJustificationLen = 80
 )
 
+const (
+	clusterScope   = "cluster"
+	namespaceScope = "operator namespace"
+	// activeProbesRoles stands for the cleanup roles, which are the same for every
+	// adapter that launches probe pods.
+	activeProbesPrefix = "manager-active-probes-"
+	activeProbesRoles  = activeProbesPrefix + "<adapter>"
+)
+
+// operatorRole is one of the operator's generated roles.
+type operatorRole struct {
+	name, scope string
+	rules       []rbacv1.PolicyRule
+}
+
+// operatorRoles reads the operator's own generated roles: the core's, and those
+// of every capability it runs itself. It fails when any of them is missing, so
+// that a guard that only looks for forbidden permissions cannot go blind.
+func operatorRoles(t *testing.T) []operatorRole {
+	t.Helper()
+	files := []string{operatorRolePath}
+	err := filepath.WalkDir(rbacDir+"/capabilities", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && (d.Name() == "role.yaml" || d.Name() == "rbac.yaml") {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roles []operatorRole
+	found := map[string]bool{}
+	for _, file := range files {
+		raw, err := os.ReadFile(filepath.Clean(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, document := range strings.Split("\n"+string(raw), "\n---\n") {
+			role := &rbacv1.ClusterRole{} // A Role has the same fields.
+			if err := yaml.Unmarshal([]byte(document), role); err != nil {
+				t.Fatalf("parse %s: %v", file, err)
+			}
+			if !strings.HasPrefix(role.Name, "manager-") || (role.Kind != "ClusterRole" && role.Kind != "Role") {
+				continue
+			}
+			if len(role.Rules) == 0 {
+				t.Fatalf("%s: %s %s has no rules", file, role.Kind, role.Name)
+			}
+			scope := clusterScope
+			if role.Kind == "Role" {
+				scope = namespaceScope
+			}
+			roles = append(roles, operatorRole{name: role.Name, scope: scope, rules: role.Rules})
+			found[role.Name+"/"+scope] = true
+		}
+	}
+
+	want := []string{"manager-role/" + clusterScope}
+	for _, c := range capability.All() {
+		if c.Kind != "" {
+			want = append(want, "manager-"+c.ID+"/"+clusterScope)
+		}
+	}
+	for _, id := range []string{capability.NodeCertificateCheck, capability.NodeHealthCheck} {
+		want = append(want, "manager-"+id+"/"+namespaceScope)
+	}
+	for _, adapter := range []string{"coredns", "node-local-dns", "kube-state-metrics"} {
+		want = append(want, activeProbesPrefix+adapter+"/"+clusterScope)
+	}
+	for _, name := range want {
+		if !found[name] {
+			t.Fatalf("no generated role %s; run `task gen:addon-rbac`", name)
+		}
+	}
+	if len(roles) != len(want) {
+		t.Fatalf("found the operator roles %v, want exactly %v", found, want)
+	}
+	return roles
+}
+
+// loadOperatorClusterRole returns the sum of the operator's cluster-wide
+// permissions, as one role.
+func loadOperatorClusterRole(t *testing.T) *rbacv1.ClusterRole {
+	t.Helper()
+	sum := &rbacv1.ClusterRole{}
+	for _, role := range operatorRoles(t) {
+		if role.scope == clusterScope {
+			sum.Rules = append(sum.Rules, role.rules...)
+		}
+	}
+	return sum
+}
+
 // docRow is one parsed justification-table row, keyed the same way rules are.
 type docRow struct {
-	key           string
+	// keys has one entry per role the row names.
+	keys          []string
 	verbs         []string
 	justification string
 	line          int
 }
 
-func TestOperatorClusterRoleRulesAreJustifiedInDoc(t *testing.T) {
-	role := loadOperatorClusterRole(t)
+func TestOperatorRoleRulesAreJustifiedInDoc(t *testing.T) {
 	rows := loadJustificationRows(t)
 
 	rowsByKey := make(map[string]docRow, len(rows))
 	for _, row := range rows {
-		if dup, ok := rowsByKey[row.key]; ok {
-			t.Fatalf("%s: rows at lines %d and %d document the same rule (%s); merge them", operatorRBACDoc, dup.line, row.line, row.key)
-		}
-		rowsByKey[row.key] = row
-	}
-
-	seen := make(map[string]bool, len(role.Rules))
-	for _, rule := range role.Rules {
-		key := ruleKey(rule.APIGroups, rule.Resources)
-		seen[key] = true
-		row, ok := rowsByKey[key]
-		if !ok {
-			t.Errorf("rule {groups: %v, resources: %v} in %s has no justification row in %s — every operator grant must be defended (see the table between the %q markers)",
-				rule.APIGroups, rule.Resources, operatorRolePath, operatorRBACDoc, docTableBeginMark)
-			continue
-		}
-		if got, want := normalizeSet(row.verbs), normalizeSet(rule.Verbs); !equalStrings(got, want) {
-			t.Errorf("%s line %d (%s): documented verbs %v do not match the generated rule's verbs %v — update the row (and its justification) to match config/rbac/role.yaml",
-				operatorRBACDoc, row.line, key, got, want)
-		}
-		if len(row.justification) < minJustificationLen {
-			t.Errorf("%s line %d (%s): justification is too short to be defensive — explain why the grant is needed and why a narrower one would not suffice", operatorRBACDoc, row.line, key)
+		for _, key := range row.keys {
+			if dup, ok := rowsByKey[key]; ok {
+				t.Fatalf("%s: rows at lines %d and %d document the same rule (%s); merge them", operatorRBACDoc, dup.line, row.line, key)
+			}
+			rowsByKey[key] = row
 		}
 	}
 
-	for _, row := range rows {
-		if !seen[row.key] {
-			t.Errorf("%s line %d documents rule %s which no longer exists in %s — remove or update the stale row", operatorRBACDoc, row.line, row.key, operatorRolePath)
+	seen := map[string]bool{}
+	for _, role := range operatorRoles(t) {
+		for _, rule := range role.rules {
+			key := roleRuleKey(role.name, role.scope, rule.APIGroups, rule.Resources)
+			seen[key] = true
+			row, ok := rowsByKey[key]
+			if !ok {
+				t.Errorf("the rule %s has no justification row in %s — every operator grant must be defended (see the table between the %q markers)",
+					key, operatorRBACDoc, docTableBeginMark)
+				continue
+			}
+			if got, want := normalizeSet(row.verbs), normalizeSet(rule.Verbs); !equalStrings(got, want) {
+				t.Errorf("%s line %d (%s): documented verbs %v do not match the generated rule's verbs %v — update the row (and its justification)",
+					operatorRBACDoc, row.line, key, got, want)
+			}
+			if len(row.justification) < minJustificationLen {
+				t.Errorf("%s line %d (%s): justification is too short to be defensive — explain why the grant is needed and why a narrower one would not suffice", operatorRBACDoc, row.line, key)
+			}
+		}
+	}
+
+	for key, row := range rowsByKey {
+		if !seen[key] {
+			t.Errorf("%s line %d documents the rule %s, which no generated role holds — remove or update the stale row", operatorRBACDoc, row.line, key)
 		}
 	}
 }
 
-func loadOperatorClusterRole(t *testing.T) *rbacv1.ClusterRole {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Clean(operatorRolePath))
-	if err != nil {
-		t.Fatalf("read %s: %v", operatorRolePath, err)
+// roleRuleKey identifies a rule within a role.
+func roleRuleKey(role, scope string, groups, resources []string) string {
+	if strings.HasPrefix(role, activeProbesPrefix) {
+		role = activeProbesRoles
 	}
-	role := &rbacv1.ClusterRole{}
-	if err := yaml.UnmarshalStrict(raw, role); err != nil {
-		t.Fatalf("parse %s: %v", operatorRolePath, err)
-	}
-	if len(role.Rules) == 0 {
-		t.Fatalf("%s: no rules parsed; the guard would vacuously pass", operatorRolePath)
-	}
-	return role
+	return role + " (" + scope + "): " + ruleKey(groups, resources)
 }
 
 func loadJustificationRows(t *testing.T) []docRow {
@@ -123,19 +216,18 @@ func loadJustificationRows(t *testing.T) []docRow {
 			continue
 		}
 		cells := splitTableRow(line)
-		if len(cells) != 4 {
-			continue
+		if len(cells) != 6 {
+			t.Fatalf("%s line %d has %d cells, want 6", operatorRBACDoc, i+1, len(cells))
 		}
 		// Skip the header and its separator row.
-		if cells[0] == "API group" || strings.HasPrefix(cells[0], "---") {
+		if cells[0] == "Role" || strings.HasPrefix(cells[0], "---") {
 			continue
 		}
-		rows = append(rows, docRow{
-			key:           ruleKey(splitList(cells[0]), splitList(cells[1])),
-			verbs:         splitList(cells[2]),
-			justification: cells[3],
-			line:          i + 1,
-		})
+		row := docRow{verbs: splitList(cells[4]), justification: cells[5], line: i + 1}
+		for _, role := range splitList(cells[0]) {
+			row.keys = append(row.keys, roleRuleKey(role, cells[1], splitList(cells[2]), splitList(cells[3])))
+		}
+		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
 		t.Fatalf("%s: no justification rows parsed between the table markers", operatorRBACDoc)

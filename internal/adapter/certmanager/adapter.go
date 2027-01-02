@@ -125,14 +125,14 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 			Justification: "Get each cert-manager CRD by name to verify it is Established and serves the expected API version. get only — each CRD is fetched individually, and a NotFound already distinguishes absent from unhealthy; read-only."},
 		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "clusterissuers", "issuers"}, Verbs: []string{"list"},
 			Justification: "List Certificates, Issuers, and ClusterIssuers to score issuance health from their status. list only — the checks enumerate objects and never Get one by name. Scoped to cert-manager's own API group only (not a blanket custom-resource read) and read-only."},
-		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "issuers"}, Verbs: []string{"create"},
+		{APIGroups: []string{"cert-manager.io"}, Resources: []string{"certificates", "issuers"}, Verbs: []string{"create"}, Capability: adapter.CapabilityActiveProbes,
 			Justification: "WRITE EXCEPTION: create a Certificate/Issuer with DryRunAll to exercise the admission webhook path without persisting anything. create is the only verb that triggers admission, and DryRun guarantees no object is stored; a read cannot prove the webhook is actually serving. Scoped to these two kinds only, no update/delete."},
 	}
 }
 
 // cert-manager's cluster permissions are NOT granted to the operator ServiceAccount.
 // They live on this adapter's per-addon ServiceAccount (RBACRules above), generated
-// into config/rbac/addons/addon-cert-manager.yaml; the operator only impersonates
+// into config/rbac/capabilities/addon-cert-manager/; the operator only impersonates
 // that ServiceAccount at run time (SKA-58). No +kubebuilder:rbac markers here.
 
 func (a Adapter) Run(ctx context.Context, req adapter.Request) (result adapter.Result, err error) {

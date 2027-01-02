@@ -125,13 +125,13 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/status,verbs=update
 // The operator creates dependents whose controller owner reference to the check
 // sets blockOwnerDeletion. Clusters running the
 // OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
 // that without update on the owner's /finalizers, even though Fathom sets no
 // finalizer.
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodehealthchecks/finalizers,verbs=update,roleName=manager-node-health-check
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // The node-agent infrastructure grants below are identical to the
@@ -139,19 +139,24 @@ func (r *NodeHealthCheckReconciler) now() time.Time {
 // shapes, and controller-gen merges identical rules. They are repeated here
 // so this kind's needs are declared where its code is, not inherited from a
 // sibling that could be removed.
-// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// Clusters running the OwnerReferencesPermissionEnforcement admission plugin let
+// the operator set an owner on an existing report only if it may delete that
+// report. This is a Role in the operator namespace: cluster-wide it would reach
+// every ConfigMap.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=delete,namespace=system,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list,roleName=manager-node-health-check
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update,roleName=manager-node-health-check
 // NodeCondition items are graded from the Node object. The operator reads
 // exactly the nodes its agent pods landed on, one Get each through an
 // uncached reader — never a list, never a watch — so a compromised operator
 // token cannot enumerate the fleet through this grant (compare #255). This is
 // the only cluster-scoped read on nodes the operator holds.
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get,roleName=manager-node-health-check
 
 // Reconcile ensures the node-agent DaemonSet and its RBAC exist, merges the
 // per-node report ConfigMaps with the node conditions, rolls them into a

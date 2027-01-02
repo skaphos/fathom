@@ -1,0 +1,1646 @@
+# SPDX-FileCopyrightText: 2026 Rillan AI LLC
+# SPDX-License-Identifier: MIT
+#
+# The RBAC objects of the published 0.7.0 chart with default values, as an
+# administrator who sets rbac.create=false may have copied them. A record: do not
+# regenerate or edit.
+#
+# helm template fathom oci://ghcr.io/skaphos/charts/fathom-operator --version 0.7.0 \
+#   --namespace fathom-system
+# sha256:a30ad74fb9279f249c938882f584eb179e0f56fd51461fced4946d7840d2cedd
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-argocd
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: argocd
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-azure-workload-identity
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: azure-workload-identity
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-cert-manager
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: cert-manager
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-cilium
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: cilium
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-coredns
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: coredns
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-descheduler
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: descheduler
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-envoy-gateway
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: envoy-gateway
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-external-dns
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: external-dns
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-external-secrets
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: external-secrets
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-istio
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: istio
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-keda
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: keda
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-kube-state-metrics
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: kube-state-metrics
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-kured
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: kured
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-metrics-server
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: metrics-server
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-node-local-dns
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: node-local-dns
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator-addon-vpa
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: vpa
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fathom-fathom-operator
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-argocd
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: argocd
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - statefulsets
+    verbs:
+    - get
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+  - apiGroups:
+    - argoproj.io
+    resources:
+    - applications
+    verbs:
+    - list
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-azure-workload-identity
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: azure-workload-identity
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - mutatingwebhookconfigurations
+    verbs:
+    - get
+  - apiGroups:
+    - discovery.k8s.io
+    resources:
+    - endpointslices
+    verbs:
+    - list
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-cert-manager
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: cert-manager
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    - services
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - mutatingwebhookconfigurations
+    - validatingwebhookconfigurations
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - cert-manager.io
+    resources:
+    - certificates
+    - clusterissuers
+    - issuers
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - cert-manager.io
+    resources:
+    - certificates
+    - issuers
+    verbs:
+    - create
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-cilium
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: cilium
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    - daemonsets
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+    - list
+    - watch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-coredns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: coredns
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    - services
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - create
+    - delete
+  - apiGroups:
+    - discovery.k8s.io
+    resources:
+    - endpointslices
+    verbs:
+    - get
+    - list
+    - watch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-descheduler
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: descheduler
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - batch
+    resources:
+    - cronjobs
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-envoy-gateway
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: envoy-gateway
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+  - apiGroups:
+    - gateway.networking.k8s.io
+    resources:
+    - gateways
+    verbs:
+    - list
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-external-dns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: external-dns
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-external-secrets
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: external-secrets
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - external-secrets.io
+    resources:
+    - externalsecrets
+    verbs:
+    - get
+    - list
+    - watch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-istio
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: istio
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - mutatingwebhookconfigurations
+    - validatingwebhookconfigurations
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-keda
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: keda
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+  - apiGroups:
+    - keda.sh
+    resources:
+    - scaledobjects
+    verbs:
+    - list
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - validatingwebhookconfigurations
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-kube-state-metrics
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: kube-state-metrics
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    - statefulsets
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ""
+    resources:
+    - services
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - create
+    - delete
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-kured
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: kured
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - ""
+    resources:
+    - nodes
+    verbs:
+    - list
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-metrics-server
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: metrics-server
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiregistration.k8s.io
+    resources:
+    - apiservices
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-node-local-dns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: node-local-dns
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - get
+    - list
+  - apiGroups:
+    - ""
+    resources:
+    - nodes
+    verbs:
+    - list
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - create
+    - delete
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-addon-vpa
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+    fathom.skaphos.io/addon: vpa
+rules:
+  - apiGroups:
+    - apps
+    resources:
+    - deployments
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - list
+  - apiGroups:
+    - apiextensions.k8s.io
+    resources:
+    - customresourcedefinitions
+    verbs:
+    - get
+  - apiGroups:
+    - autoscaling.k8s.io
+    resources:
+    - verticalpodautoscalers
+    verbs:
+    - list
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - mutatingwebhookconfigurations
+    verbs:
+    - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-manager
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+rules:
+  
+  - apiGroups:
+    - ""
+    resources:
+    - configmaps
+    - serviceaccounts
+    verbs:
+    - create
+    - get
+    - list
+    - update
+    - watch
+  - apiGroups:
+    - ""
+    resources:
+    - namespaces
+    - nodes
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - pods
+    verbs:
+    - create
+    - delete
+    - get
+    - list
+  - apiGroups:
+    - ""
+    - events.k8s.io
+    resources:
+    - events
+    verbs:
+    - create
+    - patch
+  - apiGroups:
+    - admissionregistration.k8s.io
+    resources:
+    - validatingadmissionpolicies
+    - validatingadmissionpolicybindings
+    verbs:
+    - create
+    - get
+    - list
+    - update
+    - watch
+  - apiGroups:
+    - apps
+    resources:
+    - daemonsets
+    verbs:
+    - create
+    - delete
+    - get
+    - list
+    - update
+    - watch
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - addonchecks
+    - addondefinitionbindings
+    - addondefinitions
+    - clusterhealths
+    - healthchecks
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - addonchecks/finalizers
+    - clusterhealths/finalizers
+    - dnschecks/finalizers
+    - healthchecks/finalizers
+    - nodecertificatechecks/finalizers
+    - nodehealthchecks/finalizers
+    verbs:
+    - update
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - addonchecks/status
+    - addondefinitionbindings/status
+    - addondefinitions/status
+    - clusterhealths/status
+    - dnschecks/status
+    - healthchecks/status
+    - nodecertificatechecks/status
+    - nodehealthchecks/status
+    verbs:
+    - get
+    - patch
+    - update
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - dnschecks
+    - nodecertificatechecks
+    - nodehealthchecks
+    verbs:
+    - get
+    - list
+    - patch
+    - update
+    - watch
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - healthreports
+    verbs:
+    - create
+    - delete
+    - get
+    - list
+    - patch
+    - watch
+  - apiGroups:
+    - networking.k8s.io
+    resources:
+    - networkpolicies
+    verbs:
+    - create
+    - get
+    - list
+    - update
+    - watch
+  - apiGroups:
+    - rbac.authorization.k8s.io
+    resources:
+    - rolebindings
+    - roles
+    verbs:
+    - create
+    - get
+    - list
+    - update
+    - watch
+  
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-metrics-auth
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+rules:
+  - apiGroups:
+      - authentication.k8s.io
+    resources:
+      - tokenreviews
+    verbs:
+      - create
+  - apiGroups:
+      - authorization.k8s.io
+    resources:
+      - subjectaccessreviews
+    verbs:
+      - create
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-fathom-operator-metrics-reader
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+rules:
+  - nonResourceURLs:
+      - "/metrics"
+    verbs:
+      - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-argocd
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-argocd
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-argocd
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-azure-workload-identity
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-azure-workload-identity
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-azure-workload-identity
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-cert-manager
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-cert-manager
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-cert-manager
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-cilium
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-cilium
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-cilium
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-coredns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-coredns
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-coredns
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-descheduler
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-descheduler
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-descheduler
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-envoy-gateway
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-envoy-gateway
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-envoy-gateway
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-external-dns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-external-dns
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-external-dns
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-external-secrets
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-external-secrets
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-external-secrets
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-istio
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-istio
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-istio
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-keda
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-keda
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-keda
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-kube-state-metrics
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-kube-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-kube-state-metrics
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-kured
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-kured
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-kured
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-metrics-server
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-metrics-server
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-metrics-server
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-node-local-dns
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-node-local-dns
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-node-local-dns
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-vpa
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-addon-vpa
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator-addon-vpa
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-manager
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-manager
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-fathom-operator-metrics-auth
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-fathom-operator-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fathom-fathom-operator-addon-impersonator
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["impersonate"]
+    resourceNames:
+      - fathom-fathom-operator-addon-argocd
+      - fathom-fathom-operator-addon-azure-workload-identity
+      - fathom-fathom-operator-addon-cert-manager
+      - fathom-fathom-operator-addon-cilium
+      - fathom-fathom-operator-addon-coredns
+      - fathom-fathom-operator-addon-descheduler
+      - fathom-fathom-operator-addon-envoy-gateway
+      - fathom-fathom-operator-addon-external-dns
+      - fathom-fathom-operator-addon-external-secrets
+      - fathom-fathom-operator-addon-istio
+      - fathom-fathom-operator-addon-keda
+      - fathom-fathom-operator-addon-kube-state-metrics
+      - fathom-fathom-operator-addon-kured
+      - fathom-fathom-operator-addon-metrics-server
+      - fathom-fathom-operator-addon-node-local-dns
+      - fathom-fathom-operator-addon-vpa
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fathom-fathom-operator-leader-election
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - coordination.k8s.io
+    resources:
+      - leases
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - ""
+    resources:
+      - events
+    verbs:
+      - create
+      - patch
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fathom-fathom-operator-addon-impersonator
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fathom-fathom-operator-addon-impersonator
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator
+    namespace: fathom-system
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fathom-fathom-operator-leader-election
+  namespace: fathom-system
+  labels:
+    helm.sh/chart: fathom-operator-0.7.0
+    app.kubernetes.io/name: fathom-operator
+    app.kubernetes.io/instance: fathom
+    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: fathom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fathom-fathom-operator-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: fathom-fathom-operator
+    namespace: fathom-system
+

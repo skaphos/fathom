@@ -119,13 +119,13 @@ type DNSCheckReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/status,verbs=update
 // The operator creates dependents whose controller owner reference to the check
 // sets blockOwnerDeletion. Clusters running the
 // OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
 // that without update on the owner's /finalizers, even though Fathom sets no
 // finalizer.
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=dnschecks/finalizers,verbs=update,roleName=manager-dns-check
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // A DNSCheck resolves from its OWN namespace (FR-031), so the operator must
@@ -143,7 +143,7 @@ type DNSCheckReconciler struct {
 //
 // docs/reference/operator-rbac.md carries the full justification, and
 // operator_rbac_doc_test.go fails if this marker and that page disagree.
-// +kubebuilder:rbac:groups="",resources=pods,verbs=create;get;delete
+// +kubebuilder:rbac:groups="",resources=pods,verbs=create;get;delete,roleName=manager-dns-check
 
 // Reconcile evaluates a DNSCheck and mirrors the outcome into status, metrics,
 // events, and history.

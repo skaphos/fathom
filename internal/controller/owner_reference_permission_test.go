@@ -33,8 +33,8 @@ import (
 // These specs run the operator's own writes as an identity holding exactly the
 // shipped roles, against an API server running the
 // OwnerReferencesPermissionEnforcement admission plugin (see suite_test.go).
-// They fail if a retained /finalizers grant or the ConfigMap delete in the
-// leader-election Role is dropped (#397).
+// They fail if a retained /finalizers grant or the ConfigMap delete in the node
+// checks' Roles is dropped (#397).
 var _ = Describe("Owner reference permission enforcement", Ordered, func() {
 	const (
 		operatorNS = "ownerref-operator"
@@ -67,10 +67,21 @@ var _ = Describe("Owner reference permission enforcement", Ordered, func() {
 		return c
 	}
 
-	load := func(path string, into any) {
+	// load returns the cluster-wide rules in a generated file, and its Role if any.
+	load := func(path string) (cluster []rbacv1.PolicyRule, namespaced *rbacv1.Role) {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", path))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(yaml.UnmarshalStrict(raw, into)).To(Succeed())
+		for _, document := range strings.Split("\n"+string(raw), "\n---\n") {
+			role := &rbacv1.Role{} // A ClusterRole has the same fields.
+			Expect(yaml.Unmarshal([]byte(document), role)).To(Succeed())
+			switch role.Kind {
+			case "ClusterRole":
+				cluster = role.Rules
+			case "Role":
+				namespaced = role
+			}
+		}
+		return cluster, namespaced
 	}
 
 	create := func(obj client.Object) {
@@ -125,21 +136,35 @@ var _ = Describe("Owner reference permission enforcement", Ordered, func() {
 			Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}})).To(Succeed())
 		}
 
-		managerRole, electionRole := &rbacv1.ClusterRole{}, &rbacv1.Role{}
-		load("role.yaml", managerRole)
-		load("leader_election_role.yaml", electionRole)
-		operator = bind("ownerref-operator", managerRole.Rules)
-		unfinalized = bind("ownerref-unfinalized", slices.DeleteFunc(slices.Clone(managerRole.Rules), func(rule rbacv1.PolicyRule) bool {
+		// The sum of what the operator's roles grant. The leader-election Role is
+		// left out on purpose: nothing here may depend on it, because an install
+		// with leader election off does not have it.
+		var cluster []rbacv1.PolicyRule
+		for _, path := range []string{
+			"role.yaml", "capabilities/dns-check/role.yaml",
+			"capabilities/node-certificate-check/role.yaml", "capabilities/node-health-check/role.yaml",
+		} {
+			rules, namespaced := load(path)
+			Expect(rules).NotTo(BeEmpty(), path)
+			cluster = append(cluster, rules...)
+			if strings.Contains(path, "/node-") {
+				Expect(namespaced).NotTo(BeNil(), path)
+			}
+			if namespaced == nil {
+				continue
+			}
+			namespaced.Namespace = operatorNS
+			Expect(k8sClient.Create(ctx, namespaced)).To(Succeed())
+			Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: namespaced.Name, Namespace: operatorNS},
+				RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: namespaced.Name},
+				Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "ownerref-operator", Namespace: operatorNS}},
+			})).To(Succeed())
+		}
+		operator = bind("ownerref-operator", cluster)
+		unfinalized = bind("ownerref-unfinalized", slices.DeleteFunc(slices.Clone(cluster), func(rule rbacv1.PolicyRule) bool {
 			return slices.ContainsFunc(rule.Resources, func(res string) bool { return strings.HasSuffix(res, "/finalizers") })
 		}))
-
-		electionRole.Namespace = operatorNS
-		Expect(k8sClient.Create(ctx, electionRole)).To(Succeed())
-		Expect(k8sClient.Create(ctx, &rbacv1.RoleBinding{
-			ObjectMeta: metav1.ObjectMeta{Name: electionRole.Name, Namespace: operatorNS},
-			RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: electionRole.Name},
-			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "ownerref-operator", Namespace: operatorNS}},
-		})).To(Succeed())
 	})
 
 	It("lets the operator create every NodeCertificateCheck dependent", func() {

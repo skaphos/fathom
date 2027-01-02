@@ -11,30 +11,42 @@ import (
 	"testing"
 
 	"github.com/skaphos/fathom/internal/adapter/rbacgen"
-	"github.com/skaphos/fathom/internal/app"
 )
 
-func TestWritePrunesStaleAddonFiles(t *testing.T) {
+// TestWritePrunesStaleDirectories: the directory of a removed adapter, and the
+// active-probes one of an adapter that no longer probes, must not stay behind.
+func TestWritePrunesStaleDirectories(t *testing.T) {
 	root := t.TempDir()
-	addonsDir := filepath.Join(root, "config", "rbac", "addons")
-	if err := os.MkdirAll(addonsDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
+	dir := filepath.Join(root, "config", "rbac", "capabilities")
+	ghosts := []string{filepath.Join(dir, "addon-ghost"), filepath.Join(dir, "active-probes", "addon-reader")}
+	for _, ghost := range ghosts {
+		if err := os.MkdirAll(ghost, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(ghost, "rbac.yaml"), []byte("stale\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// A leftover manifest from an adapter that no longer exists.
-	ghost := filepath.Join(addonsDir, "addon-ghost.yaml")
-	if err := os.WriteFile(ghost, []byte("stale\n"), 0o644); err != nil {
-		t.Fatalf("seed ghost: %v", err)
+	// Written by the split of the operator's roles, and not this generator's.
+	kept := filepath.Join(dir, "dns-check", "role.yaml")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	if _, err := rbacgen.Write(root, app.BuiltInAdapters()); err != nil {
-		t.Fatalf("Write: %v", err)
+	if _, err := rbacgen.Write(root, input(t, addon("reader", readPods))); err != nil {
+		t.Fatal(err)
 	}
-
-	if _, err := os.Stat(ghost); !os.IsNotExist(err) {
-		t.Errorf("stale addon-ghost.yaml was not pruned (stat err = %v)", err)
+	for _, ghost := range ghosts {
+		if _, err := os.Stat(ghost); !os.IsNotExist(err) {
+			t.Errorf("%s was not pruned (stat err = %v)", ghost, err)
+		}
 	}
-	// A real addon's manifest must be (re)generated.
-	if _, err := os.Stat(filepath.Join(addonsDir, "addon-coredns.yaml")); err != nil {
-		t.Errorf("expected addon-coredns.yaml to be generated: %v", err)
+	for _, path := range []string{kept, filepath.Join(dir, "addon-reader", "rbac.yaml"), filepath.Join(root, "docs", "reference", "capabilities.md")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Error(err)
+		}
 	}
 }

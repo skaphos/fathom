@@ -15,6 +15,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -39,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/skaphos/fathom/internal/capability"
 	"github.com/skaphos/fathom/internal/nodecert"
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -649,5 +651,27 @@ func TestRunWiresTheRuntimePathItBuilt(t *testing.T) {
 				t.Fatalf("the registered gate admits on a registry that does not know built-in %q: %v", addonType, err)
 			}
 		}
+	}
+}
+
+// TestEveryAdapterHasACapability ties the capability list, which the roles and the
+// reference are generated from, to the adapters the operator registers.
+func TestEveryAdapterHasACapability(t *testing.T) {
+	listed := map[string]bool{}
+	for _, c := range capability.All() {
+		if c.Adapter == "" {
+			continue
+		}
+		listed[c.Adapter] = true
+		if want := adapter.AddonServiceAccountName(c.Adapter); c.ID != want {
+			t.Errorf("the capability of %s is called %q, want its reader account's name %q", c.Adapter, c.ID, want)
+		}
+	}
+	built := map[string]bool{}
+	for _, a := range BuiltInAdapters() {
+		built[a.Name()] = true
+	}
+	if !maps.Equal(listed, built) {
+		t.Errorf("internal/capability lists the adapters %v, and the operator registers %v", listed, built)
 	}
 }

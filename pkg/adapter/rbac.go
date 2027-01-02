@@ -38,7 +38,18 @@ type PolicyRule struct {
 	// create;delete) and the cert-manager admission dry-run (certificates;issuers
 	// create).
 	Justification string
+	// Capability names the capability this rule also needs, beside the adapter's
+	// own. Empty means the rule is granted whenever the adapter is on. The only
+	// other value is [CapabilityActiveProbes], for whatever only an active probe
+	// uses: every write, and reads such as the get that polls a probe Pod. An
+	// administrator who turns active probes off removes these rules, so a check
+	// that needs a rule without probing must declare it separately.
+	Capability string
 }
+
+// CapabilityActiveProbes is the capability for adapters doing more than reading:
+// probe Pods and admission dry runs.
+const CapabilityActiveProbes = "active-probes"
 
 // RBACDeclarer is implemented by adapters that declare the least-privilege RBAC
 // their Run performs. Fathom generates a per-addon ServiceAccount + read-only

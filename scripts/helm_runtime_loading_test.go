@@ -17,9 +17,7 @@ const runtimeChart = "../deploy/helm/fathom-operator"
 
 func renderRuntimeChart(t *testing.T, args ...string) ([]map[string]any, string, error) {
 	t.Helper()
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireTool(t, "helm")
 	// Without a version, helm assumes the one it was built with, which the
 	// chart's kubeVersion may refuse.
 	kubeVersion := readKubernetesVersions(t).Vars.Floor

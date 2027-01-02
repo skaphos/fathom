@@ -8,6 +8,8 @@ package scripts
 import (
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -37,5 +39,27 @@ func TestHelmLeaderElectionRoleMatchesKustomize(t *testing.T) {
 	}
 	if !reflect.DeepEqual(role["rules"], want["rules"]) {
 		t.Errorf("chart leader-election rules = %v, want %v from %s", role["rules"], want["rules"], source)
+	}
+}
+
+// The node checks need ConfigMap delete in the operator namespace to adopt their
+// reports where OwnerReferencesPermissionEnforcement runs. That has nothing to do
+// with leader election, so turning it off must take only the Lease Role away.
+func TestHelmWithoutLeaderElectionKeepsReportAdoption(t *testing.T) {
+	objects := decodeRBAC(t, helmTemplate(t, runtimeChart, "--set", "leaderElect=false"))
+	for _, o := range objects {
+		if strings.Contains(o.Metadata.Name, "leader-election") {
+			t.Errorf("leaderElect=false still renders %s", o.id())
+		}
+	}
+	const account = installNamespace + "/" + helmRelease + "-fathom-operator"
+	permissions := effectivePermissions(t, objects)
+	if want := account + " namespace=" + installNamespace + " delete core/configmaps"; !slices.Contains(permissions, want) {
+		t.Errorf("leaderElect=false loses %q", want)
+	}
+	for _, p := range permissions {
+		if strings.HasPrefix(p, account+" ") && strings.Contains(p, "/leases") {
+			t.Errorf("leaderElect=false still grants %q", p)
+		}
 	}
 }
