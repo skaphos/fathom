@@ -48,7 +48,7 @@ The first version serves `AddonCheck` only, built-in and runtime-backed.
 | D4 | CLI | Opt-in `fathomctl run --evidence`, no silent fallback | A new default would break identities bound to today's runner role and change the JSON |
 | D5 | Kinds in the first version | `AddonCheck` only | More kinds would hold #423 behind #394 and #343 |
 | D6 | On by default | No. A spec 016 capability, `check-runs`, that is off unless listed | On by default, plain `helm upgrade` installs would be asked for a CRD they do not have |
-| D7 | Retention | 24 hours. While a name is taken, a new request under it is refused. Only its own requester can remove a record earlier, and it always can: `patch` is enough to have it garbage-collected. Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
+| D7 | Retention | 24 hours. While a name is taken, a new request under it is refused. No other delegate can remove a record earlier, and its own requester always can: `patch` is enough to have it garbage-collected. An administrator with broader rights can too (see the trust boundary). Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
 
 ## User Scenarios & Testing *(mandatory)*
 
