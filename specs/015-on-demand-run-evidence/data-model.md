@@ -40,7 +40,7 @@ all, so with a slot of 40 the check's name can have at most 201.
 | Field | Type | Present |
 | --- | --- | --- |
 | `runID` | string, at most 63 | Once started. Shared by the requests the evaluation served |
-| `checkGeneration` | int64 | Once started. The generation evaluated |
+| `checkGeneration` | int64, at least 1 | Once started. The generation evaluated |
 | `attempts` | int32, 1 to 5 | Once started |
 | `startedAt` | time | Once started. Start of the last attempt |
 | `revision`, `authority` | `v1.AddonCheckEvidenceRevision`, `v1.AddonCheckEvidenceAuthority` | Once started, runtime-backed only, whatever the outcome |
@@ -50,7 +50,7 @@ all, so with a slot of 40 the check's name can have at most 201.
 | `verdict` | `v1.HealthReportResult` | `Completed` only. Computed as the check's `lastResult` is |
 | `coverage` | object | `Completed` only |
 | `adapterName`, `adapterVersion`, `detectedVersion` | string, at most 253 | `Completed`, when known |
-| `conditions` | list by type, at most 8 | `Finished`. `True`, with the outcome as its reason, when finished. While `False`, its reason says what the request waits for, such as `MinimumGap` or `NoWorkerAvailable`, and is written only when a request cannot start at once |
+| `conditions` | list by type, at most 8 | `Finished`. `True`, with the outcome as its reason, when finished. While `False`, its reason says what the request waits for, such as `MinimumGap` or `NoWorkerAvailable`, and is written only when a request cannot start at once. The operator writes no other condition, and its message has at most 1024 characters |
 
 ### Outcomes
 
@@ -107,14 +107,14 @@ self.spec == oldSelf.spec
 
 | Field | Rules |
 | --- | --- |
-| `families` | At most 64. Never shortened. Sorted by name |
+| `families` | At most 64, a list keyed by `name`. Never shortened. Sorted by name |
 | `targets` | At most 1000. By `result` in the order `Error`, `Fail`, `Unknown`, `Warn`, `Skipped`, `Pass`; then family, kind, namespace, name, API version, `aggregate` |
 | `totalTargets` | Required, at least 0. Distinct entries the run produced |
 | `omittedTargets` | Required, at least 0. Entries left out to stay within bounds |
 
 **Family**: `name`, 1 to 63 characters, as in `HealthReport`; `state`; `result`,
 absent for `NotReported`; `counts`, with `pass`, `warn`, `fail`, `error`, `skipped`
-and `unknown` all required. Counts cover every result, including those of omitted
+and `unknown` all required, each at least 0. Counts cover every result, including those of omitted
 targets.
 
 | State | Meaning |
@@ -123,7 +123,7 @@ targets.
 | `Skipped` | There were results, and all were `Skipped` |
 | `NotReported` | The check can report this family and did not. It may be disabled or have matched nothing |
 
-**Target**: `family`; `targetRef` (`v1.HealthReportTargetRef`); `result`;
+**Target**: `family`, 1 to 63 characters; `targetRef` (`v1.HealthReportTargetRef`); `result`;
 `aggregate`, `true` when `targetRef` names a group and not one object, however many
 objects were in it; `checks`, the
 number of results folded into the entry, at least 1; `skipped`, how many of them
@@ -144,7 +144,8 @@ name, ends `Failed` with `InvalidCoverage`.
 
 - A finished record is deleted after `finishedAt` plus the window. Nothing else
   makes the operator delete one.
-- Its requester can remove it earlier, with or without `delete` (research R5).
+- Its requester can remove it earlier if it holds `delete`, and on some clusters
+  without it (research R5).
 - Unfinished requests are ended by their deadline, never pruned.
 - The operator deletes with the record's UID as a precondition, so a name that was
   used again is never hit. It skips records that are already being deleted, such as

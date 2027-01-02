@@ -48,7 +48,7 @@ The first version serves `AddonCheck` only, built-in and runtime-backed.
 | D4 | CLI | Opt-in `fathomctl run --evidence`, no silent fallback | A new default would break identities bound to today's runner role and change the JSON |
 | D5 | Kinds in the first version | `AddonCheck` only | More kinds would hold #423 behind #394 and #343 |
 | D6 | On by default | No. A spec 016 capability, `check-runs`, that is off unless listed | On by default, plain `helm upgrade` installs would be asked for a CRD they do not have |
-| D7 | Retention | 24 hours. While a name is taken, a new request under it is refused. No other delegate can remove a record earlier, and its own requester always can: `patch` is enough to have it garbage-collected. An administrator with broader rights can too (see the trust boundary). Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
+| D7 | Retention | 24 hours. While a name is taken, a new request under it is refused. No other delegate can remove a record earlier. Its own requester can if it holds `delete`, and on some clusters without it (research R5). An administrator with broader rights can too (see the trust boundary). Records that must outlive that need a collector | The accepted answer also had limits on count and bytes. With granted names the grant is the limit, and the API server enforces it |
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -288,8 +288,8 @@ enabling to removal, and list what is left.
   metadata.
 - **FR-025**: The operator MUST keep a finished record for the whole retention
   window and delete it after.
-- **FR-026**: Deleting a check MUST NOT delete its records. A delegate can remove
-  its own record early, and no one else's. A missing record MUST be reported as
+- **FR-026**: Deleting a check MUST NOT delete its records. A delegate may be
+  able to remove its own record early, and never another's. A missing record MUST be reported as
   missing evidence, which #424 blocks on.
 - **FR-027**: The feature MUST be a capability that is off unless listed, works
   with every other capability off except the add-ons it runs, and brings its own
@@ -342,10 +342,10 @@ Limits to document:
 - RBAC protects records exactly as it protects every other status in the
   cluster, including the check's own. Roles with `*` on `fathom.skaphos.io`
   include `checkruns/status`. A record is not signed.
-- A delegate can always remove its own record, also without `delete`: with `patch`
-  it can add an owner reference, and garbage collection removes the object. It
-  cannot change a record or remove another's. If records must outlive the
-  delegate's wishes, run a collector under another identity.
+- A delegate that holds `delete` can remove its own record. Without `delete` it
+  still can on some clusters ([research.md](research.md) R5). It cannot change a record
+  or remove another's. If records must outlive the delegate's wishes, run a
+  collector under another identity.
 - A consumer of evidence trusts everyone who administers the namespace: they can
   grant rights on `checkruns/status`, or use the slot themselves. A pipeline that
   must not trust them needs its checks in a namespace of its own.

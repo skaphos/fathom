@@ -94,7 +94,7 @@ A record can be read without any other object. Keep `metadata`, `spec` and
   `fathomctl run … --evidence --wait -o json` before the slot is used again.
 - **From a collector**: watch `checkruns`, store each object once `outcome` is
   set, and use `metadata.uid` as the key. Only its stored copies are safe. A delegate
-  can remove a record at any time, so the collector may miss one while it is down. A
+  may be able to remove a record at any time, so the collector may miss one while it is down. A
   pipeline that depends on it checks that the copy exists before it frees the slot.
 
 Sign the copy if it must be provable later.

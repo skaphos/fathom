@@ -33,7 +33,7 @@ have at most 201.
 | --- | --- | --- |
 | `create` with `patch` | Request a run under the granted names, by apply | As the next two rows |
 | `create` | Nothing alone | Request any `AddonCheck` in the namespace, in any number, by an ordinary create. Can take a name that a delegate was granted, which blocks that slot |
-| `patch`, `update` | Change metadata on its own requests, and so have its own records removed | Do that to **everyone's** records, or pin them with a finalizer |
+| `patch`, `update` | Change metadata on its own requests. On some clusters this is enough to have its own records removed (see below) | Do that to **everyone's** records, or pin them with a finalizer |
 | `delete`, `deletecollection` | `delete`: remove its own requests and records | Remove **everyone's** |
 | `get` | Read its own records | Read everyone's |
 
@@ -75,12 +75,13 @@ subjects:
 Give each pipeline its own slot, and a pipeline that overlaps with itself one per
 job. Do not also bind `fathomctl-runner-role`: its `patch` permits spec edits.
 
-**A delegate can always remove its own record.** Without `delete` it can still add
-an owner reference, and garbage collection removes the object. It cannot change a
-record, or touch another slot's. Leaving out `delete` avoids accidents, and then
-needs as many slots as requests expected in the window. It is not a safeguard. If
-records must outlive the delegate's wishes, run a collector
-([checkrun-api.md](checkrun-api.md#archiving)) under another identity.
+**Whether to grant `delete`.** Grant it to a pipeline that uses its slot again within
+the window. It can then remove its own record, but not change it or touch another
+slot's, and a missing record blocks rather than passes. Without `delete` it needs as
+many slots as requests expected in the window. Leaving `delete` out avoids accidents,
+but prevents removal only on clusters that run a certain admission plugin
+([research.md](../research.md) R5). If records must outlive the delegate's wishes, run
+a collector ([checkrun-api.md](checkrun-api.md#archiving)) under another identity.
 
 ## Shipped roles
 

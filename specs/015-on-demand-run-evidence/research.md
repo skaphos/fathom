@@ -180,11 +180,17 @@ it, and found none. Those cases are part of T004.
   therefore carries a `requestID` that its caller makes up. A different ID under a
   taken name is refused as a change to `spec`.
 - *`patch`* lets the delegate change metadata on its own request. It cannot change
-  `spec`, and has no right on `status`. It can add an owner reference, and garbage
-  collection then deletes its record. So a delegate can always remove its own
-  record, with or without `delete`. It can never change one, or touch another's.
-- *A missing record never passes for a good one.* The CLI reports it as
-  `Unreadable`, and #424 blocks.
+  `spec`, and has no right on `status`.
+- *Removing its own record*: a delegate with `delete` always can. One without it can
+  add an owner reference, and garbage collection then deletes the record, unless the
+  cluster runs the `OwnerReferencesPermissionEnforcement` admission plugin. That plugin
+  asks for `delete` on the object before it lets anyone change its owners. OpenShift
+  runs it, and so does envtest, where 1.35, 1.36 and 1.37 refused. That a cluster
+  without it allows this follows from the code and was not tried. On no cluster can a
+  delegate change a record, or remove another's.
+- *Why that is safe*: a missing record never passes for a good one. The CLI reports
+  it as `Unreadable`, and #424 blocks. Removing a failed record therefore does not turn
+  it into a pass, whoever can do it.
 - *Length*: the name has at most 253 characters, so with the longest slot, 40, a
   check's name can have at most 201.
 
