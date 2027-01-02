@@ -235,6 +235,49 @@ leader_election_id: custom.example.com
 	}
 }
 
+// Fathom serves no webhook. Setting one of its removed flags must fail loudly;
+// RELEASE.md tells upgraders to expect exactly this error.
+func TestRemovedWebhookFlags_AreUnknown(t *testing.T) {
+	for _, name := range []string{"webhook-cert-path", "webhook-cert-name", "webhook-cert-key"} {
+		t.Run(name, func(t *testing.T) {
+			err := NewRootCommand().ParseFlags([]string{"--" + name + "=x"})
+			if err == nil {
+				t.Fatalf("--%s was accepted, want an unknown flag error", name)
+			}
+			if want := "unknown flag: --" + name; !strings.Contains(err.Error(), want) {
+				t.Errorf("error: got %q, want contains %q", err, want)
+			}
+		})
+	}
+}
+
+// The removed config keys and environment variables are ignored, not rejected.
+func TestLoad_RemovedWebhookConfigAndEnvAreIgnored(t *testing.T) {
+	t.Setenv("FATHOM_WEBHOOK_CERT_PATH", "/does/not/exist")
+	t.Setenv("FATHOM_WEBHOOK_CERT_NAME", "tls.crt")
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte("webhook:\n  cert_path: /does/not/exist\n  cert_key: tls.key\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	fs, zapOpts := newTestFlags(t)
+	if err := fs.Parse(nil); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got, err := Load(fs, *zapOpts, configPath, true)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	want := DefaultOptions()
+	got.Zap = want.Zap
+	got.Metrics.ProjectedLabels = nil // nil and empty mean the same
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("options: got %+v, want defaults %+v", got, want)
+	}
+}
+
 func TestLoad_ProbeImagePrecedence(t *testing.T) {
 	configDir := t.TempDir()
 	configPath := filepath.Join(configDir, "fathom.yaml")
