@@ -277,6 +277,13 @@ type RuntimeAttempt struct {
 	Requeue time.Duration
 }
 
+// The authority and publication fences read the definition, its binding and the
+// dedicated reader directly, and list bindings to prove the reader is not
+// shared.
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get
+
 // AddonCheckRuntimeRunner executes one AddonCheck against a published runtime
 // snapshot, under the elected leader's admission and the registry's dispatch
 // gate, and publishes the outcome under a per-check compare-and-swap.

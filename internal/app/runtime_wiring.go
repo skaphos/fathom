@@ -294,8 +294,8 @@ func (w *runtimeWiring) attach(mgr ctrl.Manager, adapterRegistry *registry.Regis
 	}
 
 	return []Setupper{
-		setupWithContext(w.definitions.SetupWithManager),
-		setupWithContext(w.bindings.SetupWithManager),
+		contextSetupper{w.definitions},
+		contextSetupper{w.bindings},
 	}, nil
 }
 
@@ -337,16 +337,17 @@ func (s drainSession) AcknowledgeDrain(key string) (controller.DrainEvidence, er
 
 var _ controller.RuntimeLeadershipSession = drainSession{}
 
-// setupperFunc adapts the runtime reconcilers' SetupWithManager(ctx, mgr) to
-// the package's Setupper interface.
-type setupperFunc func(ctrl.Manager) error
+// contextSetupper adapts a runtime reconciler's SetupWithManager(ctx, mgr) to the
+// package's Setupper interface, and supplies the setup context for index
+// registration. It keeps the reconciler visible, so the wired set can be listed.
+type contextSetupper struct {
+	reconciler interface {
+		SetupWithManager(ctx context.Context, mgr ctrl.Manager) error
+	}
+}
 
-func (f setupperFunc) SetupWithManager(mgr ctrl.Manager) error { return f(mgr) }
-
-// setupWithContext supplies the setup context for index registration. It is
-// separated so the ctx a caller wants is obvious at the call site.
-func setupWithContext(setup func(context.Context, ctrl.Manager) error) Setupper {
-	return setupperFunc(func(mgr ctrl.Manager) error { return setup(context.Background(), mgr) })
+func (s contextSetupper) SetupWithManager(mgr ctrl.Manager) error {
+	return s.reconciler.SetupWithManager(context.Background(), mgr)
 }
 
 // runtimeDispatchGate is the ONE connection between the elected session and the

@@ -33,11 +33,12 @@ var _ = Describe("NodeCertificateCheck", Ordered, Label(utils.CoreLabel), func()
 	BeforeAll(func() {
 		By("clearing any prior NodeCertificateCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", nodeCertSamplePath, "--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the NodeCertificateCheck fixture")
 		cmd = exec.Command("kubectl", "apply", "-f", nodeCertSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply NodeCertificateCheck fixture")
 	})
 
@@ -74,7 +75,7 @@ var _ = Describe("NodeCertificateCheck", Ordered, Label(utils.CoreLabel), func()
 	It("should produce a HealthReport with node_certificate Pass for the apiserver cert", func() {
 		var latest healthReport
 		verify := func(g Gomega) {
-			report, err := latestHealthReport(nodeCertSampleName, nodeCertSampleNS)
+			report, err := currentHealthReport("nodecertificatecheck", nodeCertSampleName, nodeCertSampleNS)
 			g.Expect(err).NotTo(HaveOccurred(), "failed to fetch latest HealthReport")
 			latest = report
 
@@ -102,7 +103,7 @@ var _ = Describe("NodeCertificateCheck", Ordered, Label(utils.CoreLabel), func()
 
 	It("should keep liveness available, remove agent metrics, and export path-free operator metrics", func() {
 		assertAgentDoesNotServeMetrics(nodeCertDaemonSet, nodeCertSampleNS)
-		report, err := latestHealthReport(nodeCertSampleName, nodeCertSampleNS)
+		report, err := currentHealthReport("nodecertificatecheck", nodeCertSampleName, nodeCertSampleNS)
 		Expect(err).NotTo(HaveOccurred())
 		assertCertificateMetrics(report)
 	})

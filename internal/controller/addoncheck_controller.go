@@ -153,14 +153,19 @@ type RuntimeWorkQueue interface {
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
-// All four check reconcilers record Kubernetes Events (result transitions and
-// operational failures, skaphos/fathom#154) through the manager's shared
-// EventRecorder; the grant lives once, here, because the markers aggregate
-// into the single manager role. The manager's GetEventRecorder writes through
-// the events.k8s.io/v1 API (k8s.io/client-go/tools/events), so the grant must
-// cover that group — the core-group grant alone leaves every event rejected
-// with "events.events.k8s.io is forbidden". Core stays granted for the legacy
-// recorder paths (e.g. leader election's cluster-scope fallback).
+// adapterClient lists the addon's reader ServiceAccount through the manager's
+// cache. The cache lists and watches; get completes the usual read grant for a
+// cached kind.
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
+// The reconcilers record Kubernetes Events (result transitions and
+// operational failures, skaphos/fathom#154) through the manager's
+// GetEventRecorder. It writes only to the events.k8s.io group, with no fallback
+// to the core group, and each reconciler declares that grant.
+//
+// The core-group grant below is declared only here, and no reconciler uses it.
+// Only controller-runtime's own leader-election lock writes core events, next to
+// its Lease in the operator namespace, where the leader-election Role grants it.
+// Removing it is a separate decision (#422).
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 

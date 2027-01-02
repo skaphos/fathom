@@ -42,11 +42,12 @@ var _ = Describe("NodeLocal DNSCache AddonCheck", Ordered, Label("node-local-dns
 	BeforeAll(func() {
 		By("clearing any prior NodeLocal DNSCache AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", nodeLocalDNSSamplePath, "--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the NodeLocal DNSCache AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", nodeLocalDNSSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply NodeLocal DNSCache AddonCheck sample")
 	})
 
@@ -157,5 +158,13 @@ var _ = Describe("NodeLocal DNSCache AddonCheck", Ordered, Label("node-local-dns
 				nodeLocalDNSNamespace)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(nodeLocalDNSSampleName, nodeLocalDNSNamespace)
+	})
+
+	It("may delete the probe Pods it launches", func() {
+		expectMayDeleteProbePods("node-local-dns", nodeLocalDNSNamespace)
 	})
 })

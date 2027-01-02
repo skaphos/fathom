@@ -8,6 +8,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -29,6 +31,10 @@ var envtestCfg *rest.Config
 // adapterName, disableHTTP2, NewRootCommand wiring) don't touch envtestCfg
 // and pay nothing for this setup beyond TestMain's startup cost.
 func TestMain(m *testing.M) {
+	// controller-runtime accepts one global logger per process, and the first
+	// Run would otherwise claim it for whatever writer its test chose.
+	ctrl.SetLogger(zap.New())
+
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
@@ -41,10 +47,16 @@ func TestMain(m *testing.M) {
 
 	cfg, err := env.Start()
 	if err != nil {
-		// envtest startup can fail when KUBEBUILDER_ASSETS is unset (e.g.,
-		// `go test ./...` without the Taskfile wrapper). Skip the envtest-
-		// dependent tests rather than fail the whole package — the unit
-		// tests that don't need envtest still run.
+		// A partly started control plane would outlive the test binary.
+		_ = env.Stop()
+		if envtestRequired() {
+			fmt.Fprintf(os.Stderr, "envtest is configured but did not start: %v\n", err)
+			os.Exit(1)
+		}
+		// `go test ./...` without the Taskfile wrapper has no envtest binaries.
+		// Skip the envtest-dependent tests rather than fail the whole package —
+		// the unit tests that don't need envtest still run.
+		fmt.Fprintf(os.Stderr, "envtest is not configured; tests that need it are skipped: %v\n", err)
 		envtestCfg = nil
 	} else {
 		envtestCfg = cfg
@@ -55,6 +67,13 @@ func TestMain(m *testing.M) {
 		_ = env.Stop()
 	}
 	os.Exit(code)
+}
+
+// envtestRequired reports whether a missing API server is a failure: in CI, and
+// wherever envtest binaries are configured. Skipping there would let a broken
+// setup pass without running the tests.
+func envtestRequired() bool {
+	return os.Getenv("KUBEBUILDER_ASSETS") != "" || os.Getenv("CI") != "" || firstEnvtestBinaryDir() != ""
 }
 
 func firstEnvtestBinaryDir() string {

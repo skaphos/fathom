@@ -505,10 +505,12 @@ type AddonDefinitionBindingReconciler struct {
 // subresources are written. No binding-spec write, no grant write, no
 // SubjectAccessReview and no cluster-wide Lease read appears anywhere in this
 // feature: authority is administrator-granted out of band and only observed
-// here. The ServiceAccount read the authority check makes needs no new grant —
-// the operator already reads service accounts for built-in impersonation.
+// here. The authority check reads definitions and reader ServiceAccounts, and
+// both are watched.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list;watch
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 
 // Reconcile is bounded: at most one definition read, one service-account read
 // and three indexed binding lists, each with an exact-match selector.

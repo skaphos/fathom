@@ -47,8 +47,9 @@ var veleroCRDs = []string{
 var _ = Describe("velero AddonCheck", Ordered, Label("velero"), func() {
 	BeforeAll(func() {
 		By("clearing any prior velero AddonCheck state")
-		_, _ = utils.Run(exec.Command("kubectl", "delete", "-f", veleroSamplePath,
+		_, deleteErr := utils.Run(exec.Command("kubectl", "delete", "-f", veleroSamplePath,
 			"--ignore-not-found=true", "--wait=true"))
+		Expect(deleteErr).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		// The sample runs every 5m, so wait for Velero to reach the state the
 		// specs assert before the first run rather than polling for a second one.
