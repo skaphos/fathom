@@ -6,6 +6,8 @@ SPDX-License-Identifier: MIT
 package scripts
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -56,11 +58,19 @@ type actionsPoll struct {
 
 // fakeActions stands in for the two GitHub API endpoints the gate reads. It
 // answers the n-th run listing from the n-th poll, repeating the last one, and
-// fails the test if the gate sends anything but an authenticated GET with the
-// expected filters.
+// fails the test if the gate sends anything but a GET with the expected
+// filters.
+//
+// Each fake has a token of its own, and only a request that carries it is the
+// test's own. On a crowded machine a listener's port can be one that another
+// process still sends to, for example a gate left running by a test that was
+// stopped. Such a request is answered as GitHub answers a bad token, and is
+// left out of every count and check. The gate has to send the token all the
+// same: without it, it is the one that gets the 401.
 type fakeActions struct {
 	t     *testing.T
 	sha   string
+	token string
 	mu    sync.Mutex
 	polls []actionsPoll
 	lists int
@@ -69,10 +79,19 @@ type fakeActions struct {
 
 func newFakeActions(t *testing.T, sha string, polls ...actionsPoll) *fakeActions {
 	t.Helper()
-	f := &fakeActions{t: t, sha: sha, polls: polls}
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeActions{t: t, sha: sha, token: "test-" + hex.EncodeToString(random), polls: polls}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// env points the gate at this fake, with the token that marks its requests.
+func (f *fakeActions) env() []string {
+	return []string{"GITHUB_API_URL=" + f.srv.URL, "GH_TOKEN=" + f.token}
 }
 
 func (f *fakeActions) listings() int {
@@ -84,11 +103,12 @@ func (f *fakeActions) listings() int {
 func (f *fakeActions) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if r.Header.Get("Authorization") != "Bearer "+f.token {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	if r.Method != http.MethodGet {
 		f.t.Errorf("%s %s: the gate must only read", r.Method, r.URL)
-	}
-	if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
-		f.t.Errorf("%s: Authorization = %q", r.URL, got)
 	}
 	const root = "/repos/skaphos/fathom/actions/runs"
 	query := r.URL.Query()
@@ -301,11 +321,10 @@ func withJob(run actionsRun, name, status, conclusion string) actionsRun {
 func (s *releaseCIScenario) check(timeout, grace int, polls ...actionsPoll) (bool, string, *fakeActions) {
 	s.t.Helper()
 	api := newFakeActions(s.t, s.sha, polls...)
-	ok, out := s.exec([]string{"HEAD"},
-		"GITHUB_API_URL="+api.srv.URL,
+	ok, out := s.exec([]string{"HEAD"}, append(api.env(),
 		fmt.Sprintf("RELEASE_CI_TIMEOUT=%d", timeout),
 		fmt.Sprintf("RELEASE_CI_MISSING_GRACE=%d", grace),
-	)
+	)...)
 	return ok, out, api
 }
 
@@ -319,7 +338,7 @@ func (s *releaseCIScenario) exec(args []string, env ...string) (bool, string) {
 	cmd.Dir = s.repo.dir
 	// Later entries win, so these replace whatever a CI runner already sets.
 	cmd.Env = append(s.repo.env(),
-		"GITHUB_REPOSITORY=skaphos/fathom", "GH_TOKEN=test-token", "RELEASE_CI_INTERVAL=0")
+		"GITHUB_REPOSITORY=skaphos/fathom", "GH_TOKEN=no-fakes-token", "RELEASE_CI_INTERVAL=0")
 	cmd.Env = append(append(cmd.Env, s.env...), env...)
 	out, err := cmd.CombinedOutput()
 	s.out = string(out)
@@ -806,7 +825,7 @@ func TestReleaseCIGateRejectsBadInvocations(t *testing.T) {
 		"too many arguments":        {[]string{"HEAD", "HEAD"}, nil},
 		"is not a commit":           {[]string{"no-such-ref"}, nil},
 	} {
-		ok, out := s.exec(tc.args, append([]string{"GITHUB_API_URL=" + api.srv.URL}, tc.env...)...)
+		ok, out := s.exec(tc.args, append(api.env(), tc.env...)...)
 		if ok || !strings.Contains(out, reason) {
 			t.Errorf("gate accepted %v %v, or failed without %q:\n%s", tc.args, tc.env, reason, out)
 		}
@@ -1007,5 +1026,55 @@ func TestE2ERunOfAReleaseCommitIsNotCancelled(t *testing.T) {
 	concurrency, _ := workflowFile(t, e2eWorkflow)["concurrency"].(map[string]any)
 	if got := concurrency["group"]; got != group {
 		t.Errorf("e2e.yml concurrency group =\n  %q\nwant, from the subjects %s accepts,\n  %q", got, releaseCommitGate, group)
+	}
+}
+
+// TestFakeActionsIgnoresRequestsThatAreNotItsOwn: a request without the
+// fake's token gets a 401 and changes nothing the tests count, whatever it
+// asks for. The gate's own requests are counted as before.
+func TestFakeActionsIgnoresRequestsThatAreNotItsOwn(t *testing.T) {
+	t.Parallel()
+	s := newReleaseCIScenario(t)
+	api := newFakeActions(t, s.sha, s.green())
+	listing := api.srv.URL + "/repos/skaphos/fathom/actions/runs?head_sha=" + s.sha + "&event=push&branch=main&per_page=100"
+	for name, stray := range map[string]func() (*http.Request, error){
+		"another fake's token": func() (*http.Request, error) {
+			request, err := http.NewRequest(http.MethodGet, listing, nil)
+			request.Header.Set("Authorization", "Bearer test-0000000000000000")
+			return request, err
+		},
+		"no token": func() (*http.Request, error) { return http.NewRequest(http.MethodGet, listing, nil) },
+		"another commit": func() (*http.Request, error) {
+			return http.NewRequest(http.MethodGet, api.srv.URL+"/repos/skaphos/fathom/actions/runs?head_sha=0", nil)
+		},
+		"a write":         func() (*http.Request, error) { return http.NewRequest(http.MethodPost, listing, nil) },
+		"an unknown path": func() (*http.Request, error) { return http.NewRequest(http.MethodGet, api.srv.URL+"/", nil) },
+	} {
+		request, err := stray()
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s: status %d, want 401", name, response.StatusCode)
+		}
+	}
+	if got := api.listings(); got != 0 {
+		t.Errorf("run listings = %d after requests that were not the test's own, want 0", got)
+	}
+
+	ok, out := s.exec([]string{"HEAD"}, append(api.env(), "RELEASE_CI_TIMEOUT=30")...)
+	if !ok || api.listings() != 1 {
+		t.Errorf("the gate's own run: passed=%v with %d listings, want a pass with 1:\n%s", ok, api.listings(), out)
+	}
+	// A gate without the fake's token is turned away like any other stray,
+	// so a gate that stopped sending its token could not pass these tests.
+	ok, out = s.exec([]string{"HEAD"}, "GITHUB_API_URL="+api.srv.URL, "RELEASE_CI_TIMEOUT=30")
+	if ok || !strings.Contains(out, "HTTP 401") || api.listings() != 1 {
+		t.Errorf("a gate with another token: passed=%v with %d listings, want a 401 and still 1:\n%s", ok, api.listings(), out)
 	}
 }

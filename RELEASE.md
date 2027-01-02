@@ -70,9 +70,17 @@ incompatible CRD changes and stops. Before merging the release PR:
 `scripts/upgrade_path_gate_test.go` (run by `go -C tools tool task test`, so
 also by `ci`) enforces this: the file is well formed with strictly increasing
 versions; released entries and `floor` are unchanged against the latest
-`v*` tag; every `SANCTIONED` crd-compat finding has a matching entry among
-the unreleased entries, of which there is at most one; and in a release PR
-the unreleased entry carries the version being cut.
+published release; every `SANCTIONED` crd-compat finding has a matching entry
+among the unreleased entries, of which there is at most one; and in a release
+PR the unreleased entry carries the version being cut.
+
+The checks against the latest published release need the release tags. In CI
+only the `crd-compat` job fetches them, so they run there
+(`go -C tools tool task verify-upgrade-path`) and are skipped in the `Test`
+job. The compatibility gates block a merge: the required `Build` check fails
+unless the `crd-compat` job succeeded. "Latest published release" means the highest final release tag that is
+published and not listed as failed, not the highest tag; see
+[A tag whose release was never published](#a-tag-whose-release-was-never-published).
 
 ## 4. Tag-Triggered Publish
 
@@ -227,6 +235,8 @@ release commits. The first release after 0.7.0 still has to show that:
   passes for it as shown in
   [Verify and apply crds.yaml](#verify-and-apply-crdsyaml). The file is new in
   that release;
+- once the release is published, `./scripts/latest-published-release.sh`
+  prints its tag, and not before;
 - if `checks` fails, **Re-run failed jobs** on the Release run also runs the
   `release` job that was skipped. The recovery steps under
   "If CI or e2e did not pass" depend on it, and it can only be seen when a
@@ -779,8 +789,11 @@ unchanged.
 - If Release Please generated the wrong version or notes, fix the underlying
   commits and let it regenerate the next release PR.
 - Manual tag creation should be reserved for emergency recovery only. Tag the
-  release commit itself; the check rejects any other. A manual tag waits for CI
-  and e2e like any other.
+  release commit itself; the check rejects any other. Make it an annotated tag
+  (`git tag -a vX.Y.Z -m vX.Y.Z <commit>`), as the release bot does: an
+  annotated tag carries the date it was made, and the baseline checks count
+  the time a release may still be under way from that date. A manual tag waits
+  for CI and e2e like any other.
 
 ### If CI or e2e did not pass
 
@@ -798,23 +811,9 @@ the failed first attempt pushed stays as it is until the retry gets through.
 - **The release commit is really broken.** Fix it on `main` and cut a patch
   release. Version X.Y.Z then exists only as a tag and a changelog entry, with
   no GitHub Release and no artifacts. Do not move the tag to the fix: the
-  release-commit check rejects it.
-
-  The tag still counts as the last release for the two gates that compare
-  against the highest `v*` tag, `scripts/check-crd-compat.sh` and
-  `scripts/upgrade_path_gate_test.go`. For the patch this means:
-
-  - The CRDs at X.Y.Z are the compatibility baseline. Taking back a field that
-    only X.Y.Z added counts as an incompatible change, although nobody
-    received it.
-  - An `upgrade-path.yaml` entry for X.Y.Z counts as released and cannot be
-    edited or removed, although no X.Y.Z `fathomctl` exists. With
-    `stop: true`, it sends users to a `fathomctl` they cannot download.
-
-  Neither gate can skip a tag yet. If the patch needs either change, do not
-  get it through with an allowlist entry: that would ship in `fathomctl` as a
-  sanctioned change to a release nobody has. Raise it with the maintainers
-  before merging the fix.
+  release-commit check rejects it. See
+  [A tag whose release was never published](#a-tag-whose-release-was-never-published)
+  for what the patch has to carry.
 - **There is no run for the commit.** GitHub starts both runs when the release
   PR merges, and they cannot be started by hand. If they show up late, use
   **Re-run failed jobs** on the Release run. If they never do, or a run was
@@ -829,6 +828,89 @@ reads, and `RELEASE_CI_TIMEOUT=0` makes it answer once and exit:
 git switch --detach vX.Y.Z
 GITHUB_REPOSITORY=skaphos/fathom GH_TOKEN="$(gh auth token)" RELEASE_CI_TIMEOUT=0 \
   ./scripts/check-release-ci.sh HEAD
+```
+
+### A tag whose release was never published
+
+A release tag exists from the moment the release PR merges. It is not a
+release until the workflow has published it, and it stays if the workflow
+never does. Never move or delete such a tag.
+
+The checks that compare against "the last release" take their baseline from
+`scripts/latest-published-release.sh`: the CRD compatibility gate
+(`scripts/check-crd-compat.sh`) and the upgrade-path tests. The baseline is the
+highest final release tag that has a published GitHub Release and is not
+listed in `.failed-release-tags.yaml`. A prerelease is never the baseline, so
+the fixes between a release candidate and its release are not held against the
+candidate, and a candidate that was never published needs no entry.
+
+Which tags are out is decided in a reviewed change, in that file. GitHub is
+asked only to confirm it, and the checks fail when the two disagree:
+
+| Tag above the baseline | What the checks do |
+| --- | --- |
+| Final release, not published yet, tagged less than seven days ago | Skip it: its release can still be on its way. The baseline is the release before |
+| Final release, not published, older than seven days, not listed | Fail, until a maintainer has the release published or the tag listed |
+| Listed in `.failed-release-tags.yaml` | Skip it |
+| Listed, but it has a published GitHub Release | Fail, until the entry is removed |
+| A prerelease, published or not | Skip it |
+
+Seven days is long enough for a failed run to be looked at and re-run, after a
+weekend if need be. One run of the release workflow takes about an hour and
+cannot take more than eight. The seven days count from the tag's own date,
+which for an annotated tag is the day it was made.
+
+From the eighth day the checks fail for everyone, on every pull request and on
+contributors' machines. That is deliberate, and only a maintainer can clear
+it. A pull request that adds the entry passes.
+
+**When a release has failed for good,** add its tag to
+`.failed-release-tags.yaml` in the pull request that prepares the patch
+release:
+
+```yaml
+- tag: vX.Y.Z
+  reason: e2e failed on the release commit; replaced by vX.Y.(Z+1)
+  issue: https://github.com/skaphos/fathom/issues/NNN
+```
+
+The patch release then has to carry this:
+
+- **CRDs.** They are checked against the last published release. The patch
+  may take back a field that only X.Y.Z added.
+- **`upgrade-path.yaml`.** An entry for X.Y.Z is not released history. In the
+  patch's release PR, change its `version` to the patch version, and correct
+  `stop` and `sanctioned` if the fix changed them. The gate insists on the
+  rename: above the last published release there may be one entry only, for
+  the version being cut.
+- **Changelog.** release-please keeps the X.Y.Z section and starts the patch's
+  notes after it. Add a line to the X.Y.Z section saying the version was not
+  published.
+- **Version numbers.** X.Y.Z is used up. release-please counts on from it, so
+  the next release is a higher version, never X.Y.Z again.
+
+**While a release is still waiting for its checks,** about an hour, avoid
+merging changes to CRD schemas or to `upgrade-path.yaml`. They are checked
+against the release before, and would be checked against the new one as soon
+as it is published. A pull request whose CI ran before the release was
+published stays green afterwards, so once the release is out, re-run CI on
+every open pull request that touches CRDs or `upgrade-path.yaml`.
+
+To see which release the checks use, from a clone that has the tags:
+
+```bash
+./scripts/latest-published-release.sh
+```
+
+It needs to reach GitHub; a token is optional (`GH_TOKEN`). Without network it
+prints nothing and exits 3. The checks then stop and do not fall back to the
+highest tag, because nothing local says whether that tag was published. To run
+them offline, name the baseline yourself. It has to be a release tag of your
+clone:
+
+```bash
+CRD_COMPAT_BASELINE_REF=vX.Y.Z go -C tools tool task crd-compat
+CRD_COMPAT_BASELINE_REF=vX.Y.Z go -C tools tool task verify-upgrade-path
 ```
 
 ## Default Deployment Topology
