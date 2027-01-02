@@ -165,7 +165,8 @@ declarative.ConditionCheck{
     DefaultNamespace:  "envoy-gateway-system",
     ConditionType:     "Programmed",
     ExpectedStatus:    "True",
-    // AbsentCondition / Mismatch default to OutcomeFail.
+    // AbsentCondition / Mismatch default to OutcomeFail. StatusOutcomes scores
+    // specific statuses ahead of Mismatch (see the KEDA definition).
 }
 ```
 
@@ -257,6 +258,11 @@ declarative.WebhookCheck{
     NameThresholdKey: "injectorWebhookName", // policy override for renamed configs
     ExpectedService:  "istiod",        // "" disables the service assertion
     ServiceNamespace: "istio-system",  // set together with ExpectedService
+    // policy override for a renamed service; always wins
+    ExpectedServiceThresholdKey: "webhookServiceName",
+    // the service shares its workload's name, so follow that override when the
+    // webhook configuration is renamed too
+    WorkloadNameThresholdKey: "deploymentName",
     Absence:          declarative.Required,
 }
 ```

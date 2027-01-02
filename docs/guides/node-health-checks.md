@@ -43,6 +43,10 @@ gauges on its authenticated endpoint (see
 [Monitoring](monitoring.md#node-health-metrics)); the agent itself serves only
 `/healthz` and returns 404 for `/metrics`.
 
+On a large fleet the report
+[may not hold every entry](monitoring.md#reports-of-very-large-checks); the worst ones
+are kept, and the aggregate always covers all of them.
+
 ## A minimal check
 
 ```yaml
@@ -335,6 +339,17 @@ fathomctl reports nhc node-health
 - **`NodeCondition` items grade `Error: cannot read node`**: the operator's
   `nodes` `get` grant was removed (a restricted install). Restore it or drop
   the item; the rest of the check is unaffected.
+- **`Ready=False / NameCollision`**: an object the agent needs a name for
+  already exists and this check does not control it. The names are
+  `<check>-node-health-agent` (ServiceAccount, DaemonSet, NetworkPolicy) and
+  `<check>-node-health-agent-report-access` (Role, RoleBinding). The operator
+  does not modify, use or delete that object and runs no agent. The message
+  names it: delete it, or recreate the check under another name. The check
+  recovers within about a minute. A RoleBinding named
+  `<check>-node-health-agent`, the earlier binding name, that the check does
+  not control and that names the agent's ServiceAccount is reported the same
+  way; removing the ServiceAccount from its subjects is enough. See
+  [Names the agent uses](node-certificate-checks.md#names-the-agent-uses).
 - **Two host-network checks on one node, second agent in `CrashLoopBackOff`**:
   a listener host-port collision (the `AgentPrivileged` condition names each
   check's port). Set `spec.metricsHostPort` on one of them to a free port.

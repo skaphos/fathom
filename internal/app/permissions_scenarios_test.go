@@ -595,8 +595,8 @@ func nodeHealthScenario(namespace string) permissionScenario {
 // playNodeAgent rolls out the agent DaemonSet on one node and publishes its
 // report with the agent's own node-bound token, so the report passes the
 // admission policy and the per-check Role. It then undoes what the operator
-// provisioned, for the operator to repair, and finally blocks provisioning, for
-// the operator to revoke the agent.
+// provisioned, for the operator to repair, and finally takes the ServiceAccount
+// away from the check, for the operator to revoke the agent.
 func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, report func(node string, args []string) (name, data string)) {
 	r.Helper()
 	namespace := check.GetNamespace()
@@ -709,11 +709,8 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 			len(role.Rules) > 0 && len(policy.Labels) > 0 && len(policyBinding.Labels) > 0
 	})
 
-	// A RoleBinding the check does not own stops provisioning.
-	r.create(&rbacv1.RoleBinding{
-		ObjectMeta: meta,
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
-	})
+	// The ServiceAccount loses its owner reference to the check.
+	r.edit(sa, func() { sa.OwnerReferences = nil })
 	r.runNow(check, "revoke")
 	r.eventually("the agent's access and DaemonSet to be revoked", func() bool {
 		return r.get(role) && len(role.Rules) == 0 && !r.get(ds)

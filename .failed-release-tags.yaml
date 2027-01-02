@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Rillan AI LLC
+# SPDX-License-Identifier: MIT
+#
+# Release tags whose release failed for good, consumed by
+# scripts/latest-published-release.sh (skaphos/fathom#465).
+#
+# A release tag is pushed when the release PR merges and is never moved or
+# deleted. If the release then fails and is replaced by a patch release, the
+# tag stays without ever having been a release anyone could install. Listing
+# it here is the decision, made in a reviewed change, that it is not one: the
+# checks that compare against the last release (the CRD compatibility gate and
+# the upgrade-path tests) then skip it. See RELEASE.md, "A tag whose release
+# was never published".
+#
+# Add an entry in the pull request that prepares the patch release. Never
+# remove one: the tag stays unpublished for good. An entry for a tag that does
+# have a published GitHub Release fails the checks.
+#
+# Format restriction: a flat YAML list of flat `key: value` mappings, each with
+# all three keys, as in .crd-compat-allowlist.yaml. Write the issue as a URL,
+# or in quotes: a bare #123 is a YAML comment and leaves the key empty. For
+# example:
+#
+#   - tag: v1.2.0
+#     reason: e2e failed on the release commit; replaced by v1.2.1
+#     issue: https://github.com/skaphos/fathom/issues/0000
+#
+# No release has failed for good so far.
+
+[]

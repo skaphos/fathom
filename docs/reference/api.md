@@ -293,7 +293,7 @@ _Appears in:_
 | `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | LastRunTime records when an adapter run last completed. |  | Optional: \{\} <br /> |
 | `lastResult` _string_ | LastResult is the aggregate result from the most recent adapter run. |  | Enum: [Pass Warn Fail Error Skipped Unknown] <br />Optional: \{\} <br /> |
 | `absent` _integer_ | Absent is the number of checks in the most recent run whose target was not<br />installed — the required-absent Fails and optional-absent Skips alike. It<br />makes "not installed" queryable and distinct from "unhealthy" (a Fail whose<br />target exists) and "disabled" (a Skipped family). Zero when every checked<br />target is present (SKA-526). |  | Minimum: 0 <br />Optional: \{\} <br /> |
-| `detectedVersion` _string_ | DetectedVersion is the installed addon release version detected on the most<br />recent run (from the addon workload's app.kubernetes.io/version label, else<br />its container image tag). Empty when the adapter does not detect versions or<br />the version was undetectable — the run then proceeds best-effort (SKA-527). |  | Optional: \{\} <br /> |
+| `detectedVersion` _string_ | DetectedVersion is the installed addon release version detected on the most<br />recent run (from the addon workload's app.kubernetes.io/version label, else<br />its container image tag). Empty when the adapter does not detect versions or<br />the version was undetectable — the run then proceeds best-effort (SKA-527).<br />At most 256 bytes; a longer one ends in "... (shortened)". |  | Optional: \{\} <br /> |
 | `lastReportName` _string_ | LastReportName names the HealthReport created for the most recent run. |  | Optional: \{\} <br /> |
 | `lastRunTrigger` _string_ | LastRunTrigger records the value of the fathom.skaphos.io/run-now<br />annotation most recently consumed to force an adapter run. The controller<br />re-runs the adapter whenever the annotation value differs from this, then<br />stores it here so a given on-demand trigger fires exactly once. |  | Optional: \{\} <br /> |
 | `lastSuccessfulEvaluation` _[AddonCheckEvidence](#addoncheckevidence)_ | LastSuccessfulEvaluation is the last COMPLETED evaluation, with its own<br />original observation time, revision and authority context. It is replaced<br />only by another completed run; a failed attempt preserves it byte for<br />byte. Absent means no evidence exists at all, which reads as an Unknown<br />verdict rather than as a healthy or unhealthy one. |  | Optional: \{\} <br /> |
@@ -876,6 +876,7 @@ _Appears in:_
 - [ClusterHealthStatus](#clusterhealthstatus)
 - [HealthCheckStatus](#healthcheckstatus)
 - [HealthReportCheck](#healthreportcheck)
+- [HealthReportResultCount](#healthreportresultcount)
 - [HealthReportSpec](#healthreportspec)
 
 | Field | Description |
@@ -886,6 +887,23 @@ _Appears in:_
 | `Error` |  |
 | `Skipped` |  |
 | `Unknown` |  |
+
+
+#### HealthReportResultCount
+
+
+
+HealthReportResultCount is a number of results with one outcome.
+
+
+
+_Appears in:_
+- [HealthReportTruncation](#healthreporttruncation)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `result` _[HealthReportResult](#healthreportresult)_ | Result is the outcome counted. |  | Enum: [Pass Warn Fail Error Skipped Unknown] <br /> |
+| `count` _integer_ | Count is how many results had it. |  | Minimum: 1 <br /> |
 
 
 #### HealthReportSpec
@@ -905,10 +923,11 @@ _Appears in:_
 | `addonType` _string_ | AddonType is the AddonCheck addon type used to select the adapter. |  | Optional: \{\} <br /> |
 | `adapterName` _string_ | AdapterName is the adapter identity that produced this report. |  | Optional: \{\} <br /> |
 | `adapterVersion` _string_ | AdapterVersion is the adapter implementation version. |  | Optional: \{\} <br /> |
-| `detectedVersion` _string_ | DetectedVersion is the installed addon release version detected for this<br />run, or empty when undetectable or not detected. Distinct from<br />AdapterVersion (the adapter's own version) — SKA-527. |  | Optional: \{\} <br /> |
+| `detectedVersion` _string_ | DetectedVersion is the installed addon release version detected for this<br />run, or empty when undetectable or not detected. Distinct from<br />AdapterVersion (the adapter's own version) — SKA-527. At most 256 bytes; a<br />longer one ends in "... (shortened)". |  | Optional: \{\} <br /> |
 | `contractVersion` _string_ | ContractVersion is the adapter contract version used for this run. |  | Optional: \{\} <br /> |
 | `result` _[HealthReportResult](#healthreportresult)_ | Result is the aggregate outcome across all checks. |  | Enum: [Pass Warn Fail Error Skipped Unknown] <br /> |
-| `checks` _[HealthReportCheck](#healthreportcheck) array_ | Checks are the individual observations produced by the adapter. |  | Optional: \{\} <br /> |
+| `checks` _[HealthReportCheck](#healthreportcheck) array_ | Checks are the individual observations produced by the adapter. A report<br />that would be too large to store holds only some of them, chosen worst first<br />and stored in their original order; see Truncation. |  | Optional: \{\} <br /> |
+| `truncation` _[HealthReportTruncation](#healthreporttruncation)_ | Truncation says what is missing from Checks because the report would have<br />been too large to store. Absent when Checks holds every result in full.<br />Result always covers every observation, including those left out. |  | Optional: \{\} <br /> |
 | `observedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#time-v1-meta)_ | ObservedAt is when the adapter run completed. |  |  |
 | `duration` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/#duration-v1-meta)_ | Duration is the total adapter run duration. |  | Optional: \{\} <br /> |
 | `attribution` _[HealthReportAttribution](#healthreportattribution)_ | Attribution names the runtime revision and delegated authority this<br />report was produced under. Absent for built-in adapters, which have<br />neither. |  | Optional: \{\} <br /> |
@@ -945,6 +964,30 @@ _Appears in:_
 | `kind` _string_ | Kind is the target object's kind. |  | MaxLength: 63 <br />Optional: \{\} <br /> |
 | `namespace` _string_ | Namespace is the target object's namespace, if namespaced. |  | MaxLength: 253 <br />Optional: \{\} <br /> |
 | `name` _string_ | Name is the target object's name. |  | MaxLength: 253 <br />MinLength: 1 <br /> |
+
+
+#### HealthReportTruncation
+
+
+
+HealthReportTruncation describes a report that does not hold every result of its
+run in full.
+
+Results about the check itself, such as a ratio rollup, are kept first. The others
+are chosen worst first, so none is left out while a better one is kept. They are
+chosen by outcome alone, whichever family they belong to.
+
+
+
+_Appears in:_
+- [HealthReportSpec](#healthreportspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `observedChecks` _integer_ | ObservedChecks is how many results the run produced. |  | Minimum: 0 <br /> |
+| `omittedChecks` _integer_ | OmittedChecks is how many of them are not in Checks. |  | Minimum: 0 <br /> |
+| `omittedByResult` _[HealthReportResultCount](#healthreportresultcount) array_ | OmittedByResult counts the omitted results by outcome, worst first. |  | MaxItems: 6 <br />Optional: \{\} <br /> |
+| `shortenedChecks` _integer_ | ShortenedChecks is how many of the results in Checks had their summary or<br />details cut because they were very long. |  | Minimum: 0 <br />Optional: \{\} <br /> |
 
 
 #### NodeCertificateCheck

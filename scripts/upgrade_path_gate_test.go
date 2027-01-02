@@ -59,18 +59,17 @@ func readUpgradePath(t *testing.T) upgradePathDoc {
 	return parseUpgradePathDoc(t, raw)
 }
 
-// latestReleaseTag is the highest v* tag, as the crd-compat gate picks it.
-func latestReleaseTag(t *testing.T) (string, *semver.Version) {
+// upgradePathAt reads the declaration as it was at a tag of the clone in dir.
+// A tag from before the declaration existed has none.
+func upgradePathAt(t *testing.T, dir, tag string) (doc upgradePathDoc, found bool) {
 	t.Helper()
-	out, err := exec.Command("git", "tag", "--list", "v*", "--sort=-v:refname").Output()
+	cmd := exec.Command("git", "show", tag+":"+upgradePathFile)
+	cmd.Dir = dir
+	raw, err := cmd.Output()
 	if err != nil {
-		t.Skipf("git tags unavailable: %v", err)
+		return doc, false
 	}
-	tag := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
-	if tag == "" {
-		t.Skip("no v* release tag; nothing is released yet")
-	}
-	return tag, semver.MustParse(strings.TrimPrefix(tag, "v"))
+	return parseUpgradePathDoc(t, raw), true
 }
 
 func TestUpgradePathDeclarationIsWellFormed(t *testing.T) {
@@ -96,15 +95,18 @@ func TestUpgradePathDeclarationIsWellFormed(t *testing.T) {
 	}
 }
 
-// Released entries are append-only: anything at or below the latest tag must
-// match that tag's copy exactly.
+// Released entries are append-only: anything at or below the latest published
+// release must match that release's copy exactly. The baseline is the latest
+// published release, not the highest tag (latestReleaseTag, in
+// published_release_gate_test.go): an entry for a version that was tagged and
+// never published is not history anyone depends on.
 func TestUpgradePathReleasedEntriesAreUnchanged(t *testing.T) {
 	tag, tagVersion := latestReleaseTag(t)
-	raw, err := exec.Command("git", "show", tag+":"+upgradePathFile).Output()
-	if err != nil {
+	released, found := upgradePathAt(t, ".", tag)
+	if !found {
 		t.Skipf("%s has no %s (it predates the declaration)", tag, upgradePathFile)
 	}
-	for _, v := range releasedHistoryViolations(parseUpgradePathDoc(t, raw), readUpgradePath(t), tag, tagVersion) {
+	for _, v := range releasedHistoryViolations(released, readUpgradePath(t), tag, tagVersion) {
 		t.Error(v)
 	}
 }
@@ -227,8 +229,16 @@ func TestUpgradePathRecordsEverySanctionedFinding(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the crd-compat gate")
 	}
-	_, tagVersion := latestReleaseTag(t)
-	for _, v := range unrecordedSanctions(readUpgradePath(t), tagVersion, sanctionedFindings(t, nil)) {
+	tag, tagVersion := latestReleaseTag(t)
+	// The gate is told the baseline this test uses, so that GitHub is asked
+	// once. Where a baseline is required nobody may name it, and the gate
+	// works it out again, by the same rule.
+	var env map[string]string
+	if !baselineRequired() {
+		env = map[string]string{"CRD_COMPAT_BASELINE_REF": tag}
+	}
+	findings := sanctionedFindings(t, env)
+	for _, v := range unrecordedSanctions(readUpgradePath(t), tagVersion, findings) {
 		t.Error(v)
 	}
 }
@@ -292,8 +302,11 @@ releases:
 	}
 }
 
-// In a release PR, release-please has moved the manifest ahead of the latest
-// tag: the unreleased entry, if any, must be for exactly that version.
+// When release-please has moved the manifest ahead of the latest published
+// release, the unreleased entry, if any, must be for exactly the manifest's
+// version. That is the case in a release PR. It is also the case on main
+// after a release was tagged and never published: the entry then has to move
+// to the version of the patch release that replaces it.
 func TestUpgradePathUnreleasedEntryMatchesTheReleasePR(t *testing.T) {
 	_, tagVersion := latestReleaseTag(t)
 	raw, err := os.ReadFile(filepath.Join("..", ".release-please-manifest.json"))
@@ -306,12 +319,26 @@ func TestUpgradePathUnreleasedEntryMatchesTheReleasePR(t *testing.T) {
 	}
 	next := semver.MustParse(manifest["."])
 	if !next.GreaterThan(tagVersion) {
-		t.Skip("not a release PR: the manifest records the last release")
+		t.Skip("not a release PR: the manifest records the last published release")
 	}
-	for _, r := range readUpgradePath(t).Releases {
+	for _, v := range unreleasedEntryMismatches(readUpgradePath(t), tagVersion, next) {
+		t.Error(v)
+	}
+}
+
+// unreleasedEntryMismatches reports each entry above the latest published
+// release that is not for next, the version being cut. With next at or below
+// that release there is nothing being cut, and nothing to report.
+func unreleasedEntryMismatches(doc upgradePathDoc, published, next *semver.Version) []string {
+	var out []string
+	if !next.GreaterThan(published) {
+		return out
+	}
+	for _, r := range doc.Releases {
 		v := semver.MustParse(r.Version)
-		if v.GreaterThan(tagVersion) && !v.Equal(next) {
-			t.Errorf("unreleased entry %s does not match the release being cut (%s)", r.Version, next)
+		if v.GreaterThan(published) && !v.Equal(next) {
+			out = append(out, fmt.Sprintf("unreleased entry %s does not match the release being cut (%s)", r.Version, next))
 		}
 	}
+	return out
 }

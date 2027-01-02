@@ -7,6 +7,8 @@ package certmanager
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +18,16 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apixv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/skaphos/fathom/pkg/adapter"
 )
@@ -782,4 +788,158 @@ func certManagerResource(kind, namespace, name string, fields map[string]any) *u
 		obj.Object[key] = value
 	}
 	return obj
+}
+
+func TestRun_DryRunFailureOutcome(t *testing.T) {
+	// Messages are the ones k8s.io/apiserver builds in
+	// pkg/admission/plugin/webhook (NewInternalError over ErrCallingWebhook, and
+	// ToStatusErr for a rejection).
+	gr := schema.GroupResource{Group: "cert-manager.io", Resource: "issuers"}
+	const freeText = "text chosen by whoever wrote the webhook"
+	rejectionCode := func(webhook string, code int32, reason metav1.StatusReason) error {
+		return &apierrors.StatusError{ErrStatus: metav1.Status{
+			Status: metav1.StatusFailure, Code: code, Reason: reason,
+			Message: fmt.Sprintf("admission webhook %q denied the request: %s", webhook, freeText),
+		}}
+	}
+	rejection := func(webhook string) error { return rejectionCode(webhook, 403, metav1.StatusReasonForbidden) }
+	callFailure := func(webhook string) error {
+		return apierrors.NewInternalError(fmt.Errorf("failed calling webhook %q: failed to call webhook: Post \"https://x\": connection refused", webhook))
+	}
+	tests := []struct {
+		name    string
+		err     error
+		outcome adapter.Outcome
+		absent  bool
+	}{
+		{"cert-manager webhook unreachable", callFailure("webhook.cert-manager.io"), adapter.OutcomeFail, false},
+		{"cert-manager webhook rejects", rejection("webhook.cert-manager.io"), adapter.OutcomeFail, false},
+		{"cert-manager API missing", &apimeta.NoKindMatchError{GroupKind: schema.GroupKind{Group: "cert-manager.io", Kind: "Issuer"}}, adapter.OutcomeFail, true},
+		{"install namespace missing", apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "cert-manager"), adapter.OutcomeFail, true},
+
+		{"cert-manager webhook rejects with 404", rejectionCode("webhook.cert-manager.io", 404, metav1.StatusReasonNotFound), adapter.OutcomeFail, false},
+
+		{"other webhook rejects with 404", rejectionCode("validate.kyverno.svc-fail", 404, metav1.StatusReasonNotFound), adapter.OutcomeError, false},
+		{"RBAC refusal", apierrors.NewForbidden(gr, "probe", errors.New("cannot create")), adapter.OutcomeError, false},
+		{"other webhook unreachable", callFailure("validate.kyverno.svc-fail"), adapter.OutcomeError, false},
+		{"other webhook rejects", rejection("validate.kyverno.svc-fail"), adapter.OutcomeError, false},
+		{"other webhook quotes cert-manager's", apierrors.NewBadRequest(`admission webhook "x" denied the request: failed calling webhook "webhook.cert-manager.io"`), adapter.OutcomeError, false},
+		{"admission policy rejects", apierrors.NewForbidden(gr, "probe", errors.New("ValidatingAdmissionPolicy 'p' with binding 'b' denied request: "+freeText)), adapter.OutcomeError, false},
+		{"webhook without dry-run support", apierrors.NewBadRequest(`admission webhook "webhook.cert-manager.io" does not support dry run`), adapter.OutcomeError, false},
+		{"schema rejection", apierrors.NewInvalid(schema.GroupKind{Kind: "Issuer"}, "probe", nil), adapter.OutcomeError, false},
+		{"throttled", apierrors.NewTooManyRequests("slow down", 1), adapter.OutcomeError, false},
+		{"API server timeout", apierrors.NewTimeoutError("request did not complete", 0), adapter.OutcomeError, false},
+		{"check timeout", context.DeadlineExceeded, adapter.OutcomeError, false},
+	}
+	for _, tc := range tests {
+		for _, kind := range []string{"Issuer", "Certificate"} {
+			t.Run(tc.name+"/"+kind, func(t *testing.T) {
+				c := interceptor.NewClient(newFakeClient(t, healthyObjects(true)...).(client.WithWatch), interceptor.Funcs{
+					Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+						if obj.GetObjectKind().GroupVersionKind().Kind == kind {
+							return tc.err
+						}
+						return c.Create(ctx, obj, opts...)
+					},
+				})
+				result, err := New().Run(context.Background(), adapter.Request{
+					Client: c,
+					Logger: logr.Discard(),
+					Policy: map[adapter.Family]adapter.FamilyPolicy{
+						FamilySystemHealth: {Enabled: true, Thresholds: map[string]string{thresholdWebhookProbe: "true"}},
+					},
+				})
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				assertHasOutcome(t, result.Checks, "Certificate", "fathom-webhook-probe", tc.outcome, strings.ToLower(kind)+" dry-run admission")
+				assertHasDetail(t, result.Checks, "Certificate", "fathom-webhook-probe", "resource", kind)
+				for _, check := range result.Checks {
+					if check.TargetRef.Name != "fathom-webhook-probe" {
+						continue
+					}
+					if adapter.IsAbsent(check.Details) != tc.absent {
+						t.Errorf("absent marker = %t, want %t", !tc.absent, tc.absent)
+					}
+					if strings.Contains(check.Summary, freeText) {
+						t.Errorf("summary copies the webhook's own text: %s", check.Summary)
+					}
+					// fathomctl identifies a result by its target, so the target must
+					// not move with the outcome.
+					want := adapter.TargetRef{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Namespace: "cert-manager", Name: "fathom-webhook-probe"}
+					if check.TargetRef != want || check.Family != FamilySystemHealth {
+						t.Errorf("identity = %s %+v, want %s %+v", check.Family, check.TargetRef, FamilySystemHealth, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A Fail counts toward failRatio where an Error decided the family by itself, so
+// one broken webhook among many healthy checks can stay under the ratio.
+func TestRun_BrokenWebhookUnderFailRatio(t *testing.T) {
+	unreachable := apierrors.NewInternalError(errors.New(`failed calling webhook "webhook.cert-manager.io": connection refused`))
+	c := interceptor.NewClient(newFakeClient(t, healthyObjects(true)...).(client.WithWatch), interceptor.Funcs{
+		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
+			return unreachable
+		},
+	})
+	result, err := New().Run(context.Background(), adapter.Request{
+		Client: c,
+		Logger: logr.Discard(),
+		Policy: map[adapter.Family]adapter.FamilyPolicy{
+			FamilySystemHealth: {Enabled: true, Thresholds: map[string]string{thresholdWebhookProbe: "true"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, tc := range []struct {
+		thresholds map[string]string
+		want       adapter.Outcome
+	}{
+		{nil, adapter.OutcomeFail},
+		{map[string]string{"failRatio": "1"}, adapter.OutcomeFail},
+		{map[string]string{"failRatio": "50"}, adapter.OutcomePass},
+		{map[string]string{"failRatio": "50", "warnRatio": "1"}, adapter.OutcomeWarn},
+	} {
+		ratios, err := adapter.ParseRatioThresholds(tc.thresholds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := adapter.FamilyRatioVerdict(result.Checks, FamilySystemHealth, ratios).Verdict; got != tc.want {
+			t.Errorf("thresholds %v: verdict %s, want %s", tc.thresholds, got, tc.want)
+		}
+	}
+}
+
+func TestRun_ListFailureOutcome(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		outcome adapter.Outcome
+	}{
+		{"API not installed", &apimeta.NoKindMatchError{GroupKind: schema.GroupKind{Group: "cert-manager.io", Kind: "Issuer"}}, adapter.OutcomeFail},
+		{"API removed but still cached by the REST mapper", apierrors.NewGenericServerResponse(404, "get", schema.GroupResource{Group: "cert-manager.io"}, "", "404 page not found", 0, true), adapter.OutcomeFail},
+		{"RBAC refusal", apierrors.NewForbidden(schema.GroupResource{Group: "cert-manager.io"}, "", nil), adapter.OutcomeError},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := interceptor.NewClient(newFakeClient(t).(client.WithWatch), interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error { return tc.err },
+			})
+			result, err := New().Run(context.Background(), adapter.Request{
+				Client: c,
+				Logger: logr.Discard(),
+				Policy: map[adapter.Family]adapter.FamilyPolicy{FamilyIssuerHealth: {Enabled: true}, FamilyCertHealth: {Enabled: true}},
+			})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			for kind, name := range map[string]string{"Issuer": "issuers", "ClusterIssuer": "clusterissuers", "Certificate": "certificates"} {
+				assertHasOutcome(t, result.Checks, kind, name, tc.outcome, "")
+			}
+		})
+	}
 }

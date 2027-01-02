@@ -437,10 +437,7 @@ type conditionSpec struct {
 }
 
 func (c conditionSpec) condition(generation int64) fathomv1alpha1.DefinitionStatusCondition {
-	message := c.Message
-	if len(message) > definitions.MaxStringBytes {
-		message = message[:definitions.MaxStringBytes]
-	}
+	message := shortenText(c.Message, definitions.MaxStringBytes)
 	reason := c.Reason
 	if len(reason) > definitions.MaxConditionReasonBytes {
 		reason = reason[:definitions.MaxConditionReasonBytes]

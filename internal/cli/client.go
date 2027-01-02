@@ -71,6 +71,10 @@ type factory struct {
 	// namespacedKinds lists the namespaced resource types for the
 	// --delete-namespace inventory; the default uses discovery.
 	namespacedKinds func(*factory) ([]schema.GroupVersionKind, error)
+
+	// renameFile gives a finished export its name. The default is os.Rename;
+	// tests make it fail to stand in for a disk that cannot be written.
+	renameFile func(oldpath, newpath string) error
 }
 
 // defaultPollInterval is how often `run --wait` re-reads a check.
@@ -90,6 +94,7 @@ func newFactory() *factory {
 		accessReview:          selfAccessReview,
 		serverVersion:         discoverServerVersion,
 		namespacedKinds:       discoverNamespacedKinds,
+		renameFile:            os.Rename,
 	}
 }
 

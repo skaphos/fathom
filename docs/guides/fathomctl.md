@@ -172,7 +172,10 @@ fathomctl uninstall --purge-crds --export fathom-backup.yaml
 This shows how many resources of each kind will be deleted and asks once for
 confirmation (`--yes` skips the prompt and is required without a terminal).
 `--export` writes every resource to the file before anything is deleted, so
-you can `kubectl apply -f fathom-backup.yaml` after a reinstall. Restored
+you can `kubectl apply -f fathom-backup.yaml` after a reinstall. The file must
+not exist yet: an export is never overwritten. If the purge stops part-way,
+[When a purge stops](../reference/fathomctl.md#when-a-purge-stops) says how to
+finish it without losing what was exported. Restored
 resources carry no owner references: HealthReports no longer point at the
 checks that wrote them and are not garbage-collected with those checks.
 `--delete-namespace` also deletes the namespace, after listing anything in it
@@ -250,6 +253,11 @@ Reports are written when a verdict changes, not on every interval, so the
 list is a transition log and a gap is not a missed run. The `CHANGE` column
 says what moved: the verdict (`Pass→Fail`), some per-check results
 (`2 check(s) changed`), or nothing.
+
+A report of a [very large check](monitoring.md#reports-of-very-large-checks) may not
+hold every result. `--report` then shows an `Incomplete` line, and `CHANGE` says
+`at least 2 check(s) changed`, or `unknown, results omitted` when the stored results
+show no difference. See the [reference](../reference/fathomctl.md#reports).
 
 ## Check again, right now
 

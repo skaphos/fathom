@@ -405,6 +405,10 @@ type ConditionCheck struct {
 	// defaults to OutcomeFail. An empty result set across all namespaces is
 	// always OutcomeSkipped.
 	Mismatch adapter.Outcome
+	// StatusOutcomes maps specific condition statuses to their outcome, ahead of
+	// Mismatch — for an add-on whose releases report one healthy state under more
+	// than one status (KEDA's Paused is Unknown or False when not paused).
+	StatusOutcomes map[string]adapter.Outcome
 }
 
 // FieldCheck scores a scalar field of listed custom resources against an
@@ -482,6 +486,15 @@ type WebhookCheck struct {
 	// namespaces; the first policy namespace overrides it, because the
 	// backing service lives wherever the addon was installed.
 	ServiceNamespace string
+	// ExpectedServiceThresholdKey overrides ExpectedService from policy
+	// thresholds; "" disables the override.
+	ExpectedServiceThresholdKey string
+	// WorkloadNameThresholdKey is the threshold that renames the workload behind
+	// the service, for an add-on that gives both the same name (istio's
+	// istiod-<rev>). ExpectedService follows it only when policy also renames
+	// this configuration: with the default name, the check is still reading the
+	// default install's webhook, which points at the default service.
+	WorkloadNameThresholdKey string
 	// Absence scores a NotFound configuration (Required -> Fail, Optional ->
 	// Skipped), always tagged with the adapter.DetailAbsent marker.
 	Absence Posture
