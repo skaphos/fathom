@@ -254,8 +254,8 @@ enabling to removal, and list what is left.
   Waiting and running requests MUST be distinguishable from these.
 - **FR-013**: The record of a run that started MUST hold the run identity, the
   evaluated generation, and start and finish times. A verdict and coverage MUST
-  be present only when the outcome is `Completed`.
-- **FR-014**: A finished record MUST never change. The API server MUST enforce
+  be present only when the outcome is `Completed`. The API server MUST enforce that.
+- **FR-014**: The content of a finished record MUST NOT change. The API server MUST enforce
   this.
 - **FR-015**: Fathom MUST NOT ship a role that lets anyone but the operator write
   a `CheckRun`'s status.

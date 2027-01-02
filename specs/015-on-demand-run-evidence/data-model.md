@@ -93,15 +93,25 @@ is no phase field. If two outcomes are written at the same time, the first one t
 API server accepts stands. A run that finished in time can therefore end `TimedOut`,
 but a run that did not can never end `Completed`.
 
-Besides the field rules, the schema has three rules at the object root, so that
-removing `status` is covered too:
+Besides the field rules, the schema has four rules. The first three are at the object
+root, so that removing `status` is covered too. The last is on `status`:
 
 ```text
 self.metadata.name == 'addoncheck.' + self.spec.checkRef.name + '.' + self.spec.slot
 self.spec == oldSelf.spec
 !has(oldSelf.status) || !has(oldSelf.status.outcome) ||
   (has(self.status) && self.status == oldSelf.status)
+(!has(self.verdict) && !has(self.coverage)) ||
+  (has(self.outcome) && self.outcome == 'Completed')
 ```
+
+The content of a finished status cannot change. The order of `families` and
+`conditions` can, because they are lists keyed by name and type.
+
+**Not enforced by the schema**, but kept by the operator and tested in the pull
+request that writes them: `outcome`, `reason` and `finishedAt` come together (T013);
+a `NotReported` family has no `result`, `omittedTargets` is at most `totalTargets`,
+and a target's `skipped` is at most its `checks` (T010).
 
 ### Coverage
 

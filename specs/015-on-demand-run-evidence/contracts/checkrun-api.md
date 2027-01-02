@@ -51,9 +51,10 @@ status:
    the operator saw the request, and whose outcome was decided before the deadline.
 2. **Attributed**: it describes exactly the check UID in `spec` and the
    generation in `status`.
-3. **Final**: a record with an `outcome` never changes. It is kept for the whole
+3. **Final**: the content of a record with an `outcome` cannot change. It is kept for the whole
    window unless its requester, or an administrator, removes it.
-4. **Honest about gaps**: no outcome, no verdict. What is left out is counted,
+4. **Honest about gaps**: `verdict` and `coverage` are present only when `outcome` is
+   `Completed`. The schema enforces it. What is left out is counted,
    and aggregates are marked.
 5. **Independent**: a request in another slot, an annotation or a scheduled run
    does not change the outcome.
