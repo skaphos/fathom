@@ -131,6 +131,33 @@ func TestDefinitionCondition_BoundsMessage(t *testing.T) {
 	}
 }
 
+// With names of the greatest length, the list of objects is cut but not the advice
+// after it, so the message stays as it is when it becomes a condition.
+func TestNodeAgentCollisionMessagesKeepTheirAdvice(t *testing.T) {
+	var collisions nodeAgentCollisions
+	for range 5 {
+		collisions = append(collisions, &nodeAgentCollisionError{Kind: "ServiceAccount", Namespace: strings.Repeat("n", 63), Name: strings.Repeat("o", 253),
+			OwnerKind: "NodeCertificateCheck", OwnerName: strings.Repeat("c", 253), Controller: "Deployment " + strings.Repeat("d", 253), Detail: "its subjects include the node-agent's ServiceAccount"})
+	}
+	for _, count := range []int{1, 5} {
+		message := collisions[:count].Error()
+		if shortenText(message, maxStatusTextBytes) != message {
+			t.Errorf("%d collisions: message has %d bytes and would be cut again", count, len(message))
+		}
+		for _, want := range []string{"ServiceAccount " + strings.Repeat("n", 63) + "/" + strings.Repeat("o", 253), "does not modify, use or delete",
+			"Delete it, or give the check another name", "removing the node-agent's ServiceAccount from its subjects is enough", "looks again every minute."} {
+			if !strings.Contains(message, want) {
+				t.Errorf("%d collisions: message lacks %.60q", count, want)
+			}
+		}
+
+		left := leftAlone(collisions[:count])
+		if len(left) > maxStatusTextBytes/2 || !strings.Contains(left, strings.Repeat("o", 253)) || !strings.Contains(left, "controlled by this check and w") {
+			t.Errorf("%d collisions: %d bytes, %q", count, len(left), left)
+		}
+	}
+}
+
 func TestSplitProbeAnswers_BoundsLength(t *testing.T) {
 	longest, longer := strings.Repeat("a", dnsAnswerMaxLen), strings.Repeat("b", dnsAnswerMaxLen+1)
 	got := splitProbeAnswers(strings.Join([]string{longest, longer, longer + "c", "10.0.0.1"}, ","))

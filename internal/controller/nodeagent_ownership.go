@@ -35,6 +35,10 @@ const conditionReasonNameCollision = "NameCollision"
 // is removed would wait for an error backoff that grows to many minutes.
 const nodeAgentCollisionRecheck = time.Minute
 
+// maxLeftAloneNamesBytes is enough for one object with the longest kind, namespace
+// and name, and leaves more than half of a message for the rest of its text.
+const maxLeftAloneNamesBytes = 400
+
 // nodeAgentCollisionError reports one object that has a name the check's
 // node-agent needs but is not controlled by the check.
 //
@@ -99,7 +103,9 @@ func objectKindName(obj client.Object) string {
 }
 
 // nodeAgentCollisions is every collision one provisioning attempt met. Its
-// text becomes the condition message, so it says what the user can do.
+// text becomes the condition message, so it says what the user can do. It fits in
+// maxStatusTextBytes: with long names the list of objects is cut, never the advice
+// that follows it.
 type nodeAgentCollisions []*nodeAgentCollisionError
 
 func (c nodeAgentCollisions) Error() string {
@@ -107,16 +113,16 @@ func (c nodeAgentCollisions) Error() string {
 	for _, collision := range c {
 		parts = append(parts, collision.Error())
 	}
-	message := strings.Join(parts, "; ") +
-		". Fathom does not modify, use or delete an object the check does not control, so no node-agent runs for this check." +
+	advice := ". Fathom does not modify, use or delete an object the check does not control, so no node-agent runs for this check." +
 		" Delete it, or give the check another name"
 	for _, collision := range c {
 		if collision.Detail != "" {
-			message += "; for the RoleBinding, removing the node-agent's ServiceAccount from its subjects is enough"
+			advice += "; for the RoleBinding, removing the node-agent's ServiceAccount from its subjects is enough"
 			break
 		}
 	}
-	return message + "; the operator looks again every minute."
+	advice += "; the operator looks again every minute."
+	return shortenText(strings.Join(parts, "; "), maxStatusTextBytes-len(advice)) + advice
 }
 
 func (c nodeAgentCollisions) Unwrap() []error {
@@ -186,7 +192,8 @@ func withoutCollisions(err error) error {
 // leftAlone names the objects a withdrawal met under the agent's names and did
 // not touch, because the check does not control them. It is empty when there
 // were none. A status message that reports a withdrawal adds it, so that it
-// never says an object was removed which is still there.
+// never says an object was removed which is still there. The list of names is cut
+// at maxLeftAloneNamesBytes, so that what the message says around it stays.
 func leftAlone(revoked error) string {
 	collisions := collisionsIn(revoked)
 	if len(collisions) == 0 {
@@ -200,10 +207,11 @@ func leftAlone(revoked error) string {
 		}
 		names = append(names, name)
 	}
+	list := shortenText(strings.Join(names, ", "), maxLeftAloneNamesBytes)
 	if len(names) == 1 {
-		return names[0] + " is not controlled by this check and was left as it is"
+		return list + " is not controlled by this check and was left as it is"
 	}
-	return strings.Join(names, ", ") + " are not controlled by this check and were left as they are"
+	return list + " are not controlled by this check and were left as they are"
 }
 
 func stripCollisions(err error) (rest error, stripped bool) {

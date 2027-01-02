@@ -568,9 +568,11 @@ func (r *NodeHealthCheckReconciler) revokeAgent(ctx context.Context, check *fath
 func (r *NodeHealthCheckReconciler) failNameCollision(ctx context.Context, log logr.Logger, before *fathomv1.NodeHealthCheckStatus, check *fathomv1.NodeHealthCheck, cause error) (ctrl.Result, error) {
 	revokeErr := r.revokeAgent(ctx, check)
 	if failed := withoutCollisions(revokeErr); failed != nil {
+		// The failure first: it is the one to act on, and a long message is cut at
+		// the end.
 		return r.failProvisioning(ctx, log, before, check, "AgentRevocationFailed", errors.Join(
-			cause,
 			fmt.Errorf("withdraw node-agent after a name collision: %w", failed),
+			cause,
 		))
 	}
 	collisions := collisionsIn(errors.Join(cause, revokeErr))

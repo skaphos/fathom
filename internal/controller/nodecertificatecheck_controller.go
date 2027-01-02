@@ -484,7 +484,9 @@ func (r *NodeCertificateCheckReconciler) revokeNodeCertAgent(ctx context.Context
 func (r *NodeCertificateCheckReconciler) failNameCollision(ctx context.Context, log logr.Logger, before *fathomv1.NodeCertificateCheckStatus, check *fathomv1.NodeCertificateCheck, cause error) (ctrl.Result, error) {
 	revokeErr := r.revokeNodeCertAgent(ctx, check)
 	if failed := withoutCollisions(revokeErr); failed != nil {
-		joined := errors.Join(cause, fmt.Errorf("withdraw node-agent after a name collision: %w", failed))
+		// The failure first: it is the one to act on, and a long message is cut at
+		// the end.
+		joined := errors.Join(fmt.Errorf("withdraw node-agent after a name collision: %w", failed), cause)
 		r.invalidateAgentConditions(check, "AgentRevocationFailed", "A name collision stopped provisioning and the check's own agent could not be fully withdrawn; its state and coverage are unknown: "+joined.Error())
 		return r.failProvisioning(ctx, log, before, check, "AgentRevocationFailed", joined)
 	}
