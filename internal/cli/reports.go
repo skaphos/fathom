@@ -228,6 +228,19 @@ func reportChange(newer, older *fathomv1.HealthReport) string {
 	if newer.Spec.Result != older.Spec.Result {
 		return string(older.Spec.Result) + "→" + string(newer.Spec.Result)
 	}
+	omitted := resultsOmitted(newer) || resultsOmitted(older)
+	if omitted || identityShortened(newer) || identityShortened(older) {
+		// Some results are missing from a report, or cannot be recognized, so only a
+		// difference between two that match is certain, and no difference proves
+		// nothing.
+		if changed := changedStoredCheckCount(newer, older); changed > 0 {
+			return fmt.Sprintf("at least %d check(s) changed", changed)
+		}
+		if omitted {
+			return "unknown, results omitted"
+		}
+		return "unknown, results shortened"
+	}
 	changed := changedCheckCount(newer, older)
 	if changed == 0 {
 		return "unchanged"
@@ -239,6 +252,9 @@ func reportChange(newer, older *fathomv1.HealthReport) string {
 // so the first check that shares the report's verdict explains it.
 func reportSummary(r *fathomv1.HealthReport) string {
 	n := len(r.Spec.Checks)
+	if t := r.Spec.Truncation; t != nil {
+		n = int(t.ObservedChecks)
+	}
 	if r.Spec.Result == fathomv1.HealthReportResultPass || n == 0 {
 		return fmt.Sprintf("%d check(s) %s", n, orDash(string(r.Spec.Result)))
 	}
@@ -277,6 +293,9 @@ func renderReport(w io.Writer, r *fathomv1.HealthReport, now time.Time) {
 	if r.Spec.DetectedVersion != "" {
 		d.line("Detected version", r.Spec.DetectedVersion)
 	}
+	if t := r.Spec.Truncation; t != nil {
+		d.line("Incomplete", describeTruncation(t))
+	}
 	d.section("Checks")
 	if len(r.Spec.Checks) == 0 {
 		_, _ = fmt.Fprintln(w, "  (none)")
@@ -292,6 +311,27 @@ func renderReport(w io.Writer, r *fathomv1.HealthReport, now time.Time) {
 		tb.row("  "+c.Family, target, orDash(string(c.Result)), truncate(c.Summary, summaryColumnWidth))
 	}
 	_ = tb.flush()
+}
+
+// describeTruncation says what is missing from a report that did not fit in one
+// object.
+func describeTruncation(t *fathomv1.HealthReportTruncation) string {
+	shortened := fmt.Sprintf("%d with shortened text", t.ShortenedChecks)
+	if t.OmittedChecks == 0 {
+		return fmt.Sprintf("all %d results stored, %s", t.ObservedChecks, shortened)
+	}
+	s := fmt.Sprintf("%d of %d results stored, the report would be too large", t.ObservedChecks-t.OmittedChecks, t.ObservedChecks)
+	if len(t.OmittedByResult) > 0 {
+		counts := make([]string, 0, len(t.OmittedByResult))
+		for _, c := range t.OmittedByResult {
+			counts = append(counts, fmt.Sprintf("%d %s", c.Count, c.Result))
+		}
+		s += "; left out: " + strings.Join(counts, ", ")
+	}
+	if t.ShortenedChecks > 0 {
+		s += "; " + shortened
+	}
+	return s
 }
 
 // retainedMarker says when a report's check was deleted, or "" while the

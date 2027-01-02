@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	"github.com/skaphos/fathom/internal/healthreport"
 )
 
 // Comparing two reports needs to know which result in one is the same check as
@@ -25,7 +26,8 @@ import (
 //
 // # Identity
 //
-// A check is identified by its family, its target and the checkKeyDetails. Parts
+// A check is identified by its family, its target and its
+// healthreport.IdentityDetails. Parts
 // are quoted before they are joined, so no value can run into the next. Results
 // with the same identity are paired in the order they were written, which is the
 // order the evaluators ran in.
@@ -84,21 +86,6 @@ import (
 //   - A result about a whole path replaces the results of its certificates, and
 //     is compared with the first certificate of a plain file.
 
-// checkKeyDetails are the details that tell apart results sharing a family and
-// target. Each names what was checked, never what was found, so an identity does
-// not move when a result changes. An evaluator that can emit several results for
-// one target must put what distinguishes them here, and set it on every outcome.
-var checkKeyDetails = []string{
-	"type", "path", // NodeHealthCheck items; NodeCertificateCheck files
-	"source",                 // certificates inside one file
-	"recordType", "resolver", // DNSCheck vantage points
-	"conditionType", // conditions of one object
-	"field",         // status fields of one object
-	"annotation",    // annotations of one object
-	"key",           // data keys of one ConfigMap
-	"selector",      // pod projection scans, which all target "Pod"
-}
-
 // checkIdentity is one result with what identifies it.
 type checkIdentity struct {
 	result fathomv1.HealthReportResult
@@ -111,14 +98,15 @@ type checkIdentity struct {
 	lostType bool
 }
 
-// identifyChecks returns the identity of every result, in order.
-func identifyChecks(checks []fathomv1.HealthReportCheck) []checkIdentity {
+// identifyChecks returns the identity of every result of a report, in order.
+func identifyChecks(r *fathomv1.HealthReport) []checkIdentity {
+	checks := r.Spec.Checks
 	sources := certificateSources(checks)
 	out := make([]checkIdentity, len(checks))
 	for i, c := range checks {
-		id := checkIdentity{result: c.Result, conditionType: c.Details["conditionType"], lostType: lostConditionType(c)}
+		id := checkIdentity{result: c.Result, conditionType: c.Details["conditionType"], lostType: lostConditionType(r, c)}
 		base := targetKey(c)
-		for _, detail := range checkKeyDetails {
+		for _, detail := range healthreport.IdentityDetails() {
 			value := c.Details[detail]
 			switch {
 			case detail == "conditionType":
@@ -160,9 +148,10 @@ func isHostLookup(c fathomv1.HealthReportCheck) bool {
 }
 
 // lostConditionType reports whether c is a ConditionCheck read error from before
-// those carried the condition type.
-func lostConditionType(c fathomv1.HealthReportCheck) bool {
-	return c.Result == fathomv1.HealthReportResultError && len(c.Details) == 0 &&
+// those carried the condition type. A truncated report is newer than that, and may
+// have had the other details of a long result removed.
+func lostConditionType(r *fathomv1.HealthReport, c fathomv1.HealthReportCheck) bool {
+	return r.Spec.Truncation == nil && c.Result == fathomv1.HealthReportResultError && len(c.Details) == 0 &&
 		strings.HasPrefix(c.Summary, fmt.Sprintf("failed to read %s %s: ", c.TargetRef.Kind, c.TargetRef.Name))
 }
 
@@ -222,10 +211,58 @@ func isCertificateIndex(siblings map[string]bool, entry string, n int, text stri
 // changedCheckCount counts the checks that changed result, appeared or went
 // away between two reports.
 func changedCheckCount(newer, older *fathomv1.HealthReport) int {
-	added, removed := identifyChecks(newer.Spec.Checks), identifyChecks(older.Spec.Checks)
+	added, removed := identifyChecks(newer), identifyChecks(older)
 	placeLostTypes(added, removed)
 	changed, added, removed := pairChecks(added, removed)
 	return changed + len(added) + len(removed)
+}
+
+// resultsOmitted reports whether r lacks results of its run.
+func resultsOmitted(r *fathomv1.HealthReport) bool {
+	return r.Spec.Truncation != nil && r.Spec.Truncation.OmittedChecks > 0
+}
+
+// identityShortened reports whether a detail that identifies a result of r was cut.
+// The result then no longer matches itself in another report.
+func identityShortened(r *fathomv1.HealthReport) bool {
+	if r.Spec.Truncation == nil || r.Spec.Truncation.ShortenedChecks == 0 {
+		return false
+	}
+	for _, c := range r.Spec.Checks {
+		for _, detail := range healthreport.IdentityDetails() {
+			if strings.Contains(c.Details[detail], healthreport.ShortenedDigestPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// changedStoredCheckCount counts the checks that differ in result between two
+// reports of which at least one is incomplete. A check that only one report holds
+// may have been left out of the other, so it is not counted. Neither are checks
+// sharing an identity, whose order no longer tells which is which.
+func changedStoredCheckCount(newer, older *fathomv1.HealthReport) int {
+	single := func(r *fathomv1.HealthReport) map[string]fathomv1.HealthReportResult {
+		results, repeated := map[string]fathomv1.HealthReportResult{}, map[string]bool{}
+		for _, id := range identifyChecks(r) {
+			if _, seen := results[id.key]; seen {
+				repeated[id.key] = true
+			}
+			results[id.key] = id.result
+		}
+		for key := range repeated {
+			delete(results, key)
+		}
+		return results
+	}
+	changed, old := 0, single(older)
+	for key, result := range single(newer) {
+		if before, ok := old[key]; ok && before != result {
+			changed++
+		}
+	}
+	return changed
 }
 
 // placeLostTypes gives condition results that lost their type an identity. Both

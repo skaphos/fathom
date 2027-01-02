@@ -115,17 +115,22 @@ fathomctl reports <kind>/<name> [--limit N] [--since <duration>] [--report <name
 Lists a check's HealthReport history newest-first with `NAME`, `OBSERVED`
 (age), `RESULT`, a derived `SUMMARY`, and `CHANGE`: `first`, `unchanged`,
 `<old>→<new>` when the verdict changed, or `<n> check(s) changed` when the
-verdict held but per-check results moved. The change column is computed over
-the full history, so the oldest row shown still compares to the report before
-it.
+verdict held but per-check results moved. If a report
+[does not hold every result](../guides/monitoring.md#reports-of-very-large-checks),
+it is `at least <n> check(s) changed`, or `unknown, results omitted` when the stored
+results show no difference. `unknown, results shortened` means the same where all
+results are stored, but a text that identifies one was too long to keep. The change
+column is computed over the full history, so the oldest row shown still compares to
+the report before it.
 
 Reports are written when a verdict changes, not on every interval; a gap is
 not a missed run. `--limit` defaults to 10; `--since` keeps reports observed
 within that window. `--report <name>` prints one report in full: source,
-result, observation time, adapter, and every check with its target and
-summary. The named report must belong to the addressed check; a report of
-another check in the same namespace is refused rather than printed under the
-wrong banner.
+result, observation time, adapter, and every stored check with its target and
+summary. An `Incomplete` line says how many results are missing, by outcome, or how
+many had their text shortened. The named report must belong to the addressed check;
+a report of another check in the same namespace is refused rather than printed under
+the wrong banner.
 
 Only executable checks write reports. `reports healthcheck/<name>` follows
 `spec.checkRef` to the source and says so on stderr; `reports

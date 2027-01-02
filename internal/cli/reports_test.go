@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	"github.com/skaphos/fathom/internal/healthreport"
 )
 
 func report(ns, source, name string, age time.Duration, result fathomv1.HealthReportResult, checks ...fathomv1.HealthReportCheck) *fathomv1.HealthReport {
@@ -486,5 +487,109 @@ func TestReports_ChangeStaysWithinOneCheckInstance(t *testing.T) {
 	}
 	if seen != len(want) {
 		t.Fatalf("expected %d rows, saw %d:\n%s", len(want), seen, out)
+	}
+}
+
+// A report that did not fit in one object must never read as complete, or as
+// unchanged from another one.
+func TestReports_Truncated(t *testing.T) {
+	truncated := func(r *fathomv1.HealthReport, observed, omitted int32) *fathomv1.HealthReport {
+		r.Spec.Truncation = &fathomv1.HealthReportTruncation{ObservedChecks: observed, OmittedChecks: omitted, ShortenedChecks: 1,
+			OmittedByResult: []fathomv1.HealthReportResultCount{{Result: "Warn", Count: 1}, {Result: "Pass", Count: omitted - 1}}}
+		return r
+	}
+	a, b := check("f", "a", "Warn", "slow"), check("f", "b", "Warn", "slow")
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"),
+		report("team-a", "coredns", "r1", 5*time.Hour, "Warn", a, b),
+		truncated(report("team-a", "coredns", "r2", 4*time.Hour, "Warn", a), 5000, 4999),
+		truncated(report("team-a", "coredns", "r3", 3*time.Hour, "Warn", check("f", "a", "Pass", "ok"), b), 5000, 4998),
+		truncated(report("team-a", "coredns", "r4", 2*time.Hour, "Pass", check("f", "a", "Pass", "ok")), 5000, 4999),
+		// Two results with one identity: which one is missing cannot be told.
+		report("team-a", "coredns", "r5", 1*time.Hour, "Pass", check("f", "a", "Warn", "x"), check("f", "a", "Pass", "ok")))
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil {
+		t.Fatalf("reports: %v", err)
+	}
+	for name, want := range map[string]string{
+		"r1": "first",
+		"r2": "unknown, results omitted",
+		"r3": "at least 1 check(s) changed",
+		"r4": "5000 check(s) Pass",
+		"r5": "unknown, results omitted",
+	} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			found = found || strings.HasPrefix(line, name+" ") && strings.Contains(line, want)
+		}
+		if !found {
+			t.Errorf("row %s should say %q:\n%s", name, want, out)
+		}
+	}
+
+	out, _, err = execVerb(f, "reports", "addoncheck/coredns", "--report", "r2")
+	if want := "1 of 5000 results stored, the report would be too large; left out: 1 Warn, 4998 Pass; 1 with shortened text"; err != nil || !strings.Contains(out, want) {
+		t.Errorf("--report: %v, want %q in\n%s", err, want, out)
+	}
+	out, _, _ = execVerb(f, "reports", "addoncheck/coredns", "--report", "r1")
+	if strings.Contains(out, "Incomplete") {
+		t.Errorf("a complete report is marked incomplete:\n%s", out)
+	}
+}
+
+// Shortened texts do not make a report incomparable, unless they identify a result.
+func TestReports_Shortened(t *testing.T) {
+	typed := func(conditionType string, result fathomv1.HealthReportResult) fathomv1.HealthReportCheck {
+		c := check("f", "a", result, "text"+healthreport.ShortenedMarker)
+		c.Details = map[string]string{"conditionType": conditionType}
+		return c
+	}
+	shortened := func(name string, age time.Duration, checks ...fathomv1.HealthReportCheck) *fathomv1.HealthReport {
+		r := report("team-a", "coredns", name, age, "Warn", checks...)
+		r.Spec.Truncation = &fathomv1.HealthReportTruncation{ObservedChecks: int32(len(checks)), ShortenedChecks: int32(len(checks))}
+		return r
+	}
+	cut := "Ready" + healthreport.ShortenedDigestPrefix + "0011223344556677)"
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"),
+		report("team-a", "coredns", "r1", 5*time.Hour, "Warn", typed("Ready", "Warn"), typed("Synced", "Warn")),
+		shortened("r2", 4*time.Hour, typed("Ready", "Warn"), typed("Synced", "Warn")),
+		shortened("r3", 3*time.Hour, typed("Ready", "Pass"), typed("Synced", "Warn"), typed("New", "Warn")),
+		shortened("r4", 2*time.Hour, typed(cut, "Pass"), typed("Synced", "Warn"), typed("New", "Warn")))
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil {
+		t.Fatalf("reports: %v", err)
+	}
+	for name, want := range map[string]string{"r2": " unchanged", "r3": " 2 check(s) changed", "r4": "unknown, results shortened"} {
+		found := false
+		for _, line := range strings.Split(out, "\n") {
+			found = found || strings.HasPrefix(line, name+" ") && strings.Contains(line, want)
+		}
+		if !found {
+			t.Errorf("row %s should say %q:\n%s", name, want, out)
+		}
+	}
+	if strings.Contains(out, "at least") {
+		t.Errorf("complete reports were compared as if results were missing:\n%s", out)
+	}
+	out, _, err = execVerb(f, "reports", "addoncheck/coredns", "--report", "r3")
+	if want := "all 3 results stored, 3 with shortened text"; err != nil || !strings.Contains(out, want) || strings.Contains(out, "too large") {
+		t.Errorf("--report: %v, want %q in\n%s", err, want, out)
+	}
+}
+
+// A result whose details were all removed to make it fit is not one that an old
+// release wrote without its condition type.
+func TestReports_ShortenedReadErrorIsTheSameResult(t *testing.T) {
+	failed := func(details map[string]string) fathomv1.HealthReportCheck {
+		c := check("f", "a", "Error", "failed to read Deployment a: timeout")
+		c.Details = details
+		return c
+	}
+	shortened := report("team-a", "coredns", "r2", time.Hour, "Error", failed(nil))
+	shortened.Spec.Truncation = &fathomv1.HealthReportTruncation{ObservedChecks: 1, ShortenedChecks: 1}
+	f, _ := fakeFactory(t, addonCheck("team-a", "coredns"), shortened,
+		report("team-a", "coredns", "r1", 2*time.Hour, "Error", failed(map[string]string{"component": "x"})))
+	out, _, err := execVerb(f, "reports", "addoncheck/coredns")
+	if err != nil || !strings.Contains(out, " unchanged") {
+		t.Errorf("err %v, want r2 unchanged:\n%s", err, out)
 	}
 }

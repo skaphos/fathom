@@ -251,6 +251,11 @@ list is a transition log and a gap is not a missed run. The `CHANGE` column
 says what moved: the verdict (`Pass→Fail`), some per-check results
 (`2 check(s) changed`), or nothing.
 
+A report of a [very large check](monitoring.md#reports-of-very-large-checks) may not
+hold every result. `--report` then shows an `Incomplete` line, and `CHANGE` says
+`at least 2 check(s) changed`, or `unknown, results omitted` when the stored results
+show no difference. See the [reference](../reference/fathomctl.md#reports).
+
 ## Check again, right now
 
 ```sh
