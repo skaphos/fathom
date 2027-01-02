@@ -185,6 +185,17 @@ ServiceAccount: `fathom-addon-node-local-dns` (namespace `fathom-system`)
 | core | nodes | list | List Nodes for per-node gap detection: naming the schedulable nodes that lack a ready cache pod, not just a count mismatch. list only — node names are not known in advance; only node metadata and spec.unschedulable are read. |
 | core | pods | create, delete | WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check, its resolver pinned to the node-local cache's listen address, to measure resolution through the cache from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe the node-local DNS data path. The Pod is deleted as soon as it completes — no update, no long-lived workload. |
 
+## velero
+
+ServiceAccount: `fathom-addon-velero` (namespace `fathom-system`)
+
+| API group | Resources | Verbs | Justification (why this, and why not less) |
+| --- | --- | --- | --- |
+| apps | deployments | get | Get the velero Deployment by name to score readiness and detect the installed version. get only — a policy-overridable name still resolves to one named Get; read-only. |
+| core | pods | list | List the Pods the velero Deployment selects for restart counts and readiness behind the Deployment. list (not get) because Pod names are dynamic; read-only. |
+| apiextensions.k8s.io | customresourcedefinitions | get | Get the 13 Velero CRDs by name to verify they are Established and serve a supported version. Velero refuses to start if any of them is missing. get only — each CRD is fetched individually by name, never listed; read-only. |
+| velero.io | backupstoragelocations, schedules, backups | list | List BackupStorageLocations to score status.phase, Schedules to read spec.paused, status.phase, and status.lastBackup, and Backups to read the schedule label, status.phase, and status.startTimestamp. Backups are needed because Schedule status records only that a Backup was submitted, not whether it succeeded. list only, because these objects have no fixed names. Kubernetes cannot grant single fields, so list returns whole objects, and a Backup or Schedule can hold commands users wrote as hooks. Velero's own credential fields are references to Secrets, which this role cannot read. The adapter reads only the fields named here, plus object metadata, and never reports the rest. Read-only. |
+
 ## vpa
 
 ServiceAccount: `fathom-addon-vpa` (namespace `fathom-system`)
