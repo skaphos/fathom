@@ -711,6 +711,22 @@ the failed first attempt pushed stays as it is until the retry gets through.
   release. Version X.Y.Z then exists only as a tag and a changelog entry, with
   no GitHub Release and no artifacts. Do not move the tag to the fix: the
   release-commit check rejects it.
+
+  The tag still counts as the last release for the two gates that compare
+  against the highest `v*` tag, `scripts/check-crd-compat.sh` and
+  `scripts/upgrade_path_gate_test.go`. For the patch this means:
+
+  - The CRDs at X.Y.Z are the compatibility baseline. Taking back a field that
+    only X.Y.Z added counts as an incompatible change, although nobody
+    received it.
+  - An `upgrade-path.yaml` entry for X.Y.Z counts as released and cannot be
+    edited or removed, although no X.Y.Z `fathomctl` exists. With
+    `stop: true`, it sends users to a `fathomctl` they cannot download.
+
+  Neither gate can skip a tag yet. If the patch needs either change, do not
+  get it through with an allowlist entry: that would ship in `fathomctl` as a
+  sanctioned change to a release nobody has. Raise it with the maintainers
+  before merging the fix.
 - **There is no run for the commit.** GitHub starts both runs when the release
   PR merges, and they cannot be started by hand. If they show up late, use
   **Re-run failed jobs** on the Release run. If they never do, or a run was
