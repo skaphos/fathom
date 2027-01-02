@@ -18,6 +18,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apiMeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
@@ -41,6 +42,7 @@ import (
 	"github.com/skaphos/fathom/internal/metrics"
 	"github.com/skaphos/fathom/internal/probe"
 	"github.com/skaphos/fathom/pkg/adapter"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 const (
@@ -71,6 +73,15 @@ type AddonCheckReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
 	Adapters addonAdapterLookup
+
+	// APIReader reads the check where the manager cache may lag behind a status
+	// write this process just made. Nil falls back to Client, for tests without
+	// a cache.
+	APIReader client.Reader
+
+	// readTimeout overrides the cap on one control read. Zero is the production
+	// value, definitions.MaxRequestDuration; tests shorten it.
+	readTimeout time.Duration
 
 	// ProbeImage is the operator-level default container image surfaced to
 	// adapters that launch probe pods. Forwarded verbatim into adapter.Request.
@@ -269,10 +280,11 @@ func (r *AddonCheckReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		// only while the elected session is admissible, which is what keeps
 		// runtime execution behind election, cache sync and the takeover grace.
 		if addonCheckDueForRun(&check, previousObservedGeneration, runNowDue, interval) {
+			// A due run-now token stays pending here: nothing has run yet, and the
+			// queue is in memory. The runner records the token with the verdict of
+			// the run that answers it, so a refused, failed or lost run leaves the
+			// request due.
 			r.enqueueRuntimeWork(log, &check)
-			if runNow != "" {
-				check.Status.LastRunTrigger = runNow
-			}
 		}
 	case adapterReady && policyValid && addonCheckDueForRun(&check, previousObservedGeneration, runNowDue, interval):
 		if err := r.runAddonCheck(ctx, log, &check, selectedAdapter); err != nil {
@@ -617,7 +629,8 @@ func (r *AddonCheckReconciler) forgetRuntimeWork(key types.NamespacedName) {
 // admission at a time per check. The order is fixed and each step is load
 // bearing:
 //
-//  1. read the check to verify the queued work still applies;
+//  1. read the check uncached to verify the queued work still applies and is
+//     still due;
 //  2. run — the runner owns resolution, admission, both fences and publication;
 //  3. use the exact PUBLISHED check and its previous evidence returned by the
 //     runner; the manager cache may still hold an older status;
@@ -635,8 +648,10 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 		return execution.MissingInput
 	}
 
+	// Uncached, because a wake queued during the previous run is admitted as
+	// soon as that run ends, often before the cache has seen its result.
 	var check fathomv1.AddonCheck
-	if err := r.Get(ctx, work.Check, &check); err != nil {
+	if err := getCapped(ctx, r.liveReader(), r.readTimeout, work.Check, &check); err != nil {
 		if apierrors.IsNotFound(err) {
 			return execution.Completed
 		}
@@ -648,6 +663,21 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 	// which the read above already answered). That is not this run's to
 	// execute.
 	if check.Spec.AddonType != work.Definition {
+		return execution.Completed
+	}
+
+	// Decided before the runner is entered, so a wake with nothing to do cannot
+	// record a refused admission or a failed fence either. The pool admits one
+	// run per check, so no other run in this process can answer the check after
+	// this point. Another operator process still can, for example an old leader
+	// finishing its run; the cost is one redundant evaluation, never a skipped
+	// one, because "not due" is only read from a completed run's status.
+	due, err := r.runtimeWorkDue(ctx, &check)
+	if err != nil {
+		log.Error(err, "decide whether the AddonCheck still wants a runtime run")
+		return execution.Retry
+	}
+	if !due {
 		return execution.Completed
 	}
 
@@ -686,6 +716,63 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 	}
 
 	return runtimeDisposition(attempt)
+}
+
+// runtimeWorkDue reports whether live, read uncached, still wants a run. An
+// error means that could not be decided: the caller retries without evaluating.
+//
+// Everything that makes a check due stays true until a run completes, so a
+// reconcile during a run queues a second wake that the first run has already
+// answered.
+//
+// Any new reason to enqueue a run must therefore be readable from status here.
+// Otherwise its wake is dropped.
+//
+// The reconciler stores the new observedGeneration when it queues the work, so
+// the generation is judged by the Ready condition instead: only a completed run
+// sets it True, at the generation it ran under, and a failed attempt sets it
+// False, which keeps that attempt's retry due.
+func (r *AddonCheckReconciler) runtimeWorkDue(ctx context.Context, live *fathomv1.AddonCheck) (bool, error) {
+	ready := apiMeta.FindStatusCondition(live.Status.Conditions, addonCheckConditionReady)
+	if ready == nil || ready.Status != metav1.ConditionTrue || ready.Reason != reasonRunCompleted ||
+		ready.ObservedGeneration != live.Generation {
+		return true, nil
+	}
+	if live.Status.LastRunTime == nil || r.Runtime.now().Sub(live.Status.LastRunTime.Time) >= addonCheckInterval(live) {
+		return true, nil
+	}
+	if _, due := runTriggerDue(live.Annotations, live.Status.LastRunTrigger); due {
+		return true, nil
+	}
+	// A run whose verdict was published but whose history write failed is
+	// retried to repair that history.
+	evidence := live.Status.LastSuccessfulEvaluation
+	if evidence == nil {
+		return true, nil
+	}
+	_, repair, err := r.backfillRuntimeTransition(ctx, live, evidence.Verdict)
+	return repair, err
+}
+
+// getCapped bounds one read by limit, or by the runtime per-request cap when
+// limit is zero, and releases it as soon as the read returns. The surrounding
+// context allows a whole run, so without the cap a few stalled reads could hold
+// every worker.
+func getCapped(ctx context.Context, reader client.Reader, limit time.Duration, key client.ObjectKey, obj client.Object) error {
+	if limit <= 0 {
+		limit = definitions.MaxRequestDuration
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return reader.Get(ctx, key, obj)
+}
+
+// liveReader reads past the manager cache when APIReader is set.
+func (r *AddonCheckReconciler) liveReader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // runtimeDisposition maps a run that published no completed evidence onto the
@@ -854,7 +941,7 @@ func (r *AddonCheckReconciler) backfillRuntimeTransition(
 	}
 	var recorded fathomv1.HealthReport
 	key := client.ObjectKey{Namespace: check.Namespace, Name: check.Status.LastReportName}
-	if err := r.Get(ctx, key, &recorded); err != nil {
+	if err := getCapped(ctx, r.Client, r.readTimeout, key, &recorded); err != nil {
 		if apierrors.IsNotFound(err) {
 			// The named report is gone. Retention pruning deletes history on
 			// purpose, so this is a deliberately bounded history rather than a

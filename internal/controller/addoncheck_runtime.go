@@ -236,6 +236,11 @@ type RuntimeFence struct {
 	// run, so two runs of the same generation under different policies are not
 	// interchangeable evidence.
 	CheckPolicy string
+	// RunTrigger is the run-now token that was due when the run started, empty
+	// when none was. It is captured here because the run answers only requests
+	// made before it began; one written later stays due. Like Provenance it is
+	// outside the supersession comparison.
+	RunTrigger string
 	// Epoch is the leadership epoch observed when the run was admitted.
 	Epoch *fathomv1.DefinitionLeaderEpoch
 }
@@ -540,6 +545,11 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		}
 	}
 
+	runTrigger, due := runTriggerDue(fenced.Annotations, fenced.Status.LastRunTrigger)
+	if !due {
+		runTrigger = ""
+	}
+
 	return RuntimeFence{
 		DefinitionUID:         authority.Definition.UID,
 		DefinitionGeneration:  authority.Definition.Generation,
@@ -551,6 +561,7 @@ func (r *AddonCheckRuntimeRunner) preRunFence(
 		CheckUID:              fenced.UID,
 		CheckGeneration:       fenced.Generation,
 		CheckPolicy:           addonCheckPolicyFingerprint(&fenced),
+		RunTrigger:            runTrigger,
 		Epoch:                 epoch,
 	}, &fenced, evaluator, nil
 }
@@ -877,6 +888,12 @@ func (r *AddonCheckRuntimeRunner) publish(
 	published.Status.LastRunTime = &metav1.Time{Time: now}
 	published.Status.LastResult = string(aggregate)
 	published.Status.LatestAttemptAt = &metav1.Time{Time: now}
+	// Recorded in the verdict's own write, so a matching lastRunTrigger means
+	// that run finished. The value comes from the pre-run fence, not from
+	// fenced, which may already carry a newer request this run did not answer.
+	if fence.RunTrigger != "" {
+		published.Status.LastRunTrigger = fence.RunTrigger
+	}
 
 	if verdict, ok := addonCheckCompletedVerdict(aggregate); ok {
 		published.Status.LatestAttemptOutcome = fathomv1.AddonCheckAttemptCompleted
@@ -958,6 +975,10 @@ func (r *AddonCheckRuntimeRunner) publish(
 // observedAt, revision and context are never read, let alone written, from
 // here — "Attempt Error still preserves previous completed evidence", and
 // "Failed attempts cannot renew the observation timestamp."
+//
+// LastRunTrigger is left alone for the same reason. LastResult still holds the
+// previous verdict, so consuming a request here would pass that off as its
+// answer. The request stays due and the pool's retry serves it.
 //
 // The compare-and-swap base is the object the caller handed in. A status write
 // that loses the swap is dropped rather than retried: something newer has

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	fathomv1 "github.com/skaphos/fathom/api/v1"
 )
 
@@ -203,6 +205,66 @@ func perPairBudget(remaining time.Duration, pairsLeft, concurrency int) time.Dur
 	}
 	batches := (pairsLeft + concurrency - 1) / concurrency
 	return remaining / time.Duration(batches)
+}
+
+// dnsRunSchedule is everything that decides whether a reconcile starts a run.
+//
+// All of it except notBefore is read from the stored object, so an operator that
+// restarts or takes over leadership resumes the schedule its predecessor left
+// instead of running every check at once.
+type dnsRunSchedule struct {
+	// lastRun is status.lastRunTime: when the previous run STARTED (FR-107).
+	// Nil until a run's status has been stored.
+	lastRun *metav1.Time
+	// specChanged reports that the stored status.observedGeneration is not the
+	// object's generation: the specification changed since the last run.
+	specChanged bool
+	// triggerDue is runTriggerDue's verdict on the run-now annotation.
+	triggerDue bool
+	// interval is the effective cadence (dnsCheckInterval).
+	interval time.Duration
+	// notBefore is the minimum-gap floor the previous run left (FR-107a). It is
+	// the one input that is not stored: zero means this process has not run the
+	// check, and then the cadence alone decides.
+	notBefore time.Time
+	now       time.Time
+}
+
+// dnsCheckRunDue reports whether a run should start now and, when it should
+// not, how long until one is due. A reconcile that is not due must not launch
+// anything: that is what makes spec.interval the cadence rather than a hint,
+// whatever woke the reconciler (its own status write, a label edit, a restart).
+//
+// A run is due on first sight, after a specification change, on an unconsumed
+// run-now trigger — the same three every executable kind honours
+// (addonCheckDueForRun) — and otherwise one interval after the previous run
+// started, but never inside the minimum gap that run left.
+//
+// The stored start is compared with this operator's clock, and the operator that
+// wrote it may have been a different replica. A start that is ahead of now by no
+// more than one interval simply delays the next run by the skew. One that is
+// further ahead cannot schedule anything, so the run is due and re-anchors the
+// schedule to this clock: without that a badly wrong timestamp would silence the
+// check for as long as the clocks disagree.
+//
+// metav1.Time keeps whole seconds, so the stored start is up to a second
+// earlier than the real one and a run can begin that much early. That is far
+// below the schema's ten-second interval floor, and it does not accumulate.
+func dnsCheckRunDue(s dnsRunSchedule) (due bool, wait time.Duration) {
+	switch {
+	case s.lastRun == nil, s.specChanged, s.triggerDue:
+		return true, 0
+	case s.lastRun.Sub(s.now) > s.interval:
+		return true, 0
+	}
+	dueAt := s.lastRun.Add(s.interval)
+	if s.notBefore.After(dueAt) {
+		dueAt = s.notBefore
+	}
+	if wait = dueAt.Sub(s.now); wait > 0 {
+		return false, wait
+	}
+	return true, 0
 }
 
 // nextDNSRequeue is the delay until the next run, measured from the moment this

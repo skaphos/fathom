@@ -131,9 +131,14 @@ tasks:
       - ./scripts/check-version-lockstep.sh
 
   crd-compat:
-    desc: Fail if config/crd/bases carries an unsanctioned incompatible schema change vs the latest release tag (skaphos/fathom#152; override via .crd-compat-allowlist.yaml)
+    desc: Fail if config/crd/bases carries an unsanctioned incompatible schema change vs the latest published release (skaphos/fathom#152; override via .crd-compat-allowlist.yaml)
     cmds:
       - ./scripts/check-crd-compat.sh
+
+  verify-upgrade-path:
+    desc: Fail if upgrade-path.yaml rewrites the history of the latest published release, or misses a sanctioned CRD change (needs the release tags; skaphos/fathom#465)
+    cmds:
+      - go test ./scripts/ -count=1 -timeout 5m -run '^TestUpgradePath'
 
   verify-alert-rules:
     desc: Render the opt-in prometheus components (and the default overlay with them disabled) so YAML/kustomize breakage in the sample alert rules fails CI (skaphos/fathom#154)

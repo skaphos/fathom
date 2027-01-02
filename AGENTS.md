@@ -41,6 +41,7 @@ the canonical resource list.
 - `test/utils/`: shared helpers used by the e2e suite.
 - `tools/`: pinned tooling launched via `go -C tools tool task ...` (Task, controller-gen, kustomize, setup-envtest, golangci-lint, staticcheck, govulncheck, goimports).
 - `hack/boilerplate.go.txt`: SPDX/license header inserted by `controller-gen` into generated Go files.
+- `.failed-release-tags.yaml`: release tags whose release failed for good, one reviewed entry each (`tag`, `reason`, `issue`). `scripts/latest-published-release.sh` reads it to pick the baseline for the CRD compatibility gate and the upgrade-path tests; see `RELEASE.md`, "A tag whose release was never published".
 - `.specify/`: spec-kit engine — templates, scripts, the project constitution (`.specify/memory/constitution.md`), and integration manifests. Feature specs land in `specs/<NNN>-<short-name>/`.
 - `.claude/commands/` and `.claude/skills/`: Claude commands and skills, tracked as shared project tooling. Everything else under `.claude/` — `settings.local.json`, `worktrees/` — stays agent-local and ignored. Anything you add under these two directories is committed by default; keep personal experiments in your user-level `~/.claude` instead.
 - `.claude/skills/speckit-*/` and `.agents/skills/speckit-*/`: the spec-kit command skills (`/speckit-specify`, `/speckit-plan`, `/speckit-tasks`, …), vendored from [github/spec-kit](https://github.com/github/spec-kit) once per installed integration (`claude` → `.claude/skills`, `codex` → `.agents/skills`; see `.specify/integration.json`). Regenerate with `specify integration upgrade <agent>` rather than hand-editing — the installer verifies them against the checksums in `.specify/integrations/<agent>.manifest.json`, so a hand-patched skill reports as modified and gets overwritten on the next upgrade. Their upstream copyright is recorded by a scoped override in `REUSE.toml`.
@@ -61,7 +62,8 @@ All workflows are wrapped in tasks; never invoke `controller-gen` / `kustomize`
 - `go -C tools tool task staticcheck`: honnef.co/go/tools `staticcheck ./...`.
 - `go -C tools tool task vuln`: `govulncheck ./...`.
 - `go -C tools tool task ci`: full local CI (lint, test, staticcheck, vuln, build).
-- `go -C tools tool task crd-compat`: diff `config/crd/bases` against the latest release tag (crdify) and fail on unsanctioned incompatible schema changes; overrides live in `.crd-compat-allowlist.yaml`.
+- `go -C tools tool task crd-compat`: diff `config/crd/bases` against the latest published release (crdify) and fail on unsanctioned incompatible schema changes; overrides live in `.crd-compat-allowlist.yaml`. The baseline is confirmed with GitHub (`scripts/latest-published-release.sh`), so an offline run needs it named: `CRD_COMPAT_BASELINE_REF=vX.Y.Z go -C tools tool task crd-compat`.
+- `go -C tools tool task verify-upgrade-path`: the `upgrade-path.yaml` history tests against the same baseline; needs the release tags, and offline the same `CRD_COMPAT_BASELINE_REF`. CI runs both in the `crd-compat` job, the only one that fetches tags.
 - `go -C tools tool task build`: `go build -o bin/manager cmd/main.go` plus `fathomctl-build` (`bin/fathomctl`, versioned from `git describe`).
 - `go -C tools tool task fathomctl-dist VERSION=<x.y.z>`: cross-compile the six `fathomctl` release archives and their checksums into `dist/fathomctl/` (CI runs it on every PR; the release workflow signs and attests the result).
 - `go -C tools tool task run`: run the manager from your host against the current kubeconfig context.

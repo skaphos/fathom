@@ -18,6 +18,8 @@ import "github.com/skaphos/fathom/pkg/adapter"
 //     HPA and the triggers resolved) and is not Paused. Ready mismatch is a Fail: an
 //     un-Ready ScaledObject is not autoscaling its workload. A paused ScaledObject is a
 //     Warn — surfaced, not failed, because pausing is a deliberate operator action.
+//     KEDA up to 2.17 leaves Paused at Unknown until an object is first paused, and
+//     2.18 and later start it at False, so both mean "not paused".
 //
 // KEDA is Optional: on a cluster that does not run KEDA every NotFound target
 // scores Skipped and carries the adapter.DetailAbsent marker. The ScaledObject
@@ -26,7 +28,7 @@ import "github.com/skaphos/fathom/pkg/adapter"
 // scaling_health.
 var KedaDefinition = AddonDefinition{
 	AddonType:      "keda",
-	AdapterVersion: "0.1.0",
+	AdapterVersion: "0.1.1",
 	Optional:       true,
 	// Detect the installed KEDA version off the keda-operator Deployment (its
 	// app.kubernetes.io/version label, else the ghcr.io/kedacore/keda image tag).
@@ -98,6 +100,7 @@ var KedaDefinition = AddonDefinition{
 					ExpectedStatus:  "False",
 					AbsentCondition: adapter.OutcomePass,
 					Mismatch:        adapter.OutcomeWarn,
+					StatusOutcomes:  map[string]adapter.Outcome{"Unknown": adapter.OutcomePass},
 				},
 			},
 		},

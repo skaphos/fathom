@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	fathomv1 "github.com/skaphos/fathom/api/v1"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 // execRun runs `fathomctl run <args>` against the factory and returns stdout,
@@ -345,6 +347,60 @@ func TestRun_DefaultWaitTimeoutUsesLargestCheckTimeout(t *testing.T) {
 	got := runWaitTimeout(targets, 0)
 	if got != 2*time.Minute+waitMargin {
 		t.Fatalf("default wait = %s, want 2m30s", got)
+	}
+}
+
+// A runtime-backed check holds its slot for at most MaxRunDuration, whatever its
+// spec.timeout. Checks of one definition run one at a time, and at most
+// MaxConcurrentRuns definitions overlap.
+func TestRun_DefaultWaitTimeoutCoversQueuedRuntimeChecks(t *testing.T) {
+	const slot = definitions.MaxRunDuration
+	checks := func(addonType string, n int, timeout time.Duration) []runTarget {
+		var targets []runTarget
+		for i := range n {
+			name := fmt.Sprintf("%s-%d", addonType, i)
+			check := addonCheck("team-a", name)
+			check.Spec.AddonType = addonType
+			check.Spec.Timeout = &metav1.Duration{Duration: timeout}
+			targets = append(targets, addonTarget("team-a", name, check))
+		}
+		return targets
+	}
+	perDefinition := func(definitionCount, checkCount int) []runTarget {
+		var targets []runTarget
+		for i := range definitionCount {
+			targets = append(targets, checks(fmt.Sprintf("custom-%d", i), checkCount, slot)...)
+		}
+		return targets
+	}
+	for _, tc := range []struct {
+		name      string
+		targets   []runTarget
+		requested time.Duration
+		want      time.Duration
+	}{
+		{name: "one check, timeout below the cap", targets: checks("custom", 1, 5*time.Second), want: slot + waitMargin},
+		{name: "one check, timeout at the cap", targets: checks("custom", 1, slot), want: slot + waitMargin},
+		{name: "one check, timeout above the cap", targets: checks("custom", 1, 10*time.Minute), want: slot + waitMargin},
+		{name: "four of one definition", targets: checks("custom", 4, slot), want: 4*slot + waitMargin},
+		{name: "four of one definition, short timeouts", targets: checks("custom", 4, 5*time.Second), want: 4*slot + waitMargin},
+		{name: "two definitions in parallel", want: 3*slot + waitMargin,
+			targets: slices.Concat(checks("custom-a", 3, slot), checks("custom-b", 2, slot))},
+		{name: "as many definitions as slots", targets: perDefinition(definitions.MaxConcurrentRuns, 2), want: 2*slot + waitMargin},
+		// The fifth definition shares the slots: its own run plus a quarter of the other four.
+		{name: "five definitions", targets: perDefinition(5, 1), want: slot + 4*slot/definitions.MaxConcurrentRuns + waitMargin},
+		{name: "built-in checks keep their timeout", targets: checks("coredns", 4, 10*time.Second), want: 10*time.Second + waitMargin},
+		{name: "mixed, queue is longest", want: 3*slot + waitMargin,
+			targets: slices.Concat(checks("coredns", 4, time.Minute), checks("custom", 3, slot))},
+		{name: "mixed, built-in is longest", want: 5*time.Minute + waitMargin,
+			targets: slices.Concat(checks("coredns", 1, 5*time.Minute), checks("custom", 3, 10*time.Minute))},
+		{name: "explicit timeout", targets: checks("custom", 4, slot), requested: 45 * time.Second, want: 45 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runWaitTimeout(tc.targets, tc.requested); got != tc.want {
+				t.Fatalf("wait timeout = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

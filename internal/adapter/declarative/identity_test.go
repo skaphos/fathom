@@ -47,6 +47,8 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 	namedOptional.Absence = Optional
 	namedBadVersion := named
 	namedBadVersion.APIVersion = "a/b/c"
+	unknownPasses := widgetCheck()
+	unknownPasses.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomePass}
 	listBadVersion := widgetCheck()
 	listBadVersion.APIVersion = "a/b/c"
 
@@ -82,6 +84,7 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 	}
 	unavailable := func(c client.Client) client.Client { return unavailableClient{c} }
 	notServed := func(c client.Client) client.Client { return noMatchListClient{c} }
+	removed := func(c client.Client) client.Client { return removedAPIClient{c} }
 
 	for _, evaluator := range []struct {
 		name, detail, value string
@@ -100,7 +103,9 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 			{name: "pass", check: widgetCheck(), objs: []clientObject{widget("default", "w", "Ready", "True")}, want: adapter.OutcomePass},
 			{name: "mismatch", check: widgetCheck(), objs: []clientObject{widget("default", "w", "Ready", "False")}, want: adapter.OutcomeFail},
 			{name: "no objects", check: widgetCheck(), want: adapter.OutcomeSkipped},
+			{name: "status outcome", check: unknownPasses, objs: []clientObject{widget("default", "w", "Ready", "Unknown")}, want: adapter.OutcomePass},
 			{name: "API not served", check: widgetCheck(), wrap: notServed, want: adapter.OutcomeFail},
+			{name: "API removed", check: widgetCheck(), wrap: removed, want: adapter.OutcomeFail},
 			{name: "list error", check: widgetCheck(), wrap: unavailable, want: adapter.OutcomeError},
 			{name: "invalid selector", check: widgetCheck(), policy: badSelector, want: adapter.OutcomeError},
 			{name: "invalid apiVersion", check: listBadVersion, want: adapter.OutcomeError},
@@ -111,6 +116,7 @@ func TestEvaluators_EveryOutcomeIsIdentified(t *testing.T) {
 			{name: "unset", check: gaugeCheck(), objs: []clientObject{gauge("default", "g", "")}, want: adapter.OutcomeWarn},
 			{name: "no objects", check: gaugeCheck(), want: adapter.OutcomeSkipped},
 			{name: "API not served", check: gaugeCheck(), wrap: notServed, want: adapter.OutcomeFail},
+			{name: "API removed", check: gaugeCheck(), wrap: removed, want: adapter.OutcomeFail},
 			{name: "list error", check: gaugeCheck(), wrap: unavailable, want: adapter.OutcomeError},
 			{name: "invalid selector", check: gaugeCheck(), policy: badSelector, want: adapter.OutcomeError},
 			{name: "invalid apiVersion", check: fieldBadVersion, want: adapter.OutcomeError},
