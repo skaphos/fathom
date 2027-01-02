@@ -35,11 +35,12 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 		By("clearing any prior kube-state-metrics AddonCheck state")
 		cmd := exec.Command("kubectl", "delete", "-f", ksmSamplePath,
 			"--ignore-not-found=true", "--wait=true")
-		_, _ = utils.Run(cmd)
+		_, err := utils.Run(cmd)
+		Expect(err).NotTo(HaveOccurred(), "a surviving check would keep its old status")
 
 		By("applying the kube-state-metrics AddonCheck sample")
 		cmd = exec.Command("kubectl", "apply", "-f", ksmSamplePath)
-		_, err := utils.Run(cmd)
+		_, err = utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to apply kube-state-metrics AddonCheck sample")
 	})
 
@@ -140,5 +141,19 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 				ksmSampleNS, ksmSampleName)
 		}
 		Eventually(verify, 3*time.Minute, 5*time.Second).Should(Succeed())
+	})
+
+	It("should report no Error result under its own role", func() {
+		eventuallyNoErrorResults(ksmSampleName, ksmSampleNS)
+	})
+
+	It("may delete the probe Pods it launches", func() {
+		expectMayDeleteProbePods("kube-state-metrics", ksmSampleNS)
+	})
+
+	It("may read the StatefulSet of a sharded install", func() {
+		// The adapter reads it only when there is no Deployment, which this
+		// fixture never lacks, so no result would show a missing grant.
+		Expect(rbacCanI(addonServiceAccount("kube-state-metrics"), "get", "statefulsets.apps", "-n", "kube-system")).To(Equal("yes"))
 	})
 })

@@ -96,7 +96,8 @@ Tag creation triggers `.github/workflows/release.yml`, which:
    multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
 5. Builds and pushes the node-agent image (`fathom-node-agent:vX.Y.Z`) to GHCR
    as a multi-arch manifest (`linux/amd64`, `linux/arm64`) via `docker buildx`.
-6. Generates `dist/install.yaml` from `config/default`.
+6. Generates `dist/install.yaml` from `config/default`, and `dist/crds.yaml`,
+   the CRDs alone, from `config/crd`.
 7. Builds and pushes the OLM bundle image.
 8. Builds and pushes the OLM catalog image (via `opm`).
 9. Packages and pushes the Helm chart to `oci://ghcr.io/skaphos/charts`.
@@ -124,11 +125,11 @@ Tag creation triggers `.github/workflows/release.yml`, which:
    operator image, probe image, node-agent image, OLM bundle, OLM catalog, and
    Helm chart. Signs the `fathomctl` checksums file with `cosign sign-blob`
    (bundle `fathomctl_X.Y.Z_checksums.txt.sigstore.json`) and records build
-   provenance for every `fathomctl` archive, `install.yaml`, and the SBOM
-   files.
-13. Creates a GitHub Release with `dist/install.yaml`, the SBOMs, and the
-   `fathomctl` archives, checksums, and signature bundle attached, plus
-   auto-generated release notes.
+   provenance for every `fathomctl` archive, `install.yaml`, `crds.yaml`, and
+   the SBOM files.
+13. Creates a GitHub Release with `dist/install.yaml`, `dist/crds.yaml`, the
+   SBOMs, and the `fathomctl` archives, checksums, and signature bundle
+   attached, plus auto-generated release notes.
 14. In a follow-up `verify-public` job, runs `scripts/check-ghcr-public.sh`
    against `fathom-operator`, `fathom-probe`, `fathom-node-agent`,
    `charts/fathom-operator`, `fathom-operator-bundle`, and
@@ -222,6 +223,10 @@ release commits. The first release after 0.7.0 still has to show that:
 - the e2e run of a release commit gets its own concurrency group;
 - the `release` job's own check of CI and e2e, its third step, passes with the
   job token;
+- `crds.yaml` is attached to the GitHub Release, and `gh attestation verify`
+  passes for it as shown in
+  [Verify and apply crds.yaml](#verify-and-apply-crdsyaml). The file is new in
+  that release;
 - if `checks` fails, **Re-run failed jobs** on the Release run also runs the
   `release` job that was skipped. The recovery steps under
   "If CI or e2e did not pass" depend on it, and it can only be seen when a
@@ -247,7 +252,7 @@ Remove this paragraph after that release.
   and `linux/arm64` (`docker buildx imagetools inspect …`).
 - Confirm `ghcr.io/skaphos/fathom-node-agent:vX.Y.Z` advertises both
   `linux/amd64` and `linux/arm64` (`docker buildx imagetools inspect …`).
-- Confirm the GitHub Release exists with `install.yaml` and six
+- Confirm the GitHub Release exists with `install.yaml`, `crds.yaml` and six
   `*_linux_<arch>.spdx.json` SBOMs attached, and that the SBOM attestations
   verify for both platforms of each runtime image (see
   [Verify the SBOM](#verify-the-sbom)).
@@ -317,8 +322,8 @@ signing identity is the release workflow's GitHub OIDC token, bound to this
 repository and the `Release` workflow (`.github/workflows/release.yml`).
 
 The commands below check that exact identity, including the release tag.
-`install.yaml` and the SBOM files on the GitHub Release carry build provenance
-after 0.7.0.
+`install.yaml`, `crds.yaml` and the SBOM files on the GitHub Release carry
+build provenance after 0.7.0.
 
 Pick the artifact to check. Prefer the immutable digest in production; the tag
 is shown here for brevity:
@@ -412,6 +417,38 @@ gh attestation verify install.yaml \
 
 This covers the manifest, not the images it names. It references the operator
 image by tag, so verify that image separately as shown above.
+
+### Verify and apply crds.yaml
+
+Releases after 0.7.0 also attach `crds.yaml`: every Fathom CRD and nothing
+else, the same ones `install.yaml` contains. Use it where CRDs are applied
+separately from the operator:
+
+- before a `helm upgrade`, because Helm installs a chart's CRDs once and never
+  upgrades them;
+- in a GitOps repository that manages CRDs on their own.
+
+`fathomctl install` and `fathomctl upgrade` apply the CRDs themselves and do
+not need this file.
+
+Like `install.yaml`, the file carries build provenance and no cosign signature
+of its own. Verify it before applying it, with `VERSION` set as at the top of
+this section:
+
+```bash
+gh release download "v${VERSION}" --repo skaphos/fathom --pattern crds.yaml
+
+gh attestation verify crds.yaml \
+  --repo skaphos/fathom \
+  --signer-workflow skaphos/fathom/.github/workflows/release.yml \
+  --source-ref "refs/tags/v${VERSION}" &&
+  kubectl apply -f crds.yaml
+```
+
+Apply it before the operator of the same release starts. Read the release's
+migration notes first: `kubectl apply` fails on a CRD change the API server
+does not accept in place, such as the one in
+[v1 API migration](#v1-api-migration).
 
 ### Verify the SBOM
 

@@ -123,7 +123,10 @@ A few things worth knowing up front:
 - **CRDs install once with Helm.** (`fathomctl` applies them on every install
   and upgrade.) Helm installs CRDs from the chart's `crds/` directory
   on first install only; it never upgrades or removes them. Before a breaking
-  `helm upgrade`, apply the new CRDs with `kubectl` yourself. The exception is
+  `helm upgrade`, apply the new CRDs with `kubectl` yourself. Releases after
+  0.7.0 attach them to the GitHub Release as `crds.yaml`; see
+  [Verify and apply crds.yaml](../../RELEASE.md#verify-and-apply-crdsyaml).
+  The exception is
   a CRD whose **scope** changed (e.g. `clusterhealths` became cluster-scoped in
   chart 0.2.13): the API server rejects an in-place scope change, so delete the
   old CRD first (`kubectl delete crd clusterhealths.fathom.skaphos.io` — this

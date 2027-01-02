@@ -92,7 +92,7 @@ Fathom uses **cobra + viper** for runtime configuration. Precedence
 - Keep cognitive load low: prefer small functions, clear names, early returns, simple control flow over clever abstractions.
 - Comment intent (invariants, edge cases, non-obvious tradeoffs), not mechanics.
 - Reconciler logic should be idempotent and bounded; honor `spec.timeout` on health checks and never run unbounded work in a `Reconcile` loop.
-- Do not introduce cluster-wide RBAC beyond what the operator strictly needs; new permissions must show up under `config/rbac/` via `+kubebuilder:rbac` markers.
+- Do not introduce cluster-wide RBAC beyond what the operator strictly needs; new permissions must show up under `config/rbac/` via `+kubebuilder:rbac` markers. Each controller declares everything it uses in its own source files, even when another controller already declares it; `internal/app/permissions_envtest_test.go` runs each one on only its own markers.
 - Keep the `ClusterHealth` external contract stable. It is derived only from `HealthCheck.status` — never from `HealthReport` history.
 
 ## Testing Guidelines

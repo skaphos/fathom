@@ -195,7 +195,10 @@ func rotate(keys []string, from string) []string {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=get;list;watch;patch;delete
+// Deleted checks are watched, and a check's absence is confirmed by a direct get.
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addonchecks;dnschecks;nodecertificatechecks;nodehealthchecks,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 func (r *HealthReportRetentionReconciler) now() time.Time {
 	if r.Clock != nil {

@@ -181,6 +181,7 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 // finalizer.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // All managed-resource writes below go through CreateOrUpdate (Update, never
 // Patch), and only the DaemonSet is ever deleted directly (revokeNodeCertAgent,
 // when the spec turns invalid; deleting the check removes it by ownership);
@@ -199,11 +200,11 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 // deletion rides garbage collection — no delete verb.
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
 // Coverage is computed against the nodes the agent pods actually landed on
-// (expectedAgentNodes). Reading the agent's own pods is a namespaced list the
-// operator already holds for the probe; resolving the DaemonSet's node selector
-// instead would require a cluster-wide read on nodes, which this operator
-// deliberately does not take (compare #255).
-// +kubebuilder:rbac:groups="",resources=pods,verbs=get;list
+// (expectedAgentNodes). That takes one list of the agent's own pods, in the
+// check's namespace. Resolving the DaemonSet's node selector instead would
+// require a cluster-wide read on nodes, which this controller deliberately does
+// not take (compare #255).
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // The controller ensures a cluster-scoped ValidatingAdmissionPolicy + binding
 // that authenticate per-node report ConfigMaps (#155). Creating a VAP confers no
 // privilege of its own, so this grant does not trip the RBAC escalation check.

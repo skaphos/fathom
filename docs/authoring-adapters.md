@@ -567,8 +567,8 @@ per-addon ServiceAccount, and the reconciler **impersonates that ServiceAccount*
 with no rules gets no read access and fails the guard.
 
 ```go
-{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get", "list", "watch"},
-    Justification: "Read the add-on's controller Deployment to score workload health. list/watch scope the read to this group; read-only."},
+{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get"},
+    Justification: "Get the add-on's controller Deployment by name to score workload health. get only — one named Get; read-only."},
 ```
 
 Rules for every grant:
@@ -576,7 +576,14 @@ Rules for every grant:
 - **A `Justification` is required** on every rule — say *why* the grant is
   needed and *why less won't do*. The read-only guard fails any empty
   justification.
-- **Default to read-only** (`get`/`list`/`watch`). Any write verb must prefix
+- **Declare only the verbs your adapter calls.** The client is uncached, so a
+  read by name needs only `get`, an enumeration needs only `list`, and nothing
+  needs `watch`. `TestAdapterVerbsMatchCalls` runs every built-in adapter against
+  a recording client and fails on a verb no call uses, or a call no rule grants.
+  If your adapter makes a read only when a threshold turns it on, set that
+  threshold in the test's `observedGrants`; otherwise a missing grant goes
+  unnoticed.
+- **Default to read-only** (`get`/`list`). Any write verb must prefix
   its `Justification` with **`WRITE EXCEPTION`** and explain why the write is
   unavoidable (e.g. cert-manager's admission dry-run `create`, CoreDNS's probe
   pod `create`/`delete`). The guard rejects an unmarked write.
