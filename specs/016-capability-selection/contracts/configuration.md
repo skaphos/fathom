@@ -4,16 +4,49 @@ SPDX-License-Identifier: MIT
 -->
 # Contract: selecting capabilities
 
+## Names
+
+One rule turns a capability's ID into every name:
+
+- **Helm value** under `capabilities`: the ID itself.
+- **Flag**: `--capability-` and the ID.
+- **Config file key** under `capabilities`: the ID with `-` as `_`, because environment
+  variables are derived from these keys, and a shell cannot set one that contains `-`.
+- **Environment variable**: `FATHOM_CAPABILITIES_` and that key in capitals.
+
+The Helm keys are flat and hyphenated, unlike the chart's other values, so that the name in
+a role's label, in a check's message and in the values file is the same.
+
+| ID and Helm value | Flag | Config file key | Environment variable |
+|---|---|---|---|
+| `unlisted` | `--capability-unlisted` | `unlisted` | `FATHOM_CAPABILITIES_UNLISTED` |
+| `dns-check` | `--capability-dns-check` | `dns_check` | `FATHOM_CAPABILITIES_DNS_CHECK` |
+| `active-probes` | `--capability-active-probes` | `active_probes` | `FATHOM_CAPABILITIES_ACTIVE_PROBES` |
+| `node-certificate-check` | `--capability-node-certificate-check` | `node_certificate_check` | `FATHOM_CAPABILITIES_NODE_CERTIFICATE_CHECK` |
+| `node-health-check` | `--capability-node-health-check` | `node_health_check` | `FATHOM_CAPABILITIES_NODE_HEALTH_CHECK` |
+| `addon-argocd` | `--capability-addon-argocd` | `addon_argocd` | `FATHOM_CAPABILITIES_ADDON_ARGOCD` |
+| `addon-azure-workload-identity` | `--capability-addon-azure-workload-identity` | `addon_azure_workload_identity` | `FATHOM_CAPABILITIES_ADDON_AZURE_WORKLOAD_IDENTITY` |
+| `addon-cert-manager` | `--capability-addon-cert-manager` | `addon_cert_manager` | `FATHOM_CAPABILITIES_ADDON_CERT_MANAGER` |
+| `addon-cilium` | `--capability-addon-cilium` | `addon_cilium` | `FATHOM_CAPABILITIES_ADDON_CILIUM` |
+| `addon-coredns` | `--capability-addon-coredns` | `addon_coredns` | `FATHOM_CAPABILITIES_ADDON_COREDNS` |
+| `addon-descheduler` | `--capability-addon-descheduler` | `addon_descheduler` | `FATHOM_CAPABILITIES_ADDON_DESCHEDULER` |
+| `addon-envoy-gateway` | `--capability-addon-envoy-gateway` | `addon_envoy_gateway` | `FATHOM_CAPABILITIES_ADDON_ENVOY_GATEWAY` |
+| `addon-external-dns` | `--capability-addon-external-dns` | `addon_external_dns` | `FATHOM_CAPABILITIES_ADDON_EXTERNAL_DNS` |
+| `addon-external-secrets` | `--capability-addon-external-secrets` | `addon_external_secrets` | `FATHOM_CAPABILITIES_ADDON_EXTERNAL_SECRETS` |
+| `addon-istio` | `--capability-addon-istio` | `addon_istio` | `FATHOM_CAPABILITIES_ADDON_ISTIO` |
+| `addon-keda` | `--capability-addon-keda` | `addon_keda` | `FATHOM_CAPABILITIES_ADDON_KEDA` |
+| `addon-kube-state-metrics` | `--capability-addon-kube-state-metrics` | `addon_kube_state_metrics` | `FATHOM_CAPABILITIES_ADDON_KUBE_STATE_METRICS` |
+| `addon-kured` | `--capability-addon-kured` | `addon_kured` | `FATHOM_CAPABILITIES_ADDON_KURED` |
+| `addon-metrics-server` | `--capability-addon-metrics-server` | `addon_metrics_server` | `FATHOM_CAPABILITIES_ADDON_METRICS_SERVER` |
+| `addon-node-local-dns` | `--capability-addon-node-local-dns` | `addon_node_local_dns` | `FATHOM_CAPABILITIES_ADDON_NODE_LOCAL_DNS` |
+| `addon-vpa` | `--capability-addon-vpa` | `addon_vpa` | `FATHOM_CAPABILITIES_ADDON_VPA` |
+
+`unlisted` is not a capability; it follows the same rule. Kustomize components use the ID as
+directory name ([below](#kustomize)).
+
 ## Manager
 
-| Config key | Flag | Environment variable |
-|---|---|---|
-| `capabilities.unlisted` | `--capability-unlisted` | `FATHOM_CAPABILITIES_UNLISTED` |
-| `capabilities.<id>` | `--capability-<id>` | `FATHOM_CAPABILITIES_<ID>` |
-
-In keys and variables `-` becomes `_`: `FATHOM_CAPABILITIES_NODE_HEALTH_CHECK`,
-`FATHOM_CAPABILITIES_ADDON_ENVOY_GATEWAY`. A capability is `enabled`, `disabled`, or
-empty for "not listed".
+A capability is `enabled`, `disabled`, or empty for "not listed".
 
 `unlisted` decides what happens to capabilities that are not listed:
 
@@ -29,11 +62,11 @@ error.
 | Selection | Result |
 |---|---|
 | nothing set | all 20 on |
-| `node_health_check=disabled` | everything else |
-| `unlisted=disabled`, `addon_envoy_gateway=enabled` | Envoy Gateway only, also after upgrades |
-| `unlisted=disabled`, `active_probes=enabled` | error: no selected adapter can use it |
-| coredns, node-local-dns, kube-state-metrics and cert-manager `disabled` | everything else; `active-probes` is on by default but unused, which is no error |
-| `unlisted=disabled` | starts, and logs that nothing will be checked |
+| `node-health-check: disabled` | everything else |
+| `unlisted: disabled`, `addon-envoy-gateway: enabled` | Envoy Gateway only, also after upgrades |
+| `unlisted: disabled`, `active-probes: enabled` | error: no selected adapter can use it |
+| `addon-coredns`, `addon-node-local-dns`, `addon-kube-state-metrics` and `addon-cert-manager` all `disabled` | everything else; `active-probes` is on by default but unused, which is no error |
+| `unlisted: disabled` | starts, and logs that nothing will be checked |
 
 ## Helm
 
@@ -41,13 +74,21 @@ The shipped read-only example, rendered in a test:
 
 ```yaml
 capabilities:
-  unlisted: default
-  dnsCheck: disabled
-  activeProbes: disabled
-  nodeCertificateCheck: disabled
-  nodeHealthCheck: disabled
-  addons: {}                    # for example {istio: disabled}
+  dns-check: disabled
+  active-probes: disabled
+  node-certificate-check: disabled
+  node-health-check: disabled
 ```
+
+Envoy Gateway only:
+
+```yaml
+capabilities:
+  unlisted: disabled
+  addon-envoy-gateway: enabled
+```
+
+The shipped `values.yaml` has `unlisted: default` and every ID with an empty value.
 
 - One template helper computes the effective state; the flags and every role come from
   it. Each capability's own default is generated into the chart's data file, so the chart
@@ -58,7 +99,7 @@ capabilities:
   config file, wherever it is mounted, can change the selection behind the roles. The manager
   can still tell "listed as enabled" from "on by default": only
   the first makes `active-probes` without a usable adapter an error.
-- The schema rejects unknown keys and adapter names. Rendering fails, naming `capabilities`
+- The schema lists `unlisted` and the 20 IDs and rejects every other key. Rendering fails, naming `capabilities`
   as the place to set it, when a capability is set in:
   - `extraArgs`: any `--capability-` flag. `extraArgs` comes after the chart's own flags, and
     the last of two equal flags wins, so this one would take effect;
@@ -73,9 +114,9 @@ capabilities:
 ## Kustomize
 
 `config/default` renders the core and every capability that is on by default, which today
-is all 20. `config/selective` is the core with `FATHOM_CAPABILITIES_UNLISTED=disabled`. Each Component under
-`config/components/capabilities/` adds one capability's roles **and** its environment
-variable:
+is all 20. `config/selective` is the core with `FATHOM_CAPABILITIES_UNLISTED=disabled`. Each
+Component `config/components/capabilities/<id>` adds one capability's roles **and** its
+environment variable:
 
 ```yaml
 namespace: fathom-system
@@ -106,7 +147,9 @@ of one adapter fails too.
 
 ## OLM
 
-Set the variables under `spec.config.env` of the Subscription. The manager stops using
+Set the variables under `spec.config.env` of the Subscription; OLM puts them on the manager's
+Deployment. The bundle's Deployment therefore passes no `--capability-` flag, which would
+outrank them. The manager stops using
 the capability; the bundle's permissions stay. The bundle is built from `config/default`,
 so a capability that ships off **cannot be turned on** with OLM: the manager would start it
 without its permissions. Install with Helm or kustomize for either.

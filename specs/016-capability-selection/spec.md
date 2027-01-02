@@ -48,9 +48,10 @@ runs no pods, though it can create cert-manager `Certificate` and `Issuer` objec
 every case a token holder can still read through the enabled adapters' accounts and
 falsify Fathom's own results.
 
-The rest is the **core** and is always on: `HealthCheck`, `ClusterHealth`,
+The rest is the **core** and is not a capability: `HealthCheck`, `ClusterHealth`,
 `AddonCheck` reconciliation, report history and retention, events, leader election
-and metrics. It writes only Fathom's status and reports, events and its Lease, and
+and metrics. It cannot be turned off here; leader election and metrics keep the settings
+they have. The core writes only Fathom's status and reports, events and its Lease, and
 creates the access reviews that protect the metrics endpoint.
 
 **Later capabilities.** Spec 015 plans on-demand check runs as a capability that is
@@ -99,8 +100,10 @@ and compare it with the permission table.
    exactly the permissions only it needs are gone, and shared ones remain.
 2. **Given** both node checks off, **When** they are rendered, **Then** nothing can
    write DaemonSets, Roles, RoleBindings, NetworkPolicies or admission policies.
-3. **Given** a capability off, **When** the manager starts, **Then** its controller,
-   watches and background work do not.
+3. **Given** a capability off, **When** the manager starts, **Then** its controller, its
+   background work and the watches on objects only it manages do not. The check kinds
+   themselves are still watched: `HealthCheck`, retention and the report of a disabled
+   check need that.
 
 ### User Story 3 - Understand why a check is not running (Priority: P1)
 
@@ -121,8 +124,8 @@ check, its `HealthCheck` and the `ClusterHealth`.
 2. **Given** `active-probes` off, **When** a CoreDNS check runs, **Then** its
    read-only part is evaluated. DNS resolution is `Skipped` with the reason, or
    `Unknown` if the check asked for it explicitly.
-3. **Given** the capability is off, **When** someone runs `fathomctl run --wait`,
-   **Then** it stops at once with the reason.
+3. **Given** a check that reports `CapabilityDisabled`, **When** someone runs `fathomctl run
+   --wait` on it, **Then** the command stops at once with the reason.
 
 ### User Story 4 - Withdraw from a running cluster (Priority: P2)
 
@@ -158,12 +161,13 @@ existing e2e suite.
 **Acceptance Scenarios**:
 
 1. **Given** no selection, **When** Fathom is upgraded, **Then** every capability that
-   exists today is on and each account's effective permissions are unchanged.
+   exists today is on and each account's effective permissions are unchanged, apart from
+   the exceptions in FR-013.
 2. **Given** roles managed by the administrator (`rbac.create=false`) and no
    selection, **When** Fathom is upgraded, **Then** it starts and works with the roles
    it had.
-3. **Given** a selection that says "off unless named", **When** a later release adds a
-   capability, **Then** it stays off.
+3. **Given** a selection that turns off everything unlisted, **When** a later release adds a
+   capability, **Then** it stays off until it is listed.
 
 ### Edge Cases
 
@@ -178,9 +182,11 @@ existing e2e suite.
   config file has no effect. In `config.data`, `extraEnv` or `extraArgs`, the
   chart rejects it, because the roles would not follow.
 - **A turned-off adapter's name** stays reserved; a runtime definition cannot take it.
-- **A capability turned back on**: its checks run at the first reconcile.
+- **A capability turned back on**: its checks run at the first reconcile, also those that
+  had only run in part.
 - **A probe pod left behind**: it has no API token and a hard deadline, so it stops,
-  but nothing deletes the finished pod once both probe capabilities are off.
+  but nothing deletes the finished pod once the cleanup no longer runs: with `dns-check`
+  off, and `active-probes` or the three adapters that start pods off too.
 - **During a rollout**, the old manager can lose a permission seconds before it is
   replaced, and may briefly report an error.
 
@@ -204,7 +210,7 @@ existing e2e suite.
   all roles and reader accounts. Shared permissions MUST stay while any enabled
   capability needs them.
 - **FR-006**: Turning an adapter off MUST remove its ServiceAccount, its roles and the
-  permission to impersonate it.
+  permission to impersonate it. Its name MUST stay reserved.
 - **FR-007**: With `active-probes` off, built-in reader accounts MUST hold no write
   verb, and no read that only the active probes use.
 - **FR-008**: The code that uses a permission MUST stay the single place that declares
@@ -216,7 +222,8 @@ existing e2e suite.
 - **FR-009**: The manager MUST NOT start anything belonging to a capability that is
   off, and MUST take the selection from configuration only.
 - **FR-010**: A check that needs a capability that is off MUST report it as in User
-  Story 3, never as a permission error. History MUST stay readable.
+  Story 3, never as a permission error. History MUST stay readable. When the capability
+  returns, the check MUST be evaluated at the first reconcile.
 - **FR-011**: `HealthCheck`, `ClusterHealth` and retention MUST keep working for
   disabled kinds. All CRDs stay installed.
 - **FR-012**: Metrics MUST show which capabilities are on, and how many existing checks
@@ -232,12 +239,17 @@ existing e2e suite.
   `rbac.create=false` it still drives the manager.
 - **FR-015**: A kustomize part MUST switch a capability on and grant its permissions
   together, under any name prefix and namespace.
-- **FR-016**: OLM users MUST be able to turn capabilities off. The documentation MUST
+- **FR-016**: The OLM bundle MUST leave the selection to environment variables, which is
+  how OLM users turn capabilities off. The documentation MUST
   say that the bundle's permissions stay, and that a capability that ships off cannot be
   turned on there, because the bundle lacks its permissions.
 - **FR-017**: The documentation MUST give the withdrawal order, what happens to people
   who skip it, and the exact objects to delete when moving from 0.7.x.
-- **FR-018**: One read-only example selection MUST be shipped and tested.
+- **FR-018**: One read-only example selection MUST be shipped and tested, for Helm and for
+  kustomize.
+- **FR-019**: What works around the roles today MUST keep working after the split: the
+  permission check of `fathomctl upgrade` MUST cover what the upgrade now needs, and the
+  documented restricted install MUST be rewritten for the new roles.
 
 ## Success Criteria *(mandatory)*
 
@@ -249,7 +261,8 @@ existing e2e suite.
 - **SC-004**: The check alone tells its reader which capability is off.
 - **SC-005**: After the withdrawal guide, nothing from a withdrawn capability is left, and
   nothing of another install was touched.
-- **SC-006**: An upgrade without a selection changes no effective permission.
+- **SC-006**: An upgrade without a selection changes no effective permission, apart from
+  the exceptions in FR-013.
 
 ## Assumptions
 
