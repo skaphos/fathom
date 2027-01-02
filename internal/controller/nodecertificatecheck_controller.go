@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -474,10 +475,16 @@ var errReportAuthenticityUnavailable = errors.New("node-report authenticity enfo
 // writer in the namespace, so callers must stop before provisioning or rollup.
 func ensureReportAuthenticityPolicy(ctx context.Context, c client.Client, log logr.Logger) (bool, error) {
 	policy := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: reportAuthenticityPolicyName}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, c, policy, func() error {
-		policy.Labels = mergeLabels(policy.Labels, map[string]string{nodecert.LabelManagedBy: nodecert.ManagedByValue})
-		policy.Spec = reportAuthenticityPolicySpec()
-		return nil
+	// Two node-scoped reconcilers converge this shared singleton; a transient
+	// conflict on the update must not be treated as an enforcement failure that
+	// revokes agents. Retry bounded and re-read the latest object each attempt.
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		_, err := controllerutil.CreateOrUpdate(ctx, c, policy, func() error {
+			policy.Labels = mergeLabels(policy.Labels, map[string]string{nodecert.LabelManagedBy: nodecert.ManagedByValue})
+			policy.Spec = reportAuthenticityPolicySpec()
+			return nil
+		})
+		return err
 	}); err != nil {
 		if admissionPolicyUnsupported(err) {
 			// Security-significant degradation: without the policy, a compromised
@@ -490,13 +497,16 @@ func ensureReportAuthenticityPolicy(ctx context.Context, c client.Client, log lo
 	}
 
 	binding := &admissionregistrationv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: reportAuthenticityPolicyName}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, c, binding, func() error {
-		binding.Labels = mergeLabels(binding.Labels, map[string]string{nodecert.LabelManagedBy: nodecert.ManagedByValue})
-		binding.Spec = admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
-			PolicyName:        reportAuthenticityPolicyName,
-			ValidationActions: []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny},
-		}
-		return nil
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		_, err := controllerutil.CreateOrUpdate(ctx, c, binding, func() error {
+			binding.Labels = mergeLabels(binding.Labels, map[string]string{nodecert.LabelManagedBy: nodecert.ManagedByValue})
+			binding.Spec = admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
+				PolicyName:        reportAuthenticityPolicyName,
+				ValidationActions: []admissionregistrationv1.ValidationAction{admissionregistrationv1.Deny},
+			}
+			return nil
+		})
+		return err
 	}); err != nil {
 		if admissionPolicyUnsupported(err) {
 			log.Info("ValidatingAdmissionPolicyBinding is not served by this cluster: refusing to provision node-report agents", "error", err.Error())
