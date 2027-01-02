@@ -38,8 +38,9 @@ Task-oriented guides for installing and using Fathom live in
 | [reference/fathomctl.md](reference/fathomctl.md) | The `fathomctl` CLI: global flags, kind aliases, exit codes, `run` propagation and bulk confirmation, the lifecycle verbs (`install`, `upgrade`, `uninstall`, `status`) with their refusals and permissions, and the RBAC roles for CLI users. |
 | [reference/api.md](reference/api.md) | Generated CRD API reference for the stable `fathom.skaphos.io/v1` check kinds and the `v1alpha1` runtime definition kinds. |
 | [reference/status-conditions.md](reference/status-conditions.md) | Operational status and condition reference: result fields, reasons, freshness, and troubleshooting actions. |
+| [reference/capabilities.md](reference/capabilities.md) | Generated list of what each capability is, and every permission it needs. |
 | [reference/rbac.md](reference/rbac.md) | Generated per-adapter RBAC matrix and least-privilege impersonation model. |
-| [reference/operator-rbac.md](reference/operator-rbac.md) | Per-rule justification of the operator's own ClusterRole, the namespace-scoping analysis, the trust boundary, and the auxiliary/runtime-created roles. |
+| [reference/operator-rbac.md](reference/operator-rbac.md) | Per-rule justification of the operator's own roles, an overlay for restricted installs, the namespace-scoping analysis, the trust boundary, and the auxiliary/runtime-created roles. |
 | [reference/network-policies.md](reference/network-policies.md) | NetworkPolicy posture for the operator, the node-agent DaemonSet (runtime-managed policy), and probe pods; the `metrics: enabled` label contract. |
 | [reference/api-versioning.md](reference/api-versioning.md) | CRD API versioning policy — the maturity ladder (alpha/beta/GA), compatible vs. breaking schema changes, storage/served versions, and deprecation windows. Mirror of the org standard. |
 

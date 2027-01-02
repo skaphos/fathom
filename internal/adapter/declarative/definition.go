@@ -29,7 +29,7 @@ SPDX-License-Identifier: MIT
 // RBAC: declarative adapters' cluster reads are NOT granted to the operator
 // ServiceAccount. Each definition's own RBAC field (surfaced via
 // Engine.RBACRules) is the per-addon least-privilege source the RBAC generator
-// emits a scoped read-only ClusterRole from, into config/rbac/addons/; the
+// emits a scoped read-only ClusterRole from, into config/rbac/capabilities/; the
 // operator only impersonates that ServiceAccount at run time (SKA-58). There are
 // deliberately no +kubebuilder:rbac markers here — the engine's reads are scoped
 // per addon, not aggregated onto the operator role.

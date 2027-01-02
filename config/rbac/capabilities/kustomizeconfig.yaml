@@ -1,0 +1,8 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+nameReference:
+- kind: ServiceAccount
+  version: v1
+  fieldSpecs:
+  - path: rules/resourceNames
+    kind: Role

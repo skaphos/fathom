@@ -54,45 +54,45 @@ shard_for_file() {
     internal/adapter/declarative/externaldns*) echo external-dns ;;
     test/e2e/externaldns_test.go) echo external-dns ;;
     config/samples/*_external_dns.yaml) echo external-dns ;;
-    config/rbac/addons/addon-external-dns.yaml) echo external-dns ;;
+    config/rbac/capabilities/addon-external-dns/* | config/rbac/capabilities/active-probes/addon-external-dns/*) echo external-dns ;;
 
     internal/adapter/declarative/metricsserver*) echo metrics-server ;;
     test/e2e/metricsserver_test.go) echo metrics-server ;;
     config/samples/*_metrics_server.yaml) echo metrics-server ;;
-    config/rbac/addons/addon-metrics-server.yaml) echo metrics-server ;;
+    config/rbac/capabilities/addon-metrics-server/* | config/rbac/capabilities/active-probes/addon-metrics-server/*) echo metrics-server ;;
 
     internal/adapter/kubestatemetrics/*) echo kube-state-metrics ;;
     test/e2e/kubestatemetrics_test.go) echo kube-state-metrics ;;
     config/samples/*_kube_state_metrics.yaml) echo kube-state-metrics ;;
-    config/rbac/addons/addon-kube-state-metrics.yaml) echo kube-state-metrics ;;
+    config/rbac/capabilities/addon-kube-state-metrics/* | config/rbac/capabilities/active-probes/addon-kube-state-metrics/*) echo kube-state-metrics ;;
 
     internal/adapter/declarative/envoygateway*) echo envoy-gateway ;;
     test/e2e/envoygateway_test.go) echo envoy-gateway ;;
     config/samples/*_envoy_gateway.yaml) echo envoy-gateway ;;
-    config/rbac/addons/addon-envoy-gateway.yaml) echo envoy-gateway ;;
+    config/rbac/capabilities/addon-envoy-gateway/* | config/rbac/capabilities/active-probes/addon-envoy-gateway/*) echo envoy-gateway ;;
 
     internal/adapter/declarative/istio*) echo istio ;;
     test/e2e/istio_test.go) echo istio ;;
     config/samples/*_addoncheck_istio.yaml) echo istio ;;
-    config/rbac/addons/addon-istio.yaml) echo istio ;;
+    config/rbac/capabilities/addon-istio/* | config/rbac/capabilities/active-probes/addon-istio/*) echo istio ;;
 
     internal/adapter/declarative/argocd*) echo argocd ;;
     test/e2e/argocd_test.go) echo argocd ;;
     config/samples/*_addoncheck_argocd.yaml) echo argocd ;;
-    config/rbac/addons/addon-argocd.yaml) echo argocd ;;
+    config/rbac/capabilities/addon-argocd/* | config/rbac/capabilities/active-probes/addon-argocd/*) echo argocd ;;
     internal/adapter/nodelocaldns/*) echo node-local-dns ;;
     test/e2e/nodelocaldns_test.go) echo node-local-dns ;;
     config/samples/*_node_local_dns.yaml) echo node-local-dns ;;
-    config/rbac/addons/addon-node-local-dns.yaml) echo node-local-dns ;;
+    config/rbac/capabilities/addon-node-local-dns/* | config/rbac/capabilities/active-probes/addon-node-local-dns/*) echo node-local-dns ;;
     internal/adapter/declarative/azureworkloadidentity*) echo azure-workload-identity ;;
     test/e2e/azureworkloadidentity_test.go) echo azure-workload-identity ;;
     config/samples/*_azure_workload_identity.yaml) echo azure-workload-identity ;;
-    config/rbac/addons/addon-azure-workload-identity.yaml) echo azure-workload-identity ;;
+    config/rbac/capabilities/addon-azure-workload-identity/* | config/rbac/capabilities/active-probes/addon-azure-workload-identity/*) echo azure-workload-identity ;;
 
     internal/adapter/declarative/velero*) echo velero ;;
     test/e2e/velero_test.go) echo velero ;;
     config/samples/*_velero.yaml) echo velero ;;
-    config/rbac/addons/addon-velero.yaml) echo velero ;;
+    config/rbac/capabilities/addon-velero/* | config/rbac/capabilities/active-probes/addon-velero/*) echo velero ;;
 
     # --- The fathomctl lifecycle shard: its own spec and fixtures. The verbs
     # themselves (internal/cli, deploy/helm) are shared surface below.
@@ -121,10 +121,10 @@ shard_for_file() {
     config/samples/*_coredns.yaml) echo core ;;
     config/samples/*_cilium.yaml) echo core ;;
     config/samples/*_external_secrets.yaml) echo core ;;
-    config/rbac/addons/addon-cert-manager.yaml) echo core ;;
-    config/rbac/addons/addon-coredns.yaml) echo core ;;
-    config/rbac/addons/addon-cilium.yaml) echo core ;;
-    config/rbac/addons/addon-external-secrets.yaml) echo core ;;
+    config/rbac/capabilities/addon-cert-manager/* | config/rbac/capabilities/active-probes/addon-cert-manager/*) echo core ;;
+    config/rbac/capabilities/addon-coredns/* | config/rbac/capabilities/active-probes/addon-coredns/*) echo core ;;
+    config/rbac/capabilities/addon-cilium/* | config/rbac/capabilities/active-probes/addon-cilium/*) echo core ;;
+    config/rbac/capabilities/addon-external-secrets/* | config/rbac/capabilities/active-probes/addon-external-secrets/*) echo core ;;
 
     # --- Paths that cannot change operator runtime behaviour. Workflows other
     # than e2e.yml are listed before the catch-all below; e2e.yml itself and

@@ -129,18 +129,18 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 	return []adapter.PolicyRule{
 		{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets"}, Verbs: []string{"get"},
 			Justification: "Get the kube-state-metrics workload by name to score readiness: the Deployment on standard installs, falling back to the same-named StatefulSet on autosharded installs (every shard must be ready). Both reads are single named Gets, so get without list/watch is sufficient; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"},
-			Justification: "List the kube-state-metrics Pods by label selector for restart counts and readiness behind the workload (list, because Pod names are dynamic), and Get the short-lived scrape probe Pod while polling it to completion. Read-only."},
-		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get"},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"},
+			Justification: "List the kube-state-metrics Pods by label selector for restart counts and readiness behind the workload (list, because Pod names are dynamic). Read-only."},
+		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: []string{"get"}, Capability: adapter.CapabilityActiveProbes,
 			Justification: "Get the kube-state-metrics Service by name to confirm which scrape ports (metrics, self-telemetry) are actually exposed before probing them — this is what lets a not-exposed telemetry port be Skipped instead of falsely Failed. A single named Get; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete"},
-			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot HTTP scrape probe Pod per endpoint to verify /metrics is scrapeable from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; the operator pod's own network namespace cannot honestly stand in for in-cluster scrape reachability. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete", "get"}, Capability: adapter.CapabilityActiveProbes,
+			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot HTTP scrape probe Pod per endpoint to verify /metrics is scrapeable from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod, and get polls it to completion; the operator pod's own network namespace cannot honestly stand in for in-cluster scrape reachability. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
 	}
 }
 
 // kube-state-metrics's cluster permissions live on this adapter's per-addon
 // ServiceAccount (RBACRules above), generated into
-// config/rbac/addons/addon-kube-state-metrics.yaml. In-cluster, the adapter's
+// config/rbac/capabilities/addon-kube-state-metrics/. In-cluster, the adapter's
 // client impersonates that ServiceAccount (SKA-58), so its probe-pod
 // create;delete is authorized by those rules. The operator ServiceAccount holds
 // its own pod create;delete for DNSCheck and the probe sweeper; this adapter

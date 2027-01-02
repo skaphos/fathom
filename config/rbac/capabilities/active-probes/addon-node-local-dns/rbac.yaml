@@ -1,0 +1,74 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: active-probes
+  name: addon-node-local-dns-active
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - create
+  - delete
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: active-probes
+  name: addon-node-local-dns-active
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: addon-node-local-dns-active
+subjects:
+- kind: ServiceAccount
+  name: addon-node-local-dns
+  namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: active-probes
+  name: manager-active-probes-node-local-dns
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - delete
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/addon: node-local-dns
+    fathom.skaphos.io/capability: active-probes
+  name: manager-active-probes-node-local-dns
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: manager-active-probes-node-local-dns
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

@@ -1,0 +1,43 @@
+# Generated from the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task manifests`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/capability: dns-check
+  name: manager-dns-check
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+- apiGroups:
+  - fathom.skaphos.io
+  resources:
+  - dnschecks/finalizers
+  verbs:
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: fathom
+    fathom.skaphos.io/capability: dns-check
+  name: manager-dns-check
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: manager-dns-check
+subjects:
+- kind: ServiceAccount
+  name: controller-manager
+  namespace: system

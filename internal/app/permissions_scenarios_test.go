@@ -909,6 +909,12 @@ func (r *permissionRun) evaluateRuntimeChecks() {
 
 // retireRuntimeChecks deletes the checks and waits until the evaluations under
 // way are over: each of them reads the binding, which later steps look for.
+//
+// A second without such a read stands for the end, because nothing says it. The
+// leadership session counts the evaluations that are running, but not a check that
+// is still queued, or still in the operator's cache after its deletion, and either
+// can start one more. If that happens after the second, a later step accepts its
+// read of the binding for its own; it cannot fail from it.
 func (r *permissionRun) retireRuntimeChecks(checks []*fathomv1.AddonCheck) {
 	r.Helper()
 	for _, check := range checks {

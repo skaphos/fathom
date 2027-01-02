@@ -756,6 +756,142 @@ No output means there is nothing to remove. Also remove any volume mounted only
 for that certificate. The `--metrics-cert-*` options are unrelated and
 unchanged.
 
+## Roles by capability
+
+Release 1.0.0 splits the operator's ClusterRole. Each check kind that needs
+writes, the active probes and each adapter now have their own roles; see
+[Permissions by capability](docs/reference/capabilities.md). What a default
+install may do does not grow, and it loses 18 permissions that nothing uses; see
+[Removed permissions](#removed-permissions).
+
+**If you limited the node-check writes to one namespace, change your overlay
+before you upgrade.** In 0.7.x those writes were in `fathom-manager-role`, and an
+overlay could patch them out there. In 1.0.0 they are in
+`fathom-manager-node-certificate-check` and `fathom-manager-node-health-check`.
+An overlay that only patches `fathom-manager-role` either fails to build or
+**grants the writes in every namespace again**. Use the overlay in
+[Restricted installs](docs/reference/operator-rbac.md#restricted-installs). To
+check the result before you apply it:
+
+```bash
+kubectl kustomize <your-overlay> > rendered.yaml
+yq -N 'select(.kind == "ClusterRole") | .metadata.name as $role | .rules[] |
+  select(.verbs | join(" ") | test("create|update|patch|delete|\*")) |
+  select((.resources // []) | join(" ") |
+    test("(^| )(configmaps|serviceaccounts|daemonsets|roles|rolebindings|networkpolicies|\*)( |$)")) |
+  $role + ": " + (.verbs | join(",")) + " on " + (.resources | join(","))' rendered.yaml
+```
+
+This lists every ClusterRole that grants one of those writes, with
+[yq](https://github.com/mikefarah/yq) version 4. It must print nothing. Without the
+overlay it prints the two node-check roles.
+
+Also expect this:
+
+- `config/rbac/addons/` is now `config/rbac/capabilities/`. An overlay that builds
+  `config/rbac` or `config/default` still gets everything; one that names files
+  below `addons/` has to change.
+- While the roles are replaced, the running 0.7.x manager can log `Forbidden`
+  errors for a few seconds, and a check that runs in that moment can report an
+  error. Later runs recover without any action.
+- With Helm, `leaderElect=false` no longer takes away the operator's `delete` on
+  ConfigMaps in its own namespace. The node checks need it on clusters that
+  enforce owner-reference permissions, so it is now in their Roles.
+- `fathomctl upgrade` and `helm upgrade` delete the objects that 1.0.0 no longer
+  has. `fathomctl upgrade` first checks that you may delete them; see
+  [Permissions](docs/reference/fathomctl.md#permissions).
+- `kubectl apply` deletes nothing, so the Role and RoleBinding
+  `fathom-addon-impersonator` stay behind. One Role per adapter,
+  `fathom-addon-impersonator-<adapter>`, replaces them. Once the new manager runs,
+  delete the old ones:
+
+  ```bash
+  kubectl -n fathom-system rollout status deployment/fathom-controller-manager
+  kubectl -n fathom-system delete rolebinding,role fathom-addon-impersonator
+  ```
+
+### Removed permissions
+
+Until 0.7.x the operator held these in every namespace. 1.0.0 removes them, because
+no request by the operator needs them:
+
+| Resource | Verbs removed | What the operator uses |
+| --- | --- | --- |
+| `events` in the core group | `create`, `patch` | `events` in `events.k8s.io`, which it keeps. Leader election records core events next to its Lease, and its own Role still allows that in the operator namespace |
+| `addonchecks/status` | `get`, `patch` | `update` |
+| `addondefinitionbindings/status` | `get`, `patch` | `update` |
+| `addondefinitions/status` | `get`, `patch` | `update` |
+| `clusterhealths/status` | `get`, `patch` | `update` |
+| `dnschecks/status` | `get`, `patch` | `update` |
+| `healthchecks/status` | `get`, `patch` | `update` |
+| `nodecertificatechecks/status` | `get`, `patch` | `update` |
+| `nodehealthchecks/status` | `get`, `patch` | `update` |
+
+Only the operator's own ServiceAccount is affected. If you gave that account other
+work, or if we missed a use, the API server refuses the request and the operator
+log names it. For a status:
+
+```text
+addonchecks.fathom.skaphos.io "my-check" is forbidden: User "system:serviceaccount:fathom-system:fathom-controller-manager" cannot patch resource "addonchecks/status" in API group "fathom.skaphos.io" in the namespace "my-namespace"
+```
+
+For an event, the log line starts with `Server rejected event` and the error says
+`cannot create resource "events" in API group ""`. A lost event changes no check
+result.
+
+To look for either:
+
+```bash
+kubectl -n fathom-system logs deployment/fathom-controller-manager | grep -i "is forbidden"
+```
+
+Please report what you find as an issue. Until it is fixed, this role restores all
+18. Keep only the lines you need:
+
+<!-- removed-permissions:restore:begin -->
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fathom-restored-permissions
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [fathom.skaphos.io]
+    resources:
+      - addonchecks/status
+      - addondefinitionbindings/status
+      - addondefinitions/status
+      - clusterhealths/status
+      - dnschecks/status
+      - healthchecks/status
+      - nodecertificatechecks/status
+      - nodehealthchecks/status
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fathom-restored-permissions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fathom-restored-permissions
+subjects:
+  - kind: ServiceAccount
+    name: fathom-controller-manager
+    namespace: fathom-system
+```
+
+<!-- removed-permissions:restore:end -->
+
+With kustomize, add the file to the `resources` of your overlay. The Helm chart has
+no value for extra roles: set `name` and `namespace` in `subjects` to the
+ServiceAccount of your release, for example `fathom-fathom-operator`, and apply the
+file with `kubectl apply -f`.
+
 ## Rollback / Fix Forward
 
 - If the release workflow fails after the tag lands for a transient reason, use
@@ -840,14 +976,17 @@ default it renders:
 - A `controller-manager-metrics-service` exposing `:8443` (HTTPS).
 - The Deployment with `--metrics-bind-address=:8443` injected by
   `manager_metrics_patch.yaml`.
-- Per-addon least-privilege RBAC (`config/rbac/addons/`): one ServiceAccount +
-  read-only ClusterRole + binding per built-in adapter, plus a namespaced
-  `impersonate` Role for the operator. These are **generated** from the adapters
+- One set of roles per capability (`config/rbac/capabilities/`): a ClusterRole
+  for each check kind the operator runs itself and, per built-in adapter, a
+  ServiceAccount + read-only ClusterRole + binding and a namespaced
+  `impersonate` Role for the operator. What active probes need is in roles of
+  their own. These are **generated** from the adapters
   (`task gen:addon-rbac`, gated by `verify-generated`); the operator impersonates
   each addon ServiceAccount at run time so it reads under least privilege rather
   than an aggregate role. This changes adapter reads from cached to live
   (per-check) API calls — impersonation cannot use the manager cache. The full
-  matrix is `docs/reference/rbac.md`.
+  matrix is `docs/reference/rbac.md`, and `docs/reference/capabilities.md` lists
+  every role by capability.
 
 The operator-side default probe image is `ghcr.io/skaphos/fathom-probe:vX.Y.Z`
 (same `vX.Y.Z` as the operator) and is launched on-demand by probe-using

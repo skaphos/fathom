@@ -35,6 +35,9 @@ the canonical resource list.
 - `internal/controller/addondefinition*_controller.go`: definition and binding lifecycle, eligibility and drain acknowledgement. Runtime work is leader-gated and delegated to a dedicated reader ServiceAccount; status never grants authority.
 - `internal/nodecert/`: the on-disk X.509 scan engine and the node-agent↔operator wire contract (no Kubernetes-client deps, so the agent binary stays small). Also hosts the report-authenticity bindings and the kind-qualified report naming both node-scoped kinds share.
 - `internal/nodehealth/`: the node-local health engine (`statfs` headroom, kubelet `/healthz`, CRI socket dial) and `NodeHealthCheck`'s wire contract, under the same no-Kubernetes-client discipline. Node conditions are graded by the operator, never here.
+- `internal/capability/`: the list of capabilities (each writing check kind, active probes, each adapter). Roles, chart data and `docs/reference/capabilities.md` are generated from it. An adapter in `BuiltInAdapters()` needs an entry here.
+- `internal/adapter/rbacgen/`: the RBAC generator. `operatorrbac/` splits controller-gen's output by capability and must not import `internal/app`, because `task manifests` runs it before the other generated code exists.
+- `config/rbac/`: the core. `config/rbac/capabilities/<id>/` holds the generated roles of one capability. Building `config/rbac` includes those that are on by default.
 - `config/`: kustomize overlays, RBAC, CRDs, OLM scaffolding (`config/crd`, `config/manager`, `config/rbac`, `config/manifests`, …).
 - `test/e2e/`: Ginkgo suites that run against a Kind cluster.
 - `test/utils/`: shared helpers used by the e2e suite.
@@ -92,7 +95,7 @@ Fathom uses **cobra + viper** for runtime configuration. Precedence
 - Keep cognitive load low: prefer small functions, clear names, early returns, simple control flow over clever abstractions.
 - Comment intent (invariants, edge cases, non-obvious tradeoffs), not mechanics.
 - Reconciler logic should be idempotent and bounded; honor `spec.timeout` on health checks and never run unbounded work in a `Reconcile` loop.
-- Do not introduce cluster-wide RBAC beyond what the operator strictly needs; new permissions must show up under `config/rbac/` via `+kubebuilder:rbac` markers. Each controller declares everything it uses in its own source files, even when another controller already declares it; `internal/app/permissions_envtest_test.go` runs each one on only its own markers.
+- Do not introduce cluster-wide RBAC beyond what the operator strictly needs; new permissions must show up under `config/rbac/` via `+kubebuilder:rbac` markers. Each controller declares everything it uses in its own source files, even when another controller already declares it; `internal/app/permissions_envtest_test.go` runs each one on only its own markers. A permission that only one capability needs carries `roleName=manager-<capability>`, one that several need is repeated for each (ADR 0012), and one that is only needed in the operator namespace carries `namespace=system`.
 - Keep the `ClusterHealth` external contract stable. It is derived only from `HealthCheck.status` — never from `HealthReport` history.
 
 ## Testing Guidelines
@@ -102,6 +105,7 @@ Fathom uses **cobra + viper** for runtime configuration. Precedence
 - Test-package convention: default to an **external** `_test` package (`package foo_test`) so tests exercise the public API — this is the rule for `pkg/*` and library-style packages (e.g. `pkg/adapter`, `internal/adapter/registry`, `internal/adapter/crdutil`). Use an **in-package** white-box test (`package foo`) only when the test genuinely needs unexported access. The two may coexist in one directory: in `pkg/adapter`, the public contract is tested from `adapter_test` (`adapter_test.go`) while the unexported semver parser is tested in-package (`version_test.go`). Don't add a white-box test just to skip the package qualifier.
 - New behavior must ship with direct test coverage. Bug fixes should add a regression test that fails before the fix.
 - Prefer table-driven tests for branching logic. Mock injection seams (`managerFactory` in `internal/app/run.go`, the `Setupper` interface for controllers) exist precisely so unit tests don't need envtest.
+- `scripts/capability_rbac_test.go` compares what every account of a default install may do with `scripts/testdata/rbac-baseline/`. After a reviewed change, record it with `go test ./scripts -run TestDefaultInstallPermissions -update-rbac-baseline`. The OLM render tests need `operator-sdk` (version in `.tool-versions`); without it they skip locally and fail in CI.
 - envtest binaries are managed by `setup-envtest`; CI installs them automatically. Locally the `test` task bootstraps them in `bin/k8s/`.
 - The Kubernetes version used for testing (envtest + e2e) must be kept in lockstep with the `k8s.io/*` module versions declared in `go.mod` (and the `sigs.k8s.io/controller-runtime` version). When bumping the client libraries, update these together:
   - `ENVTEST_K8S_VERSION` in `Taskfile.yml`

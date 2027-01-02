@@ -128,18 +128,18 @@ func (Adapter) RBACRules() []adapter.PolicyRule {
 	return []adapter.PolicyRule{
 		{APIGroups: []string{"apps"}, Resources: []string{"daemonsets"}, Verbs: []string{"get"},
 			Justification: "Get the node-local-dns DaemonSet by name to score rollout readiness and to obtain its pod selector. get only — the name is known (policy-overridable threshold) and the impersonating client is cache-free, so no list/watch; read-only."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"},
-			Justification: "List the cache pods behind the DaemonSet (readiness, restart counts, per-node placement) and get the short-lived DNS probe pod while polling for its terminal state. list is required because pod names are dynamic; read-only."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"},
+			Justification: "List the cache pods behind the DaemonSet (readiness, restart counts, per-node placement). list is required because pod names are dynamic; read-only."},
 		{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{"list"},
 			Justification: "List Nodes for per-node gap detection: naming the schedulable nodes that lack a ready cache pod, not just a count mismatch. list only — node names are not known in advance; only node metadata and spec.unschedulable are read."},
-		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete"},
-			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check, its resolver pinned to the node-local cache's listen address, to measure resolution through the cache from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod; no in-process read can observe the node-local DNS data path. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"create", "delete", "get"}, Capability: adapter.CapabilityActiveProbes,
+			Justification: "WRITE EXCEPTION: launch and immediately tear down a single-shot DNS probe Pod per check, its resolver pinned to the node-local cache's listen address, to measure resolution through the cache from a workload's perspective (ADR-0003). create+delete are the minimal verbs for an ephemeral Pod, and get polls it to completion; no in-process read can observe the node-local DNS data path. The Pod is deleted as soon as it completes — no update, no long-lived workload."},
 	}
 }
 
 // NodeLocal DNSCache's cluster permissions live on this adapter's per-addon
 // ServiceAccount (RBACRules above), generated into
-// config/rbac/addons/addon-node-local-dns.yaml. In-cluster, the adapter's
+// config/rbac/capabilities/addon-node-local-dns/. In-cluster, the adapter's
 // client impersonates that ServiceAccount (SKA-58), so its probe-pod
 // create;delete is authorized by those rules. The operator ServiceAccount holds
 // its own pod create;delete for DNSCheck and the probe sweeper; this adapter

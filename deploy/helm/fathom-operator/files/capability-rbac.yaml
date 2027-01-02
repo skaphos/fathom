@@ -1,0 +1,806 @@
+# Generated from the adapters' RBACRules and the +kubebuilder:rbac markers. DO NOT EDIT.
+# Regenerate with `go -C tools tool task gen:addon-rbac`.
+capabilities:
+- defaultOn: true
+  id: dns-check
+  operator:
+    clusterRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - create
+      - delete
+      - get
+      - list
+    - apiGroups:
+      - fathom.skaphos.io
+      resources:
+      - dnschecks/finalizers
+      verbs:
+      - update
+- defaultOn: true
+  id: active-probes
+- defaultOn: true
+  id: node-certificate-check
+  operator:
+    clusterRules:
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      - serviceaccounts
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - apps
+      resources:
+      - daemonsets
+      verbs:
+      - create
+      - delete
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - fathom.skaphos.io
+      resources:
+      - nodecertificatechecks/finalizers
+      verbs:
+      - update
+    - apiGroups:
+      - networking.k8s.io
+      resources:
+      - networkpolicies
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      resources:
+      - rolebindings
+      - roles
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    namespaceRules:
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      verbs:
+      - delete
+- defaultOn: true
+  id: node-health-check
+  operator:
+    clusterRules:
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      - serviceaccounts
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - validatingadmissionpolicies
+      - validatingadmissionpolicybindings
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - apps
+      resources:
+      - daemonsets
+      verbs:
+      - create
+      - delete
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - fathom.skaphos.io
+      resources:
+      - nodehealthchecks/finalizers
+      verbs:
+      - update
+    - apiGroups:
+      - networking.k8s.io
+      resources:
+      - networkpolicies
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    - apiGroups:
+      - rbac.authorization.k8s.io
+      resources:
+      - rolebindings
+      - roles
+      verbs:
+      - create
+      - get
+      - list
+      - update
+      - watch
+    namespaceRules:
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      verbs:
+      - delete
+- adapter:
+    name: argocd
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - statefulsets
+      verbs:
+      - get
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - argoproj.io
+      resources:
+      - applications
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-argocd
+- adapter:
+    name: azure-workload-identity
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - mutatingwebhookconfigurations
+      verbs:
+      - get
+    - apiGroups:
+      - discovery.k8s.io
+      resources:
+      - endpointslices
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-azure-workload-identity
+- adapter:
+    activeRules:
+    - apiGroups:
+      - cert-manager.io
+      resources:
+      - certificates
+      - issuers
+      verbs:
+      - create
+    name: cert-manager
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - ""
+      resources:
+      - services
+      verbs:
+      - get
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - mutatingwebhookconfigurations
+      - validatingwebhookconfigurations
+      verbs:
+      - get
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - cert-manager.io
+      resources:
+      - certificates
+      - clusterissuers
+      - issuers
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-cert-manager
+- adapter:
+    name: cilium
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      - daemonsets
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-cilium
+- adapter:
+    activeRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - create
+      - delete
+      - get
+    cleanupRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - delete
+      - list
+    name: coredns
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - ""
+      resources:
+      - services
+      verbs:
+      - get
+    - apiGroups:
+      - discovery.k8s.io
+      resources:
+      - endpointslices
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-coredns
+- adapter:
+    name: descheduler
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - batch
+      resources:
+      - cronjobs
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - ""
+      resources:
+      - configmaps
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-descheduler
+- adapter:
+    name: envoy-gateway
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - gateway.networking.k8s.io
+      resources:
+      - gateways
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-envoy-gateway
+- adapter:
+    name: external-dns
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-external-dns
+- adapter:
+    name: external-secrets
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - external-secrets.io
+      resources:
+      - externalsecrets
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-external-secrets
+- adapter:
+    name: istio
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - apps
+      resources:
+      - daemonsets
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - mutatingwebhookconfigurations
+      - validatingwebhookconfigurations
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-istio
+- adapter:
+    name: keda
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - keda.sh
+      resources:
+      - scaledobjects
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - validatingwebhookconfigurations
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-keda
+- adapter:
+    activeRules:
+    - apiGroups:
+      - ""
+      resources:
+      - services
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - create
+      - delete
+      - get
+    cleanupRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - delete
+      - list
+    name: kube-state-metrics
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      - statefulsets
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-kube-state-metrics
+- adapter:
+    name: kured
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - daemonsets
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-kured
+- adapter:
+    name: metrics-server
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiregistration.k8s.io
+      resources:
+      - apiservices
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-metrics-server
+- adapter:
+    activeRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - create
+      - delete
+      - get
+    cleanupRules:
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - delete
+      - list
+    name: node-local-dns
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - daemonsets
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - ""
+      resources:
+      - nodes
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-node-local-dns
+- adapter:
+    name: velero
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - velero.io
+      resources:
+      - backupstoragelocations
+      - schedules
+      - backups
+      verbs:
+      - list
+  defaultOn: true
+  id: addon-velero
+- adapter:
+    name: vpa
+    readerRules:
+    - apiGroups:
+      - apps
+      resources:
+      - deployments
+      verbs:
+      - get
+    - apiGroups:
+      - ""
+      resources:
+      - pods
+      verbs:
+      - list
+    - apiGroups:
+      - apiextensions.k8s.io
+      resources:
+      - customresourcedefinitions
+      verbs:
+      - get
+    - apiGroups:
+      - autoscaling.k8s.io
+      resources:
+      - verticalpodautoscalers
+      verbs:
+      - list
+    - apiGroups:
+      - admissionregistration.k8s.io
+      resources:
+      - mutatingwebhookconfigurations
+      verbs:
+      - get
+  defaultOn: true
+  id: addon-vpa
+core:
+  clusterRules:
+  - apiGroups:
+    - ""
+    resources:
+    - namespaces
+    verbs:
+    - get
+  - apiGroups:
+    - ""
+    resources:
+    - serviceaccounts
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - events.k8s.io
+    resources:
+    - events
+    verbs:
+    - create
+    - patch
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - addonchecks
+    - addondefinitionbindings
+    - addondefinitions
+    - clusterhealths
+    - dnschecks
+    - healthchecks
+    - nodecertificatechecks
+    - nodehealthchecks
+    verbs:
+    - get
+    - list
+    - watch
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - addonchecks/status
+    - addondefinitionbindings/status
+    - addondefinitions/status
+    - clusterhealths/status
+    - dnschecks/status
+    - healthchecks/status
+    - nodecertificatechecks/status
+    - nodehealthchecks/status
+    verbs:
+    - update
+  - apiGroups:
+    - fathom.skaphos.io
+    resources:
+    - healthreports
+    verbs:
+    - create
+    - delete
+    - get
+    - list
+    - patch
+    - watch

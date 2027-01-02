@@ -50,13 +50,11 @@ replicaCount: 1
 # the operator's built-in --leader-elect default (a deployment that scales up
 # without it would silently run duplicate reconcilers). When enabled (and
 # rbac.create=true) the chart adds a namespaced Role+RoleBinding granting
-# get/create/update on leases, create/patch on events, and delete on configmaps
-# (not for the election: clusters running the
-# OwnerReferencesPermissionEnforcement admission plugin require it to adopt
-# node-agent report ConfigMaps); with rbac.create=false, provision it yourself.
+# get/create/update on leases and create/patch on events; with
+# rbac.create=false, provision it yourself.
 # Set to false only for single-replica local/dev runs where the lease is
-# unwanted overhead. The Role is then not rendered, so clusters running that
-# admission plugin refuse report adoption in the operator namespace as well.
+# unwanted overhead. The Role is then not rendered; no other permission depends
+# on this value.
 leaderElect: true
 # Resource name used for the leader-election lease. Must be a DNS-1123
 # subdomain. Matches the operator's built-in default.
@@ -194,8 +192,11 @@ config:
 
 # -- RBAC granted to the operator's ServiceAccount.
 rbac:
-  # Create the manager ClusterRole + binding. The rules are DERIVED from
-  # config/rbac/role.yaml via `task helm:sync` (files/manager-rules.yaml).
+  # Create the operator's roles, the adapters' ServiceAccounts and roles, and the
+  # bindings. There is one role per capability, listed in
+  # docs/reference/capabilities.md. The rules are DERIVED from the operator's
+  # markers and the adapters via `task gen:addon-rbac`
+  # (files/capability-rbac.yaml).
   create: true
 
 # -- ServiceAccount for the operator.

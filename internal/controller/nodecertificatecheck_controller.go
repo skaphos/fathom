@@ -173,13 +173,13 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 }
 
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/status,verbs=update
 // The operator creates dependents whose controller owner reference to the check
 // sets blockOwnerDeletion. Clusters running the
 // OwnerReferencesPermissionEnforcement admission plugin (OpenShift does) reject
 // that without update on the owner's /finalizers, even though Fathom sets no
 // finalizer.
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=nodecertificatechecks/finalizers,verbs=update,roleName=manager-node-certificate-check
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=healthreports,verbs=create;get;list;watch;delete
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 // All managed-resource writes below go through CreateOrUpdate (Update, never
@@ -187,28 +187,33 @@ func (r *NodeCertificateCheckReconciler) apiReader() client.Reader {
 // when the spec turns invalid; deleting the check removes it by ownership);
 // the ServiceAccount, RoleBinding, and NetworkPolicy are owner-referenced and
 // removed by garbage collection, so those grants carry no patch/delete (#153).
-// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create;update;delete,roleName=manager-node-certificate-check
 // The node-agent ServiceAccount needs create/get/update on its own report
 // ConfigMap; the operator grants those verbs through a per-check namespaced
 // Role. RBAC escalation prevention requires the operator to already hold every
 // verb it confers, so the manager must also hold create (not just
 // get;list;watch;update) on configmaps.
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
+// Clusters running the OwnerReferencesPermissionEnforcement admission plugin let
+// the operator set an owner on an existing report only if it may delete that
+// report. This is a Role in the operator namespace: cluster-wide it would reach
+// every ConfigMap.
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=delete,namespace=system,roleName=manager-node-certificate-check
+// +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 // The per-check node-agent NetworkPolicy (#153) is owner-referenced, so
 // deletion rides garbage collection — no delete verb.
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 // Coverage is computed against the nodes the agent pods actually landed on
 // (expectedAgentNodes). That takes one list of the agent's own pods, in the
 // check's namespace. Resolving the DaemonSet's node selector instead would
 // require a cluster-wide read on nodes, which this controller deliberately does
 // not take (compare #255).
-// +kubebuilder:rbac:groups="",resources=pods,verbs=list
+// +kubebuilder:rbac:groups="",resources=pods,verbs=list,roleName=manager-node-certificate-check
 // The controller ensures a cluster-scoped ValidatingAdmissionPolicy + binding
 // that authenticate per-node report ConfigMaps (#155). Creating a VAP confers no
 // privilege of its own, so this grant does not trip the RBAC escalation check.
-// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update
+// +kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingadmissionpolicies;validatingadmissionpolicybindings,verbs=get;list;watch;create;update,roleName=manager-node-certificate-check
 
 // Reconcile ensures the node-agent DaemonSet and its RBAC exist (the DaemonSet
 // is revoked when provisioning fails), rolls up the per-node report ConfigMaps into a HealthReport,

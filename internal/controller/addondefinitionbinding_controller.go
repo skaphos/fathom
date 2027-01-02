@@ -508,7 +508,7 @@ type AddonDefinitionBindingReconciler struct {
 // here. The authority check reads definitions and reader ServiceAccounts, and
 // both are watched.
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings,verbs=get;list;watch
-// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitionbindings/status,verbs=update
 // +kubebuilder:rbac:groups=fathom.skaphos.io,resources=addondefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch
 
