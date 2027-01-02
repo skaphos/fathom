@@ -20,6 +20,7 @@ import (
 	fathomv1 "github.com/skaphos/fathom/api/v1"
 	execution "github.com/skaphos/fathom/internal/adapter/runtime"
 	"github.com/skaphos/fathom/pkg/adapter"
+	limits "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 // A wake is evaluated only while the check still wants a run. These tests count
@@ -129,6 +130,65 @@ func TestRuntimeWakeIsJudgedPastTheCache(t *testing.T) {
 	}
 	if got := f.evaluations(); got != 1 {
 		t.Fatalf("a stale cache caused %d evaluations, want 1", got)
+	}
+}
+
+// A pool worker is one of a few, so a read that never answers must give it back.
+func TestRuntimeWakeReadsAreCapped(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stalls func(client.Object) bool
+	}{
+		{name: "check", stalls: func(obj client.Object) bool { _, ok := obj.(*fathomv1.AddonCheck); return ok }},
+		{name: "report lookup", stalls: func(obj client.Object) bool { _, ok := obj.(*fathomv1.HealthReport); return ok }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, r := settledRuntimeFixture(t)
+			settled := f.check().Status
+			before := f.evaluations()
+			var stall bool
+			var read context.Context
+			r.Client = interceptor.NewClient(f.cached, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if !tc.stalls(obj) {
+						return c.Get(ctx, key, obj, opts...)
+					}
+					read = ctx
+					if stall {
+						<-ctx.Done()
+						return ctx.Err()
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+
+			if got := r.RunRuntimeWork(t.Context(), runtimeCheckWork()); got != execution.Completed {
+				t.Fatalf("disposition = %v, want Completed", got)
+			}
+			if deadline, ok := read.Deadline(); !ok || time.Until(deadline) > limits.MaxRequestDuration {
+				t.Errorf("the read deadline is %v (set %v), want at most the per-request cap", deadline, ok)
+			}
+			if read.Err() == nil {
+				t.Error("the read context was not released after the read")
+			}
+
+			stall, r.readTimeout = true, 10*time.Millisecond
+			// Bounds the test if the cap is missing.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			if got := r.RunRuntimeWork(ctx, runtimeCheckWork()); got != execution.Retry {
+				t.Errorf("disposition = %v, want Retry", got)
+			}
+			if ctx.Err() != nil {
+				t.Error("the stalled read held the worker until its own deadline")
+			}
+			if got := f.evaluations() - before; got != 0 {
+				t.Errorf("a stalled read caused %d evaluations", got)
+			}
+			if !equality.Semantic.DeepEqual(f.check().Status, settled) {
+				t.Error("a stalled read changed status")
+			}
+		})
 	}
 }
 

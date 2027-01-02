@@ -42,6 +42,7 @@ import (
 	"github.com/skaphos/fathom/internal/metrics"
 	"github.com/skaphos/fathom/internal/probe"
 	"github.com/skaphos/fathom/pkg/adapter"
+	definitions "github.com/skaphos/fathom/pkg/addondefinition"
 )
 
 const (
@@ -77,6 +78,10 @@ type AddonCheckReconciler struct {
 	// write this process just made. Nil falls back to Client, for tests without
 	// a cache.
 	APIReader client.Reader
+
+	// readTimeout overrides the cap on one control read. Zero is the production
+	// value, definitions.MaxRequestDuration; tests shorten it.
+	readTimeout time.Duration
 
 	// ProbeImage is the operator-level default container image surfaced to
 	// adapters that launch probe pods. Forwarded verbatim into adapter.Request.
@@ -631,7 +636,7 @@ func (r *AddonCheckReconciler) RunRuntimeWork(ctx context.Context, work executio
 	// Uncached, because a wake queued during the previous run is admitted as
 	// soon as that run ends, often before the cache has seen its result.
 	var check fathomv1.AddonCheck
-	if err := r.liveReader().Get(ctx, work.Check, &check); err != nil {
+	if err := getCapped(ctx, r.liveReader(), r.readTimeout, work.Check, &check); err != nil {
 		if apierrors.IsNotFound(err) {
 			return execution.Completed
 		}
@@ -732,6 +737,19 @@ func (r *AddonCheckReconciler) runtimeWorkDue(ctx context.Context, live *fathomv
 	}
 	_, repair, err := r.backfillRuntimeTransition(ctx, live, evidence.Verdict)
 	return repair, err
+}
+
+// getCapped bounds one read by limit, or by the runtime per-request cap when
+// limit is zero, and releases it as soon as the read returns. The surrounding
+// context allows a whole run, so without the cap a few stalled reads could hold
+// every worker.
+func getCapped(ctx context.Context, reader client.Reader, limit time.Duration, key client.ObjectKey, obj client.Object) error {
+	if limit <= 0 {
+		limit = definitions.MaxRequestDuration
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return reader.Get(ctx, key, obj)
 }
 
 // liveReader reads past the manager cache when APIReader is set.
@@ -908,7 +926,7 @@ func (r *AddonCheckReconciler) backfillRuntimeTransition(
 	}
 	var recorded fathomv1.HealthReport
 	key := client.ObjectKey{Namespace: check.Namespace, Name: check.Status.LastReportName}
-	if err := r.Get(ctx, key, &recorded); err != nil {
+	if err := getCapped(ctx, r.Client, r.readTimeout, key, &recorded); err != nil {
 		if apierrors.IsNotFound(err) {
 			// The named report is gone. Retention pruning deletes history on
 			// purpose, so this is a deliberately bounded history rather than a
