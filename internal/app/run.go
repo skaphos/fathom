@@ -220,7 +220,7 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 	if err != nil {
 		return nil, err
 	}
-	probeClient, err := newUncachedProbeClient(mgr)
+	uncachedClient, err := newUncachedClient(mgr)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +234,7 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 		ProbeImage:   opts.ProbeImage,
 		Tracer:       tracer,
 		AddonClients: impersonation.New(mgr),
+		LocalClient:  uncachedClient,
 		Namespace:    opts.Namespace,
 		Recorder:     mgr.GetEventRecorder("fathom-addoncheck-controller"),
 	}
@@ -276,8 +277,8 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 			Client: mgr.GetClient(),
 			Scheme: mgr.GetScheme(),
 			// Probe pods go through an uncached client on purpose — see
-			// newUncachedProbeClient.
-			ProbeClient:         probeClient,
+			// newUncachedClient.
+			ProbeClient:         uncachedClient,
 			ProbeImage:          opts.ProbeImage,
 			MaxConcurrentProbes: opts.DNSCheck.MaxConcurrentProbes,
 			Tracer:              tracer,
@@ -308,8 +309,9 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 	return append(controllers, runtimeControllers...), nil
 }
 
-// newUncachedProbeClient builds a client that talks to the API server directly,
-// for the DNSCheck reconciler's probe-pod lifecycle.
+// newUncachedClient builds a client that talks to the API server directly as the
+// manager's own identity. It serves the DNSCheck reconciler's probe-pod lifecycle,
+// and adapters on local out-of-cluster runs, where nothing is impersonated.
 //
 // The manager's own client serves structured reads from the shared informer
 // cache. Pod is absent from scopedCacheOptions(), so the first cached Pod read
@@ -318,20 +320,20 @@ func defaultControllers(mgr ctrl.Manager, opts Options, runtime *runtimeWiring) 
 // one internal/probe.Sweeper's doc comment warns about when it insists on a live
 // reader.
 //
-// The adapter path never hits this because adapters are handed the uncached
-// impersonating client, so their probe reads bypass the cache incidentally.
-// DNSCheck has no per-addon ServiceAccount to impersonate, so it cannot inherit
-// that protection and asks for an uncached client outright.
+// Adapters are handed an uncached impersonating client in a cluster. They page
+// their lists, which the cache does not support, so a local run must give them an
+// uncached client too. DNSCheck has no per-addon ServiceAccount to impersonate, so
+// it always uses this one.
 //
 // mgr.GetAPIReader() would also bypass the cache, but it is a client.Reader:
 // probe.Launcher needs one client.Client that can Create and Delete as well.
-func newUncachedProbeClient(mgr ctrl.Manager) (client.Client, error) {
+func newUncachedClient(mgr ctrl.Manager) (client.Client, error) {
 	c, err := client.New(mgr.GetConfig(), client.Options{
 		Scheme: mgr.GetScheme(),
 		Mapper: mgr.GetRESTMapper(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("build uncached probe client: %w", err)
+		return nil, fmt.Errorf("build uncached client: %w", err)
 	}
 	return c, nil
 }

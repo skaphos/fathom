@@ -87,9 +87,14 @@ type AddonCheckReconciler struct {
 	// AddonClients builds the per-addon impersonating client handed to an adapter
 	// as adapter.Request.Client, so the adapter reads under its own least-privilege
 	// ServiceAccount rather than the operator's (SKA-58). Nil disables
-	// impersonation — the operator client is used instead (unit tests, and local
-	// out-of-cluster runs where the manager already uses a privileged kubeconfig).
+	// impersonation — the operator client is used instead (unit tests only).
 	AddonClients impersonation.ClientFactory
+
+	// LocalClient is handed to adapters on local out-of-cluster runs without a
+	// Namespace, where the kubeconfig's own identity is used. It must read the API
+	// server directly, like the impersonating clients: adapters page their lists,
+	// which the manager's cached client does not support.
+	LocalClient client.Client
 
 	// Namespace is the operator's own namespace, where the per-addon
 	// ServiceAccounts live. Populated from FATHOM_NAMESPACE (downward API) in
@@ -499,8 +504,8 @@ func (r *AddonCheckReconciler) runAddonCheck(ctx context.Context, log logr.Logge
 // Without impersonation configured (AddonClients nil), it returns the operator
 // client: unit tests run unscoped.
 //
-// When AddonClients is set but Namespace is empty: out-of-cluster runs fall back
-// to the operator client (privileged kubeconfig); in-cluster fails closed so a
+// When AddonClients is set but Namespace is empty: out-of-cluster runs use
+// LocalClient (the kubeconfig's identity, uncached); in-cluster fails closed so a
 // missing FATHOM_NAMESPACE cannot silently grant every adapter the operator SA's
 // cluster-wide powers (SKA-162).
 func (r *AddonCheckReconciler) adapterClient(ctx context.Context, addon string) (client.Client, error) {
@@ -511,8 +516,10 @@ func (r *AddonCheckReconciler) adapterClient(ctx context.Context, addon string) 
 		if impersonation.RunningInCluster() {
 			return nil, impersonation.ErrNamespaceRequiredInCluster
 		}
-		// Out-of-cluster: manager already uses a privileged kubeconfig.
-		return r.Client, nil
+		if r.LocalClient == nil {
+			return nil, errors.New("no uncached client is configured for adapters running without a namespace")
+		}
+		return r.LocalClient, nil
 	}
 	var sas corev1.ServiceAccountList
 	if err := r.List(ctx, &sas,
