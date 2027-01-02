@@ -11,12 +11,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -266,7 +268,7 @@ func TestBuildManagerOptions_InsecureMetricsHasNoFilter(t *testing.T) {
 	}
 }
 
-func TestBuildManagerOptions_CertWatchers(t *testing.T) {
+func TestBuildManagerOptions_MetricsCertIsServed(t *testing.T) {
 	scheme, err := NewScheme()
 	if err != nil {
 		t.Fatalf("NewScheme: %v", err)
@@ -276,31 +278,48 @@ func TestBuildManagerOptions_CertWatchers(t *testing.T) {
 	writeSelfSignedCert(t, dir)
 
 	opts := DefaultOptions()
-	opts.Webhook.CertPath = dir
 	opts.Metrics.CertPath = dir
 
-	_, watchers, err := BuildManagerOptions(opts, scheme)
+	mgrOpts, watchers, err := BuildManagerOptions(opts, scheme)
 	if err != nil {
 		t.Fatalf("BuildManagerOptions: %v", err)
 	}
-	if len(watchers) != 2 {
-		t.Errorf("watchers: got %d, want 2 (webhook + metrics)", len(watchers))
+	if len(watchers) != 1 {
+		t.Errorf("watchers: got %d, want 1 (metrics)", len(watchers))
+	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	for _, opt := range mgrOpts.Metrics.TLSOpts {
+		opt(tlsConfig)
+	}
+	if tlsConfig.GetCertificate == nil {
+		t.Fatal("metrics server has no GetCertificate; the configured certificate would not be served")
+	}
+	got, err := tlsConfig.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatalf("GetCertificate: %v", err)
+	}
+	want, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	if err != nil {
+		t.Fatalf("LoadX509KeyPair: %v", err)
+	}
+	if !slices.EqualFunc(got.Certificate, want.Certificate, bytes.Equal) {
+		t.Error("metrics server does not serve the certificate from metrics.cert_path")
 	}
 }
 
-func TestBuildManagerOptions_MissingWebhookCert_Errors(t *testing.T) {
+func TestBuildManagerOptions_MissingMetricsCert_Errors(t *testing.T) {
 	scheme, err := NewScheme()
 	if err != nil {
 		t.Fatalf("NewScheme: %v", err)
 	}
 	opts := DefaultOptions()
-	opts.Webhook.CertPath = filepath.Join(t.TempDir(), "missing")
+	opts.Metrics.CertPath = filepath.Join(t.TempDir(), "missing")
 
 	_, _, err = BuildManagerOptions(opts, scheme)
 	if err == nil {
-		t.Fatal("expected error for missing webhook cert")
+		t.Fatal("expected error for missing metrics cert")
 	}
-	if !strings.Contains(err.Error(), "webhook cert watcher") {
+	if !strings.Contains(err.Error(), "metrics cert watcher") {
 		t.Errorf("error wrap: %v", err)
 	}
 }

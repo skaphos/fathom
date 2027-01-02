@@ -24,9 +24,10 @@ jobs:
     # Least-privilege scopes for a signing/attesting release job:
     #   contents:write     - create the GitHub release and upload assets (install.yaml, SBOMs)
     #   packages:write      - push operator/probe/node-agent/bundle/catalog images + Helm chart to GHCR
-    #                         and the provenance attestation manifests alongside them
-    #   id-token:write      - mint the OIDC token for keyless cosign signing + provenance
-    #   attestations:write  - record build provenance via actions/attest-build-provenance
+    #                         and the provenance and SBOM attestation manifests alongside them
+    #   id-token:write      - mint the OIDC token for keyless cosign signing + attestations
+    #   attestations:write  - record build provenance (actions/attest-build-provenance) and
+    #                         SBOM attestations (actions/attest)
     permissions:
       contents: write
       packages: write
@@ -37,6 +38,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the tag is a release commit on main
+        # First on purpose: nothing may be built, pushed or signed for a tag
+        # that fails. HEAD is the tree every later step builds.
+        # It complements the tag ruleset (RELEASE.md, "Who can trigger a
+        # release").
+        run: ./scripts/check-release-commit.sh "${GITHUB_REF_NAME}" HEAD
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -158,8 +166,11 @@ jobs:
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Generate install.yaml
+        env:
+          IMG: ${{ steps.vars.outputs.img }}
         run: |
-          go -C tools tool task build-installer IMG=${{ steps.vars.outputs.img }}
+          set -euo pipefail
+          go -C tools tool task build-installer IMG="${IMG}"
 
       - name: Build and push OLM bundle
         id: bundle
@@ -224,9 +235,91 @@ jobs:
         run: go -C tools tool task fathomctl-dist VERSION="${VERSION}"
 
       # --- Supply-chain hardening (SKA-296) -------------------------------
-      # Keyless signing + build provenance + SBOMs for every published
-      # artifact. All identity comes from the job's OIDC token (id-token:
+      # Keyless signatures and build provenance for every published image and
+      # the chart, provenance for the release files, and SBOMs for the three
+      # runtime images. All identity comes from the job's OIDC token (id-token:
       # write); there are no long-lived signing keys.
+
+      - name: Install Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.58.0
+
+      - name: Generate SBOMs for the runtime images
+        # Before any signing, so a failure here leaves nothing signed. One SBOM
+        # per platform; the outputs are the platform digests they describe.
+        id: sboms
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+          VERSION: ${{ steps.vars.outputs.version }}
+          OPERATOR_REF: ${{ steps.vars.outputs.img_name }}@${{ steps.operator.outputs.digest }}
+          PROBE_REF: ${{ steps.vars.outputs.probe_name }}@${{ steps.probe.outputs.digest }}
+          NODE_AGENT_REF: ${{ steps.vars.outputs.node_agent_name }}@${{ steps.node_agent.outputs.digest }}
+        run: |
+          set -euo pipefail
+          ./scripts/generate-sboms.sh "${VERSION}" dist/sbom \
+            "${OPERATOR_REF}" "${PROBE_REF}" "${NODE_AGENT_REF}" >> "$GITHUB_OUTPUT"
+
+      # actions/attest is the successor of the deprecated actions/attest-sbom
+      # and what attest-build-provenance wraps, so an SBOM is stored, looked up
+      # and verified exactly like the provenance below. create-storage-record
+      # is off because it would need an extra artifact-metadata:write scope.
+      # These run before the images are signed, so a failed upload leaves no
+      # signed image without its SBOM.
+      - name: Attest operator image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.img_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-operator_amd64 }}
+          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest operator image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.img_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-operator_arm64 }}
+          sbom-path: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest probe image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.probe_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-probe_amd64 }}
+          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest probe image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.probe_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-probe_arm64 }}
+          sbom-path: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest node-agent image SBOM (linux/amd64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.node_agent_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_amd64 }}
+          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_amd64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest node-agent image SBOM (linux/arm64)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.vars.outputs.node_agent_name }}
+          subject-digest: ${{ steps.sboms.outputs.fathom-node-agent_arm64 }}
+          sbom-path: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}_linux_arm64.spdx.json
+          push-to-registry: true
+          create-storage-record: false
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -266,6 +359,13 @@ jobs:
           subject-path: |
             dist/fathomctl/*.tar.gz
             dist/fathomctl/*.zip
+
+      - name: Attest install.yaml and SBOM file provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/install.yaml
+            dist/sbom/*.spdx.json
 
       - name: Attest operator image provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -308,36 +408,6 @@ jobs:
           subject-name: ${{ steps.vars.outputs.chart_name }}
           subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true
-
-      - name: Prepare SBOM output directory
-        run: mkdir -p dist/sbom
-
-      - name: Generate SBOM for operator image
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: ${{ steps.vars.outputs.img }}
-          syft-version: v1.58.0
-          format: spdx-json
-          output-file: dist/sbom/fathom-operator-${{ steps.vars.outputs.version }}.spdx.json
-          upload-artifact: false
-
-      - name: Generate SBOM for probe image
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: ${{ steps.vars.outputs.probe_img }}
-          syft-version: v1.58.0
-          format: spdx-json
-          output-file: dist/sbom/fathom-probe-${{ steps.vars.outputs.version }}.spdx.json
-          upload-artifact: false
-
-      - name: Generate SBOM for node-agent image
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: ${{ steps.vars.outputs.node_agent_img }}
-          syft-version: v1.58.0
-          format: spdx-json
-          output-file: dist/sbom/fathom-node-agent-${{ steps.vars.outputs.version }}.spdx.json
-          upload-artifact: false
 
       - name: Create GitHub release with install.yaml, SBOMs, and fathomctl archives
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1

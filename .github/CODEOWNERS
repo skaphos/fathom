@@ -3,6 +3,8 @@
 
 # Keep release automation explicitly code-owner gated.
 /.github/workflows/release.yml @mfacenet
+/scripts/check-release-commit.sh @mfacenet
+/scripts/generate-sboms.sh @mfacenet
 /.github/workflows/release-pr.yml @mfacenet
 /.github/workflows/release-tag.yml @mfacenet
 /.release-please-manifest.json @mfacenet
