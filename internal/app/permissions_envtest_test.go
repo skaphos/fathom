@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,8 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/meta/testrestmapper"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -34,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/yaml"
 
+	"github.com/skaphos/fathom/internal/adapter/impersonation"
 	"github.com/skaphos/fathom/internal/controller"
 	"github.com/skaphos/fathom/internal/probe"
 )
@@ -78,6 +82,8 @@ type permissionCase struct {
 	components []string
 	// files hold the markers this case is granted, relative to internal/.
 	files []string
+	// excused explains the grants in files that no scenario requests.
+	excused map[string]string
 	// runtime builds the runtime addon-definition wiring.
 	runtime bool
 	// publish has an administrator publish definitions in place of the operator.
@@ -96,21 +102,25 @@ func permissionCases() []permissionCase {
 		{
 			name: "addoncheck", components: []string{"AddonCheck"},
 			files:     []string{"controller/addoncheck_controller.go"},
+			excused:   excuses(unusedStatusVerbs("addonchecks"), coreEvents, repeatedEvents),
 			scenarios: []permissionScenario{addonCheckScenario()},
 		},
 		{
 			name: "healthcheck", components: []string{"HealthCheck"},
 			files:     []string{"controller/healthcheck_controller.go"},
+			excused:   excuses(unusedStatusVerbs("healthchecks"), repeatedEvents),
 			scenarios: []permissionScenario{healthCheckScenario()},
 		},
 		{
 			name: "clusterhealth", components: []string{"ClusterHealth"},
 			files:     []string{"controller/clusterhealth_controller.go"},
+			excused:   excuses(unusedStatusVerbs("clusterhealths"), repeatedEvents),
 			scenarios: []permissionScenario{clusterHealthScenario()},
 		},
 		{
 			name: "retention", components: []string{"HealthReportRetention"},
 			files:     []string{"controller/healthreport_retention_controller.go"},
+			excused:   repeatedEvents,
 			scenarios: []permissionScenario{retentionScenario()},
 		},
 		{
@@ -121,12 +131,14 @@ func permissionCases() []permissionCase {
 		{
 			name: "addondefinition", components: []string{"AddonDefinition"},
 			files:     []string{"controller/addondefinition_controller.go"},
+			excused:   unusedStatusVerbs("addondefinitions"),
 			runtime:   true,
 			scenarios: []permissionScenario{definitionScenario(definitionSteps{publish: true})},
 		},
 		{
 			name: "addondefinitionbinding", components: []string{"AddonDefinitionBinding"},
 			files:     []string{"controller/addondefinitionbinding_controller.go"},
+			excused:   unusedStatusVerbs("addondefinitionbindings"),
 			runtime:   true,
 			scenarios: []permissionScenario{definitionScenario(definitionSteps{bind: true})},
 		},
@@ -136,22 +148,26 @@ func permissionCases() []permissionCase {
 			// controllers' markers do not stand in for these.
 			name: "runtime-addoncheck", components: []string{"AddonCheck"},
 			files:   []string{"controller/addoncheck_controller.go", "controller/addoncheck_runtime.go"},
+			excused: excuses(unusedStatusVerbs("addonchecks"), coreEvents, repeatedEvents),
 			runtime: true, publish: true,
 			scenarios: []permissionScenario{addonCheckScenario(), definitionScenario(definitionSteps{evaluate: true})},
 		},
 		{
 			name: "dnscheck", components: []string{"DNSCheck"},
 			files:     []string{"controller/dnscheck_controller.go"},
+			excused:   excuses(unusedStatusVerbs("dnschecks"), ownerFinalizers("dnschecks"), repeatedEvents),
 			scenarios: []permissionScenario{dnsCheckScenario(permissionNamespace), dnsCheckScenario(tenantNamespace)},
 		},
 		{
 			name: "nodecertificatecheck", components: []string{"NodeCertificateCheck"},
 			files:     []string{"controller/nodecertificatecheck_controller.go"},
+			excused:   excuses(unusedStatusVerbs("nodecertificatechecks"), ownerFinalizers("nodecertificatechecks"), repeatedEvents, agentReports),
 			scenarios: []permissionScenario{nodeCertificateScenario(permissionNamespace), nodeCertificateScenario(tenantNamespace)},
 		},
 		{
 			name: "nodehealthcheck", components: []string{"NodeHealthCheck"},
 			files:     []string{"controller/nodehealthcheck_controller.go"},
+			excused:   excuses(unusedStatusVerbs("nodehealthchecks"), ownerFinalizers("nodehealthchecks"), repeatedEvents, agentReports),
 			scenarios: []permissionScenario{nodeHealthScenario(permissionNamespace), nodeHealthScenario(tenantNamespace)},
 		},
 	}
@@ -166,7 +182,7 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 			run := env.newRun(t, tc.name, grants)
 			run.files, run.publish = tc.files, tc.publish
 			run.start(run.options(), tc.components, tc.runtime, tc.scenarios)
-			run.requireComplete(grants)
+			run.requireComplete(grants, tc.excused)
 		})
 	}
 
@@ -259,7 +275,13 @@ func TestOperatorRunsOnDeclaredPermissions(t *testing.T) {
 		}
 		// No components: Run builds its own controllers, as in production.
 		run.start(opts, nil, false, scenarios)
-		run.requireComplete(grants)
+		// The manager role is the union of the cases' markers, and so are the
+		// excuses.
+		excused := map[string]string{}
+		for _, tc := range permissionCases() {
+			maps.Copy(excused, tc.excused)
+		}
+		run.requireComplete(grants, excused)
 	})
 }
 
@@ -303,14 +325,35 @@ func TestPermissionCasesCoverEveryMarkerAndController(t *testing.T) {
 		t.Errorf("markers and config/rbac/role.yaml differ; run `task manifests`\nmarkers: %v\nrole: %v", declared, shipped)
 	}
 
-	if envtestCfg == nil {
-		t.Skip("envtest unavailable; the controller list was not checked")
+	wired := wiredControllers(t)
+	for _, name := range []string{"AddonCheck", "AddonDefinition"} {
+		if !slices.Contains(wired, name) {
+			t.Errorf("controller %s is not in the wired set %v; the inventory is incomplete", name, wired)
+		}
 	}
+	for _, name := range wired {
+		if !components[name] {
+			t.Errorf("controller %s has no permission case", name)
+		}
+	}
+}
+
+// wiredControllers names every controller the operator builds, with runtime
+// loading on. Building them needs no API server: this one refuses connections,
+// which only leaves the runtime startup inventory unresolved.
+func wiredControllers(t *testing.T) []string {
+	t.Helper()
+	writeManagerToken(t, impersonation.SAUsername(permissionNamespace, operatorAccount))
 	opts := DefaultOptions()
 	opts.Namespace = permissionNamespace
+	opts.RuntimeLoading.Enabled = true
 	// The manager opens its probe listener when it is built, and this one is
 	// never started, so nothing would close it.
 	opts.HealthProbeBindAddress = "0"
+	wiring, reason := newRuntimeWiring(opts)
+	if wiring == nil {
+		t.Fatalf("runtime wiring unavailable: %s", reason)
+	}
 	scheme, err := NewScheme()
 	if err != nil {
 		t.Fatal(err)
@@ -320,24 +363,31 @@ func TestPermissionCasesCoverEveryMarkerAndController(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgrOpts.LeaderElection = false
-	mgr, err := ctrl.NewManager(envtestCfg, mgrOpts)
+	mgrOpts.MapperProvider = func(*rest.Config, *http.Client) (meta.RESTMapper, error) {
+		return testrestmapper.TestOnlyStaticRESTMapper(scheme), nil
+	}
+	mgr, err := ctrl.NewManager(&rest.Config{Host: "http://127.0.0.1:1"}, mgrOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	controllers, err := DefaultControllers(mgr, opts)
+	controllers, err := defaultControllers(mgr, opts, wiring)
 	if err != nil {
 		t.Fatal(err)
 	}
+	names := make([]string, 0, len(controllers))
 	for _, c := range controllers {
-		if name := componentName(c); !components[name] {
-			t.Errorf("controller %s has no permission case", name)
-		}
+		names = append(names, componentName(c))
 	}
+	return names
 }
 
-// componentName names a built-in controller.
+// componentName names a controller by its reconciler.
 func componentName(s Setupper) string {
-	name := strings.TrimPrefix(fmt.Sprintf("%T", s), "*controller.")
+	var reconciler any = s
+	if wrapped, ok := s.(contextSetupper); ok {
+		reconciler = wrapped.reconciler
+	}
+	name := strings.TrimPrefix(fmt.Sprintf("%T", reconciler), "*controller.")
 	return strings.TrimSuffix(name, "Reconciler")
 }
 
@@ -657,11 +707,6 @@ func (r *permissionRun) start(opts Options, components []string, withRuntime boo
 			if r.publish {
 				r.publisher <- wiring.definitions
 			}
-			if wiring != nil {
-				// attach hides these two behind a function type.
-				named["AddonDefinition"] = setupWithContext(wiring.definitions.SetupWithManager)
-				named["AddonDefinitionBinding"] = setupWithContext(wiring.bindings.SetupWithManager)
-			}
 			var kept []Setupper
 			for _, name := range components {
 				if name == "Sweeper" {
@@ -819,27 +864,17 @@ For a request made as a reader account, extend RBACRules in its adapter, then ru
 		strings.Join(refused, "\n"), where)
 }
 
-// requireComplete waits until every grant was requested, apart from
-// notRequested, then stops the operator and requires that nothing was refused.
-func (r *permissionRun) requireComplete(grants map[grant]bool) {
+// requireComplete waits until every grant was requested, apart from the excused
+// ones, then stops the operator and requires that nothing was refused.
+func (r *permissionRun) requireComplete(grants map[grant]bool, excused map[string]string) {
 	r.Helper()
-	missing := func() []string {
-		requested := r.audit().requested
-		var out []string
-		for g := range grants {
-			if !requested[g] && !excused(g, requested) {
-				out = append(out, g.String())
-			}
-		}
-		slices.Sort(out)
-		return out
-	}
+	missing := func() []string { return unexplained(grants, r.audit().requested, excused) }
 	for deadline := time.Now().Add(r.wait); len(missing()) > 0 && time.Now().Before(deadline); {
 		r.requireNoneRefused()
 		time.Sleep(200 * time.Millisecond)
 	}
 	if m := missing(); len(m) > 0 {
-		r.Errorf("declared but never requested; extend the scenario, or explain it in notRequested:\n%s", strings.Join(m, "\n"))
+		r.Errorf("declared but never requested; extend the scenario, or explain it in the case's excused:\n%s", strings.Join(m, "\n"))
 	}
 	// Stopping makes requests too.
 	r.stop()

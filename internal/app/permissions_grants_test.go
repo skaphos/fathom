@@ -113,30 +113,101 @@ func loadManagerRole(t *testing.T) *rbacv1.ClusterRole {
 	return role
 }
 
-// notRequested lists grants no scenario requests, and why. A name ending in
-// "/status" or "/finalizers" stands for that subresource of every kind.
-var notRequested = map[string]string{
-	"get /status":                "no code path requests this; kept pending the decision in spec 016 T064",
-	"patch /status":              "no code path requests this; kept pending the decision in spec 016 T064",
-	"create events":              "no code path requests this through the manager role; kept pending the decision in spec 016 T064",
-	"patch events":               "no code path requests this through the manager role; kept pending the decision in spec 016 T064",
-	"patch events.events.k8s.io": "the recorder patches only when an event repeats for an unchanged object",
-	"update /finalizers":         "not a request: admission checks it when a dependent is written (see control/no-finalizers)",
-	"create configmaps":          "escalation prevention: the operator grants it to node-agents, and the API server refuses the Role without it",
+// The excuses below explain grants a case declares but never requests. Each case
+// lists its own: what one controller is excused for, another must not declare
+// unused.
+
+const pendingT064 = "kept pending the decision in spec 016 T064"
+
+// unusedStatusVerbs excuses the two verbs of a kind's status subresource that no
+// code path requests. Status is written with update.
+func unusedStatusVerbs(resource string) map[string]string {
+	reason := "no code path requests this; " + pendingT064
+	return map[string]string{
+		grant{"get", "fathom.skaphos.io", resource + "/status"}.String():   reason,
+		grant{"patch", "fathom.skaphos.io", resource + "/status"}.String(): reason,
+	}
 }
 
-// excused reports whether a grant needs no request of its own. Kinds read
-// through the cache are granted get, list and watch together, and a watch
-// excuses the other two. This suite does not verify that those are needed: its
-// API server streams the initial list over the watch, where others need list.
-func excused(g grant, requested map[grant]bool) bool {
-	if (g.verb == "get" || g.verb == "list") && requested[grant{"watch", g.group, g.resource}] {
-		return true
+// ownerFinalizers excuses a grant that is checked without a request.
+func ownerFinalizers(resource string) map[string]string {
+	return map[string]string{
+		grant{"update", "fathom.skaphos.io", resource + "/finalizers"}.String(): "admission checks it when a dependent is written (see control/no-finalizers)",
 	}
-	name := g.String()
-	if _, sub, ok := strings.Cut(g.resource, "/"); ok {
-		name = g.verb + " /" + sub
+}
+
+var (
+	repeatedEvents = map[string]string{
+		"patch events.events.k8s.io": "the recorder patches only when an event repeats for an unchanged object",
 	}
-	_, ok := notRequested[name]
-	return ok
+	coreEvents = map[string]string{
+		"create events": "no code path requests this through the manager role; " + pendingT064,
+		"patch events":  "no code path requests this through the manager role; " + pendingT064,
+	}
+	agentReports = map[string]string{
+		"create configmaps": "escalation prevention: the operator grants it to node-agents, and the API server refuses the Role without it",
+	}
+)
+
+func excuses(parts ...map[string]string) map[string]string {
+	all := map[string]string{}
+	for _, part := range parts {
+		maps.Copy(all, part)
+	}
+	return all
+}
+
+// unexplained lists the grants that were neither requested nor excused. Kinds
+// read through the cache are granted get, list and watch together, and a watch
+// in the same run excuses the other two. This suite does not verify that those
+// are needed: its API server streams the initial list over the watch, where
+// others need list.
+func unexplained(grants, requested map[grant]bool, excused map[string]string) []string {
+	var out []string
+	for g := range grants {
+		cached := (g.verb == "get" || g.verb == "list") && requested[grant{"watch", g.group, g.resource}]
+		if _, ok := excused[g.String()]; !ok && !cached && !requested[g] {
+			out = append(out, g.String())
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// staleExcuses lists the excuses for grants that are not declared.
+func staleExcuses(grants map[grant]bool, excused map[string]string) []string {
+	declared := map[string]bool{}
+	for g := range grants {
+		declared[g.String()] = true
+	}
+	var out []string
+	for name := range excused {
+		if !declared[name] {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// An excuse holds for the case that lists it and no other.
+func TestExcusesBelongToTheirCase(t *testing.T) {
+	createConfigMaps := grant{"create", "", "configmaps"}
+	for _, tc := range permissionCases() {
+		grants := markerGrants(t, tc.files...)
+		if stale := staleExcuses(grants, tc.excused); len(stale) > 0 {
+			t.Errorf("case %s excuses grants its files do not declare: %s", tc.name, strings.Join(stale, ", "))
+		}
+		if grants[createConfigMaps] {
+			continue
+		}
+		// A controller that takes up a grant another is excused for.
+		grants[createConfigMaps] = true
+		if got := unexplained(grants, nil, tc.excused); !slices.Contains(got, createConfigMaps.String()) {
+			t.Errorf("case %s accepts an unused %s", tc.name, createConfigMaps)
+		}
+	}
+	if got := staleExcuses(map[grant]bool{}, agentReports); !slices.Equal(got, []string{createConfigMaps.String()}) {
+		t.Errorf("staleExcuses = %v, want the one excuse without a grant", got)
+	}
 }

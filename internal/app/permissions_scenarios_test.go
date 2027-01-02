@@ -677,7 +677,7 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 		r.requireRequested(auditRequest{grant: grant{"get", "", "nodes"}, name: node.Name})
 	}
 
-	// Drift, then a run-now token, which also changes the DaemonSet template.
+	// Drift, then run-now tokens, which also change the DaemonSet template.
 	sa := &corev1.ServiceAccount{ObjectMeta: meta}
 	r.edit(sa, func() { delete(sa.Labels, nodecert.LabelSourceName) })
 	np := &networkingv1.NetworkPolicy{ObjectMeta: meta}
@@ -689,15 +689,20 @@ func (r *permissionRun) playNodeAgent(check client.Object, kind, agent string, r
 	r.edit(role, func() { role.Rules = nil })
 	r.edit(policy, func() { policy.Labels = nil })
 	r.edit(policyBinding, func() { policyBinding.Labels = nil })
-	if !r.get(ds) {
-		r.Fatal("the agent DaemonSet is gone")
-	}
-	generation := ds.Generation
-	r.runNow(check, "drift")
+	// The operator replaces the DaemonSet when its policy repair meets a conflict,
+	// so new tokens follow until one updates the DaemonSet in place.
+	updated := auditRequest{grant: grant{"update", "apps", "daemonsets"}, namespace: namespace, name: agent}
+	token, tokens, next := "", 0, time.Now()
 	r.eventually("the drift to be repaired", func() bool {
-		return r.get(sa) && r.get(np) && r.get(binding) && r.get(role) && r.get(policy) && r.get(policyBinding) &&
+		if !time.Now().Before(next) && !r.audit().has(updated) {
+			tokens++
+			token, next = fmt.Sprintf("drift-%d", tokens), time.Now().Add(3*time.Second)
+			r.runNow(check, token)
+		}
+		return r.audit().has(updated) && r.get(ds) && ds.Spec.Template.Annotations[fathomv1.AnnotationRunNow] == token &&
+			r.get(sa) && r.get(np) && r.get(binding) && r.get(role) && r.get(policy) && r.get(policyBinding) &&
 			sa.Labels[nodecert.LabelSourceName] != "" && len(np.Spec.Egress) > 0 && len(binding.Subjects) > 0 &&
-			r.get(ds) && ds.Generation > generation && len(role.Rules) > 0 && len(policy.Labels) > 0 && len(policyBinding.Labels) > 0
+			len(role.Rules) > 0 && len(policy.Labels) > 0 && len(policyBinding.Labels) > 0
 	})
 
 	// A RoleBinding the check does not own stops provisioning.

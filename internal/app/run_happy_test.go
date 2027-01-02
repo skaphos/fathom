@@ -8,6 +8,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,10 +44,16 @@ func TestMain(m *testing.M) {
 
 	cfg, err := env.Start()
 	if err != nil {
-		// envtest startup can fail when KUBEBUILDER_ASSETS is unset (e.g.,
-		// `go test ./...` without the Taskfile wrapper). Skip the envtest-
-		// dependent tests rather than fail the whole package — the unit
-		// tests that don't need envtest still run.
+		// A partly started control plane would outlive the test binary.
+		_ = env.Stop()
+		if envtestRequired() {
+			fmt.Fprintf(os.Stderr, "envtest is configured but did not start: %v\n", err)
+			os.Exit(1)
+		}
+		// `go test ./...` without the Taskfile wrapper has no envtest binaries.
+		// Skip the envtest-dependent tests rather than fail the whole package —
+		// the unit tests that don't need envtest still run.
+		fmt.Fprintf(os.Stderr, "envtest is not configured; tests that need it are skipped: %v\n", err)
 		envtestCfg = nil
 	} else {
 		envtestCfg = cfg
@@ -57,6 +64,13 @@ func TestMain(m *testing.M) {
 		_ = env.Stop()
 	}
 	os.Exit(code)
+}
+
+// envtestRequired reports whether a missing API server is a failure: in CI, and
+// wherever envtest binaries are configured. Skipping there would let a broken
+// setup pass without running the tests.
+func envtestRequired() bool {
+	return os.Getenv("KUBEBUILDER_ASSETS") != "" || os.Getenv("CI") != "" || firstEnvtestBinaryDir() != ""
 }
 
 func firstEnvtestBinaryDir() string {
