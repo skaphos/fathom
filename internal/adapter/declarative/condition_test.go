@@ -168,6 +168,24 @@ func TestCondition_StatusOutcomes(t *testing.T) {
 	}
 }
 
+// A status that StatusOutcomes scores as Pass is as stale as the expected one.
+func TestCondition_StaleGenerationOfAPassingStatus(t *testing.T) {
+	cc := widgetCheck()
+	cc.StatusOutcomes = map[string]adapter.Outcome{"Unknown": adapter.OutcomePass}
+	cc.WarnOnStaleGeneration = true
+	for observed, want := range map[int64]adapter.Outcome{2: adapter.OutcomeWarn, 3: adapter.OutcomePass} {
+		obj := widget("default", "w", "", "")
+		obj.SetGeneration(3)
+		obj.Object["status"] = map[string]any{"conditions": []any{
+			map[string]any{"type": "Ready", "status": "Unknown", "observedGeneration": observed},
+		}}
+		got := cc.scoreObject(EvalContext{}, obj, adapter.OutcomeFail, adapter.OutcomeFail, time.Now())
+		if got.Outcome != want {
+			t.Errorf("generation %d: %s (%s), want %s", observed, got.Outcome, got.Summary, want)
+		}
+	}
+}
+
 func TestCondition_WarnOnStaleGeneration(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

@@ -927,10 +927,12 @@ of ten is 1 of 20 checks, or 5%.
 
 Limits to know about:
 
-- **Around 2,000 instances per check.** Each instance adds about 700 bytes to the
-  `HealthReport`, and a report larger than etcd's default 1.5 MiB request limit
-  cannot be stored. Above that, split the scan across several `AddonCheck`s with
-  `namespaces` on `instance_health`.
+- **Report size:** each instance adds two results, about 700 bytes together, so
+  beyond about 700 instances the report
+  [no longer holds every result](monitoring.md#reports-of-very-large-checks). The
+  worst are kept, and the verdict and `failRatio` still cover all of them. To see
+  every result, split the scan across several `AddonCheck`s with `namespaces` on
+  `instance_health`.
 - **Paused resources are not flagged.** The operator reports `Reconciled=True`
   for a resource with `spec.paused: true` but does not apply its spec changes.
   `Available` still reflects the running pods.
