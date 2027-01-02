@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.8.0](https://github.com/skaphos/fathom/compare/v0.7.0...v0.8.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **helm:** the chart, `fathomctl` and the OLM bundle refuse clusters older than Kubernetes 1.35. Upgrade Kubernetes first; the installed release keeps running. See RELEASE.md, Minimum Kubernetes version.
+* **config:** the operator exits at startup with "unknown flag" if `--webhook-cert-path`, `--webhook-cert-name` or `--webhook-cert-key` is set. They never configured a webhook. Remove them from the operator's arguments (Helm `extraArgs`) before upgrading. The matching config keys and `FATHOM_WEBHOOK_CERT_*` variables are ignored.
+
+### Features
+
+* **adapter:** add a Velero check ([#466](https://github.com/skaphos/fathom/issues/466)) ([a98f398](https://github.com/skaphos/fathom/commit/a98f39876d5fccc394148f7fbd45c312307ec8f2))
+* **release:** attach the CRDs to the GitHub Release as crds.yaml ([#471](https://github.com/skaphos/fathom/issues/471)) ([e91b1bd](https://github.com/skaphos/fathom/commit/e91b1bd63eeff35194d70e2ed4277e961cdafbcc))
+
+
+### Bug Fixes
+
+* **adapter:** correct misleading KEDA, Istio and cert-manager results ([#473](https://github.com/skaphos/fathom/issues/473)) ([53a3ab0](https://github.com/skaphos/fathom/commit/53a3ab037a82d7553ed6c3372852b1e24031b1ec))
+* **config:** remove the unused webhook flags ([#454](https://github.com/skaphos/fathom/issues/454)) ([6ed56ca](https://github.com/skaphos/fathom/commit/6ed56ca739ede2b73664593aafbc23f76a620cec))
+* **config:** stop using the webhook options and deprecate their flags ([#450](https://github.com/skaphos/fathom/issues/450)) ([ba4e4cf](https://github.com/skaphos/fathom/commit/ba4e4cfa17cdc63aee2e02432e8057391d429ec0))
+* **controller:** keep a run-now request pending until its run finishes ([#460](https://github.com/skaphos/fathom/issues/460)) ([db83961](https://github.com/skaphos/fathom/commit/db839615309ec94f6e3731a2f9c9b1f85f97f9cd))
+* **dnscheck:** run once per spec.interval, not on every reconcile ([#479](https://github.com/skaphos/fathom/issues/479)) ([61d35cb](https://github.com/skaphos/fathom/commit/61d35cbd8c11d872f54a05f6efb8a17992cc10c4))
+* **fathomctl:** count every changed result of a target in reports ([#457](https://github.com/skaphos/fathom/issues/457)) ([19f68db](https://github.com/skaphos/fathom/commit/19f68db6a4e6cc7a569eabf62bfbc3a3e8b30d2e))
+* **fathomctl:** never overwrite an export and refuse to purge while a resource is held ([#475](https://github.com/skaphos/fathom/issues/475)) ([05c1e48](https://github.com/skaphos/fathom/commit/05c1e480e7c74ba489d8f1fbb0165a3d7dc6345a))
+* **helm:** support Kubernetes 1.35 and later ([#456](https://github.com/skaphos/fathom/issues/456)) ([909cceb](https://github.com/skaphos/fathom/commit/909ccebd108240139b0c0b939b5b2bbe0e5bfda3))
+* **rbac:** declare every permission each controller uses ([#464](https://github.com/skaphos/fathom/issues/464)) ([29bcd27](https://github.com/skaphos/fathom/commit/29bcd271cc1ad106edd0086653d0219f7f160830))
+* **rbac:** remove operator write verbs no client call uses ([#434](https://github.com/skaphos/fathom/issues/434)) ([2de0fda](https://github.com/skaphos/fathom/commit/2de0fdaa91924daa811e58550a922a25cbcd5e33))
+* **rbac:** trim adapter reader roles to the verbs they use ([#452](https://github.com/skaphos/fathom/issues/452)) ([fe1ece0](https://github.com/skaphos/fathom/commit/fe1ece01c0d5f58406d865e47266c317c3b5af31))
+
+
+### Performance
+
+* **adapter:** page lists in built-in declarative adapters ([#455](https://github.com/skaphos/fathom/issues/455)) ([b338560](https://github.com/skaphos/fathom/commit/b338560392964c9be0cf4faff0c229221edb419e))
+
 ## [0.7.0](https://github.com/skaphos/fathom/compare/v0.6.0...v0.7.0) (2026-12-13)
 
 
