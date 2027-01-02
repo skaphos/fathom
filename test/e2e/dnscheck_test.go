@@ -37,6 +37,7 @@ type dnsCheckPod struct {
 		Name            string            `json:"name"`
 		Namespace       string            `json:"namespace"`
 		Labels          map[string]string `json:"labels"`
+		Created         time.Time         `json:"creationTimestamp"`
 		OwnerReferences []struct {
 			APIVersion string `json:"apiVersion"`
 			Kind       string `json:"kind"`

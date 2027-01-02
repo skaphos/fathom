@@ -156,4 +156,8 @@ var _ = Describe("CoreDNS AddonCheck", Ordered, Label(utils.CoreLabel, "coredns"
 			expectPodResults(g, report, "system_health", corednsAddonNS, "")
 		})
 	})
+
+	It("should delete the probe Pods it launches", func() {
+		expectProbePodsDeleted("coredns", corednsSampleName, corednsNamespace, "fathom-dns-")
+	})
 })

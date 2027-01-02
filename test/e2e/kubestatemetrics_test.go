@@ -146,4 +146,14 @@ var _ = Describe("kube-state-metrics AddonCheck", Ordered, Label("kube-state-met
 	It("should report no Error result under its own role", func() {
 		eventuallyNoErrorResults(ksmSampleName, ksmSampleNS)
 	})
+
+	It("should delete the probe Pods it launches", func() {
+		expectProbePodsDeleted("kube-state-metrics", ksmSampleName, ksmSampleNS, "fathom-ksm-")
+	})
+
+	It("may read the StatefulSet of a sharded install", func() {
+		// The adapter reads it only when there is no Deployment, which this
+		// fixture never lacks, so no result would show a missing grant.
+		Expect(rbacCanI(addonServiceAccount("kube-state-metrics"), "get", "statefulsets.apps", "-n", "kube-system")).To(Equal("yes"))
+	})
 })
