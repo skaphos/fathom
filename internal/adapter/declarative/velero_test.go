@@ -374,3 +374,18 @@ func TestVelero_RBACIsReadOnlyWithoutSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestVelero_LongestBackupGrace(t *testing.T) {
+	for grace, want := range map[string]adapter.Outcome{"128h": adapter.OutcomePass, "144h": adapter.OutcomeError} {
+		res, err := NewVeleroEngine().Run(context.Background(), adapter.Request{
+			Client: newFakeClient(t, veleroSchedule("s", "Enabled", false), veleroBackup("b", "s", "Completed", time.Hour)),
+			Logger: logr.Discard(),
+			Policy: map[adapter.Family]adapter.FamilyPolicy{"backup_health": {Enabled: true, Thresholds: map[string]string{"backupGrace": grace}}},
+		})
+		if err != nil || len(res.Checks) != 1 || res.Checks[0].Outcome != want {
+			t.Errorf("backupGrace %s: %#v, %v; want %s", grace, res.Checks, err, want)
+		} else if want == adapter.OutcomeError && !strings.Contains(res.Checks[0].Summary, "backupGrace must be at most 128h") {
+			t.Errorf("backupGrace %s: %q does not name the limit", grace, res.Checks[0].Summary)
+		}
+	}
+}

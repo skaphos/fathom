@@ -126,7 +126,8 @@ func (h *runHistory) sinceUsable(t time.Time) bool {
 // always-failing schedule at the same count while its next run is in progress.
 //
 // Gaps between unfinished runs are not looked for. One longer than maxGap means a
-// run unfinished for that long, which is worth a Fail already.
+// run unfinished for that long, and maxGrace sees to it that this is stuck, which
+// is a Fail already.
 func (h *runHistory) recentFailures(maxGap time.Duration) int {
 	oldestLinked := h.oldestUnfinished
 	n := 0
@@ -226,10 +227,20 @@ func (sc ScheduledRunCheck) Evaluate(ec EvalContext) ([]adapter.CheckResult, err
 // runLimits are the time limits resolved from policy. A zero maxAge is off.
 type runLimits struct{ grace, maxAge time.Duration }
 
+// maxGrace is the longest grace period for which recentFailures is exact: a run
+// that is not stuck is then younger than FirstRunGrace, so there is no gap longer
+// than that between unfinished runs.
+func (sc ScheduledRunCheck) maxGrace() time.Duration {
+	return sc.FirstRunGrace / stuckFailFactor
+}
+
 func (sc ScheduledRunCheck) limits(policy adapter.FamilyPolicy) (runLimits, error) {
 	limits := runLimits{grace: durationThreshold(policy, sc.GraceThresholdKey, sc.DefaultGrace)}
 	if limits.grace == 0 {
 		limits.grace = sc.DefaultGrace // Zero would fail every run as it starts.
+	}
+	if limits.grace > sc.maxGrace() {
+		return runLimits{}, fmt.Errorf("threshold %s must be at most %s", sc.GraceThresholdKey, sc.maxGrace())
 	}
 	raw, set := policy.Thresholds[sc.MaxAgeThresholdKey]
 	if sc.MaxAgeThresholdKey == "" || !set {
@@ -359,6 +370,9 @@ func (sc ScheduledRunCheck) fold(h *runHistory, run *unstructured.Unstructured, 
 	if submitted.Sub(now) > clockSkewGrace {
 		h.ignoredFuture++
 		return
+	}
+	if submitted.After(now) {
+		submitted = now // Within clock skew: just submitted.
 	}
 	achieved, finished := sc.RunPhases[phase]
 	done := finishedRun{submitted: submitted, phase: phase, complete: achieved == adapter.OutcomePass}

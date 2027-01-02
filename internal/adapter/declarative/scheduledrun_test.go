@@ -484,6 +484,7 @@ func TestNewEngine_ScheduledRunValidation(t *testing.T) {
 		"no run label":       func(s *ScheduledRunCheck) { s.RunScheduleLabel = "" },
 		"no phases":          func(s *ScheduledRunCheck) { s.RunPhases = nil },
 		"no grace":           func(s *ScheduledRunCheck) { s.DefaultGrace = 0 },
+		"grace too long":     func(s *ScheduledRunCheck) { s.DefaultGrace = s.FirstRunGrace/stuckFailFactor + 1 },
 		"no first-run grace": func(s *ScheduledRunCheck) { s.FirstRunGrace = 0 },
 	} {
 		if err := build(mutate); err == nil {

@@ -746,8 +746,8 @@ backups may have expired in between:
 | New schedule, nothing submitted yet | `Pass` |
 | No schedules | `Skipped` |
 
-If Fathom cannot list an object kind, or `maxBackupAge` is empty or not a duration,
-the family reports `Error`.
+If Fathom cannot list an object kind, `maxBackupAge` is empty or not a
+duration, or `backupGrace` is longer than `128h`, the family reports `Error`.
 
 Velero reports `PartiallyFailed` when single items or hooks fail, so one broken
 workload is a `Warn` and never fails the add-on. On-demand backups are not scored,
@@ -789,7 +789,9 @@ then reads only the backups of the schedules it picks.
 - **Long backups:** `backupGrace` also counts from submission. Raise it if a backup,
   with its time in the queue, normally takes longer than 4 hours. A zero or
   unreadable value silently means `4h`, while a bad `maxBackupAge` is an `Error`,
-  because that limit is off by default and ignoring it would hide the mistake.
+  because that limit is off by default and ignoring it would hide the mistake. The
+  longest `backupGrace` is `128h` (six times that is the 32-day window); a longer
+  one is an `Error`.
 - **Shared storage:** clusters that share a storage location see each other's
   `Backup` objects. Give their schedules different names, or one cluster's backups
   can hide another's failures.

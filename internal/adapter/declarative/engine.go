@@ -161,6 +161,11 @@ func NewEngine(def AddonDefinition) (*Engine, error) {
 				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ScheduledRunCheck with no run label, run phases, or grace periods", def.AddonType, f.Name, s.Kind)
 			}
 		}
+		for _, s := range f.ScheduledRuns {
+			if s.DefaultGrace > s.maxGrace() {
+				return nil, fmt.Errorf("declarative: adapter %q family %q has a %s ScheduledRunCheck whose DefaultGrace exceeds %s", def.AddonType, f.Name, s.Kind, s.maxGrace())
+			}
+		}
 		for _, a := range f.Annotations {
 			if a.APIVersion == "" || a.Kind == "" {
 				return nil, fmt.Errorf("declarative: adapter %q family %q has an AnnotationStalenessCheck with no APIVersion/Kind", def.AddonType, f.Name)

@@ -165,90 +165,142 @@ func TestScheduledRun_ManyRuns(t *testing.T) {
 
 // expectedOutcome scores runs from the full list, the way the rules read. It is the
 // reference for the fixed-size summary. All runs are usable, failed, or unfinished.
-func expectedOutcome(sc ScheduledRunCheck, runs []*unstructured.Unstructured, submitted, now time.Time) adapter.Outcome {
+func expectedOutcome(sc ScheduledRunCheck, runs []*unstructured.Unstructured, grace time.Duration, submitted, now time.Time) adapter.Outcome {
 	type item struct {
-		at    time.Time
-		phase string
+		at   time.Time
+		rank int // worse is higher
 	}
-	rank := map[string]int{"Done": 0, "Partial": 1, "Broken": 2, "Going": 3}
 	var all []item
 	for _, r := range runs {
-		at, _ := time.Parse(time.RFC3339, nestedText(r, sc.RunStartedPath))
-		all = append(all, item{at, nestedText(r, sc.RunPhasePath)})
+		// The earlier of creation and start, and never in the future.
+		at := now
+		for _, t := range []string{nestedText(r, []string{"metadata", "creationTimestamp"}), nestedText(r, sc.RunStartedPath)} {
+			if ts, err := time.Parse(time.RFC3339, t); err == nil && ts.Before(at) {
+				at = ts
+			}
+		}
+		rank := map[string]int{"Done": 0, "Partial": 1, "Broken": 2, "Going": 3}[nestedText(r, sc.RunPhasePath)]
+		all = append(all, item{at, rank})
 	}
 	slices.SortFunc(all, func(a, b item) int { // newest first
 		if c := b.at.Compare(a.at); c != 0 {
 			return c
 		}
-		return rank[b.phase] - rank[a.phase]
+		return b.rank - a.rank
 	})
 	since := all
-	usable := slices.IndexFunc(all, func(i item) bool { return rank[i.phase] < 2 })
+	usable := slices.IndexFunc(all, func(i item) bool { return i.rank < 2 })
 	if usable >= 0 {
 		since = all[:usable]
 	} else if !submitted.IsZero() && (len(all) == 0 || all[0].at.Before(submitted.Add(-clockSkewGrace))) {
 		return adapter.OutcomeWarn
 	}
-	failures, inReach := 0, true
+	failures, linked := 0, true
 	var oldest time.Duration
 	for i, r := range since {
 		if usable < 0 && i > 0 && since[i-1].at.Sub(r.at) > sc.FirstRunGrace {
-			inReach = false
+			linked = false
 		}
-		if r.phase == "Broken" && inReach {
+		if r.rank == 2 && linked {
 			failures++
 		}
-		if r.phase == "Going" {
+		if r.rank == 3 {
 			oldest = max(oldest, now.Sub(r.at))
 		}
 	}
 	switch {
-	case failures > 1, oldest > stuckFailFactor*sc.DefaultGrace:
+	case failures > 1, oldest > 6*grace:
 		return adapter.OutcomeFail
-	case failures == 1, oldest > sc.DefaultGrace, usable < 0, all[usable].phase == "Partial":
+	case failures == 1, oldest > grace, usable < 0, all[usable].rank == 1:
 		return adapter.OutcomeWarn
 	}
 	return adapter.OutcomePass
 }
 
+// The fixed-size summary must give the full history's outcome for every grace the
+// check accepts, up to and including the longest, whatever the runs look like.
 func TestScheduledRun_SummaryMatchesFullHistory(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	sc := planCheck()
-	seen := map[adapter.Outcome]int{}
-	for i := range 20000 {
-		now := time.Now()
-		var runs []*unstructured.Unstructured
-		phases := []string{"Going", "Broken", "Broken", "Done", "Partial"}
-		if rng.IntN(2) == 0 {
-			phases = phases[:3] // Nothing usable.
-		}
-		for j := range rng.IntN(7) {
-			// Few distinct ages, so that runs tie and gaps straddle the limits.
-			age := []time.Duration{0, 30 * time.Minute, 2 * time.Hour, 5 * time.Hour, 7 * time.Hour,
-				100 * time.Hour, 230 * time.Hour, 300 * time.Hour, 460 * time.Hour, 700 * time.Hour}[rng.IntN(10)]
-			runs = append(runs, planRun(strconv.Itoa(j), "p", phases[rng.IntN(len(phases))], age+30*time.Second))
-		}
-		s := scheduleState{created: now.Add(-1000 * time.Hour), phase: "Enabled"}
-		if rng.IntN(2) == 0 {
-			s.submitted = now.Add(-[]time.Duration{time.Minute, 7 * time.Hour, 300 * time.Hour}[rng.IntN(3)])
-		}
-		limits := runLimits{grace: sc.DefaultGrace}
-		h := &runHistory{}
-		for _, r := range runs {
-			sc.fold(h, r, limits, now)
-		}
-		got, summary, _ := sc.score(s, h, limits, now)
-		if want := expectedOutcome(sc, runs, s.submitted, now); got != want {
-			var desc []string
-			for _, r := range runs {
-				desc = append(desc, nestedText(r, sc.RunPhasePath)+"@"+nestedText(r, sc.RunStartedPath))
+	longest := sc.FirstRunGrace / stuckFailFactor
+	for _, grace := range []time.Duration{time.Minute, time.Hour, 7 * time.Hour, 24 * time.Hour, longest - time.Minute, longest} {
+		t.Run(grace.String(), func(t *testing.T) {
+			limits, err := sc.limits(adapter.FamilyPolicy{Thresholds: map[string]string{"grace": grace.String()}})
+			if err != nil || limits.grace != grace {
+				t.Fatalf("limits = %+v, %v", limits, err)
 			}
-			t.Fatalf("case %d: %s %q, want %s\nsubmitted %v\n%s", i, got, summary, want, s.submitted, strings.Join(desc, "\n"))
-		}
-		seen[got]++
+			now := time.Now().Truncate(time.Second)
+			// Ages on both sides of every limit, in a pool small enough that runs tie.
+			ages := []time.Duration{-clockSkewGrace, 0}
+			for _, limit := range []time.Duration{grace, 6 * grace, sc.FirstRunGrace, sc.FirstRunGrace + grace, 2 * sc.FirstRunGrace} {
+				ages = append(ages, limit-time.Second, limit, limit+time.Second)
+			}
+			age := func() time.Duration {
+				if rng.IntN(4) == 0 {
+					return time.Duration(rng.Int64N(int64(3 * sc.FirstRunGrace))).Truncate(time.Second)
+				}
+				return ages[rng.IntN(len(ages))]
+			}
+			seen := map[adapter.Outcome]int{}
+			for i := range 20000 {
+				phases := []string{"Going", "Broken", "Broken", "Done", "Partial"}
+				if rng.IntN(3) > 0 {
+					phases = phases[:3] // Nothing usable.
+				}
+				var runs []*unstructured.Unstructured
+				for range rng.IntN(7) {
+					run := planRun("r", "p", phases[rng.IntN(len(phases))], 0)
+					unstructured.RemoveNestedField(run.Object, "status", "started")
+					created := age()
+					run.SetCreationTimestamp(metav1.NewTime(now.Add(-created)))
+					switch rng.IntN(3) {
+					case 0: // Started after waiting in the queue.
+						started := created - time.Duration(rng.Int64N(int64(6*grace))).Truncate(time.Second)
+						_ = unstructured.SetNestedField(run.Object, now.Add(-started).UTC().Format(time.RFC3339), "status", "started")
+					case 1: // Re-created from elsewhere, or started at once.
+						_ = unstructured.SetNestedField(run.Object, now.Add(-max(created, age())).UTC().Format(time.RFC3339), "status", "started")
+					}
+					runs = append(runs, run)
+				}
+				s := scheduleState{created: now.Add(-10 * sc.FirstRunGrace), phase: "Enabled"}
+				if rng.IntN(3) == 0 {
+					s.submitted = now.Add(-age())
+				}
+				h := &runHistory{}
+				for _, r := range runs {
+					sc.fold(h, r, limits, now)
+				}
+				got, summary, _ := sc.score(s, h, limits, now)
+				if want := expectedOutcome(sc, runs, grace, s.submitted, now); got != want {
+					var desc []string
+					for _, r := range runs {
+						desc = append(desc, fmt.Sprintf("%s created %s started %s", nestedText(r, sc.RunPhasePath),
+							r.GetCreationTimestamp().UTC().Format(time.RFC3339), nestedText(r, sc.RunStartedPath)))
+					}
+					t.Fatalf("case %d: %s %q, want %s\nnow %v, submitted %v\n%s", i, got, summary, want, now.UTC(), s.submitted.UTC(), strings.Join(desc, "\n"))
+				}
+				seen[got]++
+			}
+			if len(seen) != 3 {
+				t.Errorf("covered %v, want Pass, Warn, and Fail", seen)
+			}
+		})
 	}
-	if len(seen) != 3 {
-		t.Errorf("covered %v, want Pass, Warn, and Fail", seen)
+}
+
+// Above the longest grace the summary could count failures from before a gap, so
+// such a value is refused.
+func TestScheduledRun_RejectsGraceBeyondSummary(t *testing.T) {
+	sc := planCheck() // FirstRunGrace is 240h.
+	runs := []clientObject{plan("p", 1000*time.Hour),
+		planRun("a", "p", "Broken", time.Hour), planRun("b", "p", "Broken", 250*time.Hour), planRun("c", "p", "Going", 260*time.Hour)}
+	for grace, want := range map[string]adapter.Outcome{"40h": adapter.OutcomeFail, "40h1s": adapter.OutcomeError, "45h": adapter.OutcomeError} {
+		checks := runPlans(t, sc, adapter.FamilyPolicy{Thresholds: map[string]string{"grace": grace}}, newFakeClient(t, runs...))
+		name, summary := "plans", "threshold grace must be at most 40h0m0s"
+		if want == adapter.OutcomeFail {
+			name, summary = "p", "Run"
+		}
+		assertHasOutcome(t, checks, "Plan", name, want, summary)
 	}
 }
 

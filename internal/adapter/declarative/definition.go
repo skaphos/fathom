@@ -718,7 +718,8 @@ type ScheduledRunCheck struct {
 	// duration); "" disables the override.
 	GraceThresholdKey string
 	// DefaultGrace is how long after its submission a run may stay unfinished
-	// before it is a Warn. Six times as long is a Fail.
+	// before it is a Warn. Six times as long is a Fail, and may not exceed
+	// FirstRunGrace; a longer override is an Error.
 	DefaultGrace time.Duration
 	// FirstRunGrace is how long an accepted schedule may go without submitting
 	// its first run before it is a Warn. It is also the longest gap between runs
